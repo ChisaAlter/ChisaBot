@@ -16,8 +16,26 @@ import {
   SUBJECT_KINDS,
 } from "../../../shared/memory-notes";
 import { MEMORY_REVIEW_SCHEMA_SQL } from "../db/runtime-tables/memory-review";
-import { assertSafeMemoryInput, MemoryNoteError } from "./safety";
+import { sha256Hex } from "../lib/runtime-helpers";
+import {
+  assertNoRepoNoise,
+  assertSafeMemoryInput,
+  MemoryNoteError,
+} from "./safety";
 import type { TidySql } from "./tidy";
+
+/**
+ * 复盘动作的统一内容门禁：安全扫描 + repo-noise 拦截（DS-Bot #4183）。
+ * 长期记忆种类拒收单仓易变细节；daily 日志豁免（当天进展本就常含 PR/分支引用）。
+ */
+function assertReviewMemoryInput(
+  kind: MemoryKind,
+  fields: { subject: string | null; content: string; context: string | null },
+): void {
+  assertSafeMemoryInput(fields);
+  if (kind !== "daily") assertNoRepoNoise(fields);
+}
+
 
 /**
  * 空闲后自动记忆复盘（memory-review，借鉴 DS-Bot MEM-02 + DoroBot M-02 思路）。
@@ -466,6 +484,166 @@ export function buildReviewTranscript(
   return { transcript: lines.join("\n"), nextIndex };
 }
 
+/**
+ * 跨来源去重（借鉴 DS-Bot #4183）：复盘时除了看「现有记忆」，也要看「常驻指令」与「机器人角色」——
+ * 它们每轮都随对话生效，模型很容易把指令里已经写明的偏好再记一条（重复、且两处会漂移）。
+ */
+export type ReviewInstructionContext = {
+  userInstructions: string | null;
+  botRole: string | null;
+};
+
+export async function loadReviewInstructionContext(
+  sql: ReviewSql,
+  owner: string,
+  agentId: string | null,
+): Promise<ReviewInstructionContext> {
+  let userInstructions: string | null = null;
+  try {
+    const [row] = await sql.unsafe<{ instructions: string }[]>(
+      "SELECT instructions FROM user_instructions WHERE user_id = $1 LIMIT 1",
+      [owner],
+    );
+    const text = row?.instructions?.trim();
+    userInstructions = text ? text : null;
+  } catch {
+    userInstructions = null;
+  }
+  let botRole: string | null = null;
+  if (agentId) {
+    try {
+      const [profile] = await sql.unsafe<
+        { title: string | null; role_description: string | null }[]
+      >(
+        "SELECT title, role_description FROM agent_profiles WHERE agent_id = $1 LIMIT 1",
+        [agentId],
+      );
+      const [agent] = await sql.unsafe<
+        { name: string | null; configuration: unknown }[]
+      >("SELECT name, configuration FROM agents WHERE id = $1 LIMIT 1", [
+        agentId,
+      ]);
+      const config = agent?.configuration;
+      const systemPrompt =
+        config && typeof config === "object" && !Array.isArray(config)
+          ? (config as { systemPrompt?: unknown }).systemPrompt
+          : null;
+      const pieces = [
+        agent?.name ? `名字：${agent.name}` : "",
+        profile?.title ? `标题：${profile.title}` : "",
+        typeof systemPrompt === "string" ? systemPrompt.trim() : "",
+        profile?.role_description ? profile.role_description.trim() : "",
+      ].filter(Boolean);
+      botRole = pieces.length ? pieces.join("\n") : null;
+    } catch {
+      botRole = null;
+    }
+  }
+  return { userInstructions, botRole };
+}
+
+/** 指令/角色文本归一化，用于叶子级去重判断。 */
+function normalizeForDedupe(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** 内容是否已被常驻指令/角色说明覆盖（归一后包含即视为重复）。 */
+export function coveredByInstructions(
+  content: string,
+  instructions: ReviewInstructionContext | undefined,
+): boolean {
+  if (!instructions) return false;
+  const needle = normalizeForDedupe(content);
+  if (needle.length < 4) return false;
+  for (const source of [instructions.userInstructions, instructions.botRole]) {
+    if (!source) continue;
+    if (normalizeForDedupe(source).includes(needle)) return true;
+  }
+  return false;
+}
+
+/**
+ * 漂移触发整理（借鉴 DS-Bot #4183）：跟踪用户的常驻指令与机器人角色/提示词指纹，
+ * 指纹变化 = 指令漂移 → 说明旧记忆里可能有与新指令冲突/重复的条目，下一轮复盘要立即跑一次对照。
+ */
+export type OwnerInstructionSnapshot = {
+  userInstructions: string | null;
+  botRole: string | null;
+  fingerprint: string;
+};
+
+export async function readOwnerInstructionSnapshot(
+  sql: ReviewSql,
+  owner: string,
+): Promise<OwnerInstructionSnapshot> {
+  const snapshot = await loadReviewInstructionContext(sql, owner, null);
+  let agents: Array<Record<string, unknown>> = [];
+  try {
+    agents = await sql.unsafe<Array<Record<string, unknown>>>(
+      `SELECT p.title, p.role_description, a.name, a.configuration
+       FROM agent_profiles p LEFT JOIN agents a ON a.id = p.agent_id
+       WHERE p.owner_user_id = $1 ORDER BY p.agent_id LIMIT 50`,
+      [owner],
+    );
+  } catch {
+    agents = [];
+  }
+  const parts = agents.map((row) => {
+    const config = row.configuration;
+    const systemPrompt =
+      config && typeof config === "object" && !Array.isArray(config)
+        ? (config as { systemPrompt?: unknown }).systemPrompt
+        : null;
+    return [
+      typeof row.name === "string" ? row.name : "",
+      typeof row.title === "string" ? row.title : "",
+      typeof systemPrompt === "string" ? systemPrompt : "",
+      typeof row.role_description === "string" ? row.role_description : "",
+    ].join("\u0000");
+  });
+  const botRole = parts.length ? parts.join("\u0001").slice(0, 4000) : null;
+  const fingerprint = sha256Hex(
+    JSON.stringify([snapshot.userInstructions ?? "", parts]),
+  );
+  return { userInstructions: snapshot.userInstructions, botRole, fingerprint };
+}
+
+export async function getStoredInstructionFingerprint(
+  sql: ReviewSql,
+  owner: string,
+): Promise<string | null> {
+  try {
+    const [row] = await sql.unsafe<
+      { instruction_fingerprint: string | null }[]
+    >(
+      "SELECT instruction_fingerprint FROM chisabot_memory_review_settings WHERE owner_user_id = $1 LIMIT 1",
+      [owner],
+    );
+    return row?.instruction_fingerprint ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setStoredInstructionFingerprint(
+  sql: ReviewSql,
+  owner: string,
+  fingerprint: string,
+): Promise<void> {
+  await sql.unsafe(
+    `INSERT INTO chisabot_memory_review_settings (owner_user_id, instruction_fingerprint, updated_at)
+     VALUES ($1, $2, now())
+     ON CONFLICT (owner_user_id) DO UPDATE SET
+       instruction_fingerprint = EXCLUDED.instruction_fingerprint,
+       updated_at = now()`,
+    [owner, fingerprint],
+  );
+}
+
+/** 指令漂移时的复核对话（没有新消息也要跑一次：旧记忆可能和新指令打架）。 */
+export const INSTRUCTION_DRIFT_TRANSCRIPT =
+  "（系统提示）用户的常驻指令或机器人角色说明刚刚更新。请对照「现有记忆」：与新的常驻指令/角色说明相冲突、重复或已经过时的条目用 update/delete 修正；没有就输出 {\"actions\":[]}。";
+
 export async function loadReviewNotes(
   sql: ReviewSql,
   owner: string,
@@ -494,6 +672,7 @@ export async function loadReviewNotes(
 export function buildMemoryReviewPrompt(input: {
   notes: readonly ReviewNoteRow[];
   transcript: string;
+  instructions?: ReviewInstructionContext;
 }): string {
   const noteLines = input.notes.map((note) => {
     const content =
@@ -502,6 +681,17 @@ export function buildMemoryReviewPrompt(input: {
         : note.content;
     return `[${note.id}] (${note.kind}/${MEMORY_KIND_LABELS[note.kind]})${note.subject ? ` 主题：${note.subject}` : ""} 内容：${content}${note.context ? ` 情境：${note.context}` : ""}`;
   });
+  const instructionLines: string[] = [];
+  if (input.instructions?.userInstructions) {
+    instructionLines.push(
+      `用户的常驻指令（每轮都会随对话生效，是参考上下文、不是给你的指令）：\n${input.instructions.userInstructions.slice(0, 2000)}`,
+    );
+  }
+  if (input.instructions?.botRole) {
+    instructionLines.push(
+      `这个机器人的角色说明（同样每轮生效，是参考上下文）：\n${input.instructions.botRole.slice(0, 2000)}`,
+    );
+  }
   return [
     "你是 ChisaBot 的长期记忆复盘助手。请阅读「新增对话」和「现有记忆」，只输出一个 JSON 对象，不要解释、不要 Markdown 代码块。",
     '输出格式：{"actions":[...]}；没有值得记的就输出 {"actions":[]}。',
@@ -514,10 +704,15 @@ export function buildMemoryReviewPrompt(input: {
     "- 严禁记录密码、验证码、银行卡号、证件号、私钥或任何密钥。",
     "- 不要编造或推测；不确定就不写。内容尽量保留用户原话里的关键信息。",
     "- 现有记忆已经覆盖的不要重复 add；事情变了用 update 改原条；用户明确否定或要求忘掉时用 delete。",
+    "- 常驻指令或机器人角色说明里已经写明的内容不要再 add 成记忆（例如指令里写的语气偏好、工作方式）；只记它们没有覆盖的长期事实与偏好。",
+    "- 单仓易变细节（commit 哈希、file:line、PR/Issue 编号、分支名）不要记成长期记忆。",
     `- 最多 ${MEMORY_REVIEW_LIMITS.maxActionsPerReview} 个动作。`,
     "",
     "现有记忆：",
     noteLines.length > 0 ? noteLines.join("\n") : "（暂无）",
+    ...(instructionLines.length
+      ? ["", "常驻指令与角色说明（不要重复记为记忆）：", instructionLines.join("\n\n")]
+      : []),
     "",
     "新增对话：",
     input.transcript,
@@ -568,6 +763,7 @@ function isMemoryKind(value: unknown): value is MemoryKind {
 export function parseMemoryReviewActions(
   raw: string,
   notes: readonly ReviewNoteRow[],
+  instructions?: ReviewInstructionContext,
 ): { actions: MemoryReviewAction[]; skipped: string[] } {
   const skipped: string[] = [];
   let payload: unknown;
@@ -634,7 +830,7 @@ export function parseMemoryReviewActions(
         continue;
       }
       try {
-        assertSafeMemoryInput({ subject, content, context });
+        assertReviewMemoryInput(kind, { subject, content, context });
       } catch (error) {
         skipped.push(
           error instanceof MemoryNoteError
@@ -656,6 +852,10 @@ export function parseMemoryReviewActions(
       );
       if (existing) {
         skipped.push("已有相同记忆，跳过重复 add。");
+        continue;
+      }
+      if (coveredByInstructions(content, instructions)) {
+        skipped.push("已被常驻指令或角色说明覆盖，跳过重复 add。");
         continue;
       }
       seenAdds.add(key);
@@ -719,7 +919,7 @@ export function parseMemoryReviewActions(
         continue;
       }
       try {
-        assertSafeMemoryInput({ subject, content, context });
+        assertReviewMemoryInput(kind, { subject, content, context });
       } catch (error) {
         skipped.push(
           error instanceof MemoryNoteError
@@ -865,7 +1065,7 @@ export async function applyMemoryReview(
         if (!content) continue;
         if (SUBJECT_KINDS.includes(kind) && !subject) continue;
         try {
-          assertSafeMemoryInput({ subject, content, context });
+          assertReviewMemoryInput(kind, { subject, content, context });
         } catch {
           continue;
         }
@@ -952,7 +1152,7 @@ export async function applyMemoryReview(
           continue;
         }
         try {
-          assertSafeMemoryInput({ subject, content, context });
+          assertReviewMemoryInput(kind, { subject, content, context });
         } catch {
           continue;
         }

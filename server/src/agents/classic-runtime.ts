@@ -40,6 +40,7 @@ import type {
 import { currentTimeContext } from "./current-date";
 import { prunePriorTurnPreambles } from "./preamble-prune";
 import type { CompiledTurnPrompt } from "./prompt-compiler";
+import { pruneSkillLoadResults } from "./skill-content-prune";
 
 /** Compatibility for existing builtin bindings. New DSH bindings own their own loop. */
 export type ClassicAgentConfiguration =
@@ -105,7 +106,9 @@ export function modelMessages(
   options?: { now?: Date },
 ): ModelMessage[] {
   const outboundMessages = wrapImportedMessagesForModel(
-    prunePriorTurnPreambles(input.messages),
+    prunePriorTurnPreambles(
+      pruneSkillLoadResults(input.messages).messages,
+    ),
     { state: input.state, threadId: input.threadId },
   );
   const names = new Map<string, string>();

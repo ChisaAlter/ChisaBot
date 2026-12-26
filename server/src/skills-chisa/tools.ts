@@ -18,6 +18,12 @@ import { PluginRefusedError, type PluginStore } from "../plugins/store";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import {
+  type CatalogSkillEntry,
+  catalogFingerprint,
+  diffSkillCatalog,
+  formatCatalogChangeLine,
+} from "./catalog-diff";
+import {
   extractSkillRequiresTools,
   filterSkillsByAvailableTools,
   normalizeRequiresTools,
@@ -380,6 +386,47 @@ export function createChisaSkills(options: {
   const fetchImpl = options.fetchFn ?? fetch;
   const versionStore = options.versionStore;
 
+  /*
+   * 技能目录 diff（借鉴 DS-Bot #4522）：记住上一次发给这个用户的目录快照，下一次目录变化时在完整目录
+   * 前面补一行「新增/更新/移除」，帮模型知道哪些条目刚变过。上界 256 个快照，超出时淘汰最老的。
+   */
+  const CATALOG_SNAPSHOT_LIMIT = 256;
+  const catalogSnapshots = new Map<
+    string,
+    { fingerprint: string; entries: CatalogSkillEntry[] }
+  >();
+
+  function catalogEntriesOf(skills: readonly Skill[]): CatalogSkillEntry[] {
+    return skills.map((skill) => ({
+      slug: skill.slug,
+      title: skill.title,
+      summary: skill.summary ? skill.summary.slice(0, 80) : "",
+      shared: !skill.ownerUserId,
+    }));
+  }
+
+  function recordCatalogSnapshot(
+    key: string,
+    entries: CatalogSkillEntry[],
+  ): string {
+    const fingerprint = catalogFingerprint(entries);
+    const previous = catalogSnapshots.get(key);
+    let changeLine = "";
+    if (previous && previous.fingerprint !== fingerprint) {
+      changeLine = formatCatalogChangeLine(
+        diffSkillCatalog(previous.entries, entries),
+      );
+    }
+    if (!previous || previous.fingerprint !== fingerprint) {
+      catalogSnapshots.set(key, { fingerprint, entries });
+      if (catalogSnapshots.size > CATALOG_SNAPSHOT_LIMIT) {
+        const oldest = catalogSnapshots.keys().next().value;
+        if (oldest !== undefined) catalogSnapshots.delete(oldest);
+      }
+    }
+    return changeLine;
+  }
+
   async function enrichSkills(rows: Skill[]): Promise<Skill[]> {
     if (!versionStore || rows.length === 0) return rows;
     const reqMap = await versionStore
@@ -445,9 +492,18 @@ export function createChisaSkills(options: {
         (skill) =>
           `- ${skill.slug}：${skill.title}${skill.summary ? `——${skill.summary.slice(0, 80)}` : ""}${skill.ownerUserId ? "" : "（共享）"}`,
       );
+    // 目录快照按「用户 + 可用工具集合」隔离；技能没变时不重算 diff。
+    const toolKey = catalogOptions?.availableToolNames
+      ? [...catalogOptions.availableToolNames].sort().join(",")
+      : "*";
+    const changeLine = recordCatalogSnapshot(
+      `${userId}\u0000${toolKey}`,
+      catalogEntriesOf(skills),
+    );
     return [
       "# 技能",
       SKILL_GUIDANCE,
+      ...(changeLine ? [changeLine] : []),
       lines.length
         ? `用户现在有这些技能（名字：标题——什么时候用）：\n${lines.join("\n")}${skills.length > 40 ? `\n…还有 ${skills.length - 40} 个，用 skill_list 搜。` : ""}`
         : "用户还没有技能。",

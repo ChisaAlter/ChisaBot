@@ -7,14 +7,20 @@ import {
   buildMemoryReviewPrompt,
   buildReviewTranscript,
   getMemoryReviewThreadState,
+  getStoredInstructionFingerprint,
+  INSTRUCTION_DRIFT_TRANSCRIPT,
   listEnabledMemoryReviewOwners,
+  loadReviewInstructionContext,
   loadReviewNotes,
   mergeSignalCarry,
   nextSignalCarry,
+  type OwnerInstructionSnapshot,
   parseMemoryReviewActions,
   type ReviewMessage,
+  readOwnerInstructionSnapshot,
   recordMemoryReviewFailure,
   recordMemoryReviewSuccess,
+  setStoredInstructionFingerprint,
   transcriptSignals,
 } from "./review";
 import type { TidySql } from "./tidy";
@@ -62,6 +68,8 @@ export type MemoryReviewSweepReport = {
   failed: string[];
   /** 零 token 门禁拦下的窗口（无新信号直接跳过 LLM 调用，DS-Bot #4184）。 */
   gated: string[];
+  /** 常驻指令/角色指纹变化、触发了一次对照复盘的 owner（DS-Bot #4183 漂移触发 tidy）。 */
+  drifted: string[];
 };
 
 export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
@@ -87,6 +95,7 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
       applied: [],
       failed: [],
       gated: [],
+      drifted: [],
     };
     let processed = 0;
     for (const owner of owners) {
@@ -168,9 +177,15 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           owner.ownerUserId,
           thread.agentId,
         );
+        const instructions = await loadReviewInstructionContext(
+          options.sql,
+          owner.ownerUserId,
+          thread.agentId,
+        ).catch(() => ({ userInstructions: null, botRole: null }));
         const prompt = buildMemoryReviewPrompt({
           notes,
           transcript: merged.transcript,
+          instructions,
         });
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -179,7 +194,11 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
             ownerUserId: owner.ownerUserId,
             signal: controller.signal,
           });
-          const { actions, skipped } = parseMemoryReviewActions(raw, notes);
+          const { actions, skipped } = parseMemoryReviewActions(
+            raw,
+            notes,
+            instructions,
+          );
           if (
             actions.length === 0 &&
             skipped.length > 0 &&
@@ -237,8 +256,76 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           clearTimeout(timer);
         }
       }
+      await runDriftReviewIfChanged(owner.ownerUserId, report);
     }
     return report;
+  }
+
+  async function runDriftReviewIfChanged(
+    ownerUserId: string,
+    report: MemoryReviewSweepReport,
+  ): Promise<void> {
+    let snapshot: OwnerInstructionSnapshot;
+    let stored: string | null;
+    try {
+      snapshot = await readOwnerInstructionSnapshot(options.sql, ownerUserId);
+      stored = await getStoredInstructionFingerprint(options.sql, ownerUserId);
+    } catch {
+      return;
+    }
+    if (stored === null) {
+      await setStoredInstructionFingerprint(
+        options.sql,
+        ownerUserId,
+        snapshot.fingerprint,
+      ).catch(() => undefined);
+      return;
+    }
+    if (stored === snapshot.fingerprint) return;
+    report.drifted.push(ownerUserId);
+    const instructions = {
+      userInstructions: snapshot.userInstructions,
+      botRole: snapshot.botRole,
+    };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const notes = await loadReviewNotes(options.sql, ownerUserId, null);
+      const prompt = buildMemoryReviewPrompt({
+        notes,
+        transcript: INSTRUCTION_DRIFT_TRANSCRIPT,
+        instructions,
+      });
+      const raw = await options.complete(prompt, {
+        ownerUserId,
+        signal: controller.signal,
+      });
+      const { actions } = parseMemoryReviewActions(raw, notes, instructions);
+      if (actions.length > 0) {
+        const batch = await applyReview(ownerUserId, {
+          agentId: null,
+          threadId: null,
+          actions,
+        });
+        if (batch) report.applied.push(batch.batchId);
+      }
+      report.reviewed.push(`drift:${ownerUserId}`);
+      await setStoredInstructionFingerprint(
+        options.sql,
+        ownerUserId,
+        snapshot.fingerprint,
+      );
+    } catch (error) {
+      options.log?.(
+        JSON.stringify({
+          type: "memory-review-drift-failed",
+          ownerUserId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   return { runOnce };

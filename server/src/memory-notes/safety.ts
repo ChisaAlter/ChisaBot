@@ -97,3 +97,49 @@ export function appendTaintedMarker(contextValue: string | null): string {
   const prefix = contextValue.slice(0, Math.max(0, maxPrefix)).trimEnd();
   return prefix ? `${prefix}${suffix}` : TAINTED_MEMORY_MARKER;
 }
+
+/*
+ * 仓库噪声门禁（借鉴 DS-Bot #4183 repo-noise 门禁）：长期记忆存的是跨对话长期有效的事实与偏好，
+ * 单仓易变细节（commit SHA、`file:line`、PR/Issue 编号、`origin/分支`、`git worktree` 路径）下周就过时，
+ * 写进长期记忆只会成为未来的矛盾源。检测命中时给出中文原因，调用方拒绝写入并告知模型改用一般化描述。
+ */
+const COMMIT_SHA_RE = /\b[0-9a-f]{7,40}\b(?=.*(?:commit|提交|合并|merge|分支|branch|head))/i;
+const PR_ISSUE_REF_RE = /(?:^|[\s(（])[#＃]\d{1,6}\b|(?:PR|pull request|issue)[:：\s]*[#＃]?\d{1,6}\b/i;
+const FILE_LINE_RE = /\b(?:[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|md|json|yaml|yml|sql|css|sh)):\d{1,6}\b/;
+const GIT_REF_RE = /\borigin\/[\w./-]+|\bgit worktree\b|\bHEAD~?\d*\b(?:.*(?:重置|rebase|checkout))/i;
+const REPO_PATH_RE = /(?:^|[\s"'`(（])~?\/[\w.-]+(?:\/[\w.@+-]+){2,}\/(?:src|app|server|lib|packages?)\//;
+
+/** 检测仓库噪声；返回中文原因（命中时）或 null。宁严勿宽，但避免误伤普通数字与路径描述。 */
+export function detectRepoNoise(text: string): string | null {
+  if (!text) return null;
+  if (PR_ISSUE_REF_RE.test(text)) return "PR/Issue 编号等单仓易变引用";
+  if (FILE_LINE_RE.test(text)) return "文件:行号等单仓易变定位";
+  if (GIT_REF_RE.test(text)) return "git 分支/HEAD 等易变引用";
+  if (REPO_PATH_RE.test(text)) return "仓库内绝对路径";
+  if (COMMIT_SHA_RE.test(text) && /(?:commit|提交|合并|merge|分支|branch)/i.test(text)) {
+    return "commit 哈希等易变标识";
+  }
+  return null;
+}
+
+/** 对 subject/content/context 三字段做仓库噪声检测，命中即抛错（与 assertSafeMemoryInput 同入口）。 */
+export function assertNoRepoNoise(fields: {
+  subject: string | null;
+  content: string;
+  context: string | null;
+}): void {
+  const checks: Array<[string, string | null]> = [
+    ["主题", fields.subject],
+    ["正文", fields.content],
+    ["情境", fields.context],
+  ];
+  for (const [label, value] of checks) {
+    if (!value) continue;
+    const noise = detectRepoNoise(value);
+    if (noise) {
+      throw new MemoryNoteError(
+        `记忆${label}包含${noise}，不适合写入长期记忆（这类细节很快过时）；请改写为一般化描述，或记入当日日志。`,
+      );
+    }
+  }
+}

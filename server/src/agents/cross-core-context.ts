@@ -10,12 +10,13 @@
 
 import type { Message } from "@ag-ui/client";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../shared/local-agents";
-import { prunePriorTurnPreambles } from "./preamble-prune";
 import {
   collectImportedHistoryMessages,
   IMPORTED_HISTORY_UNTRUSTED_SOURCE,
 } from "../imported-history";
 import { markUntrusted } from "../untrusted-content";
+import { prunePriorTurnPreambles } from "./preamble-prune";
+import { pruneSkillLoadResults } from "./skill-content-prune";
 
 const WORKER_RESULT_MARKER = "⟦chisabot:worker-result:";
 const DEFAULT_HANDOFF_BUDGET_CHARS = 48_000;
@@ -122,9 +123,12 @@ export function buildDshMigrationContext(
   },
 ): string | undefined {
   if (!messages.length) return undefined;
-  const pruned = prunePriorTurnPreambles(messages, {
-    protectCurrentTurn: false,
-  });
+  const pruned = prunePriorTurnPreambles(
+    pruneSkillLoadResults(messages, { protectTurns: 1 }).messages,
+    {
+      protectCurrentTurn: false,
+    },
+  );
   if (!pruned.length) return undefined;
   const importedMessages = collectImportedHistoryMessages(pruned, {
     state: options?.state,

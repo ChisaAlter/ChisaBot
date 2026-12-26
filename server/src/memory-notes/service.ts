@@ -47,6 +47,7 @@ import {
 } from "./review";
 import {
   appendTaintedMarker,
+  assertNoRepoNoise,
   assertSafeMemoryInput,
   MemoryNoteError,
   TAINTED_MEMORY_MARKER,
@@ -100,6 +101,7 @@ type Row = {
 
 export {
   appendTaintedMarker,
+  assertNoRepoNoise,
   assertSafeMemoryInput,
   detectSensitiveMemorySecret,
   MemoryNoteError,
@@ -1048,6 +1050,10 @@ export function createMemoryNotes(
     let subject = clean(input.subject, MEMORY_LIMITS.subject);
     const rawContext = clean(input.context, MEMORY_LIMITS.context);
     assertSafeMemoryInput({ subject, content, context: rawContext });
+    // repo-noise 门禁（DS-Bot #4183）：长期记忆不存单仓易变细节；daily 日志允许（当天有效的进展记录本就含 PR/分支）。
+    if (kind !== "daily") {
+      assertNoRepoNoise({ subject, content, context: rawContext });
+    }
     const context = withTaintedMarker(rawContext);
     let visibility: MemoryVisibility;
     if (input.visibility !== undefined) {
@@ -1176,6 +1182,9 @@ export function createMemoryNotes(
         ? row.context
         : clean(patch.context, MEMORY_LIMITS.context);
     assertSafeMemoryInput({ subject, content, context: rawContext });
+    if (kind !== "daily") {
+      assertNoRepoNoise({ subject, content, context: rawContext });
+    }
     const context = withTaintedMarker(rawContext);
     const currentVisibility = resolveMemoryVisibility(row);
     let visibility: MemoryVisibility = currentVisibility;
