@@ -48,6 +48,8 @@ export type MemoryNoteView = {
   subject: string | null;
   content: string;
   context: string | null;
+  /** 每会话必备记忆：无论相关性如何都进入稳定前缀。 */
+  essential?: boolean;
   /** 四级隔离级别；缺省时由 shared 兼容推导。 */
   visibility?: MemoryVisibility;
   /** 是否为管理员统一配置的公共知识库条目（全员与所有机器人共享）。 */

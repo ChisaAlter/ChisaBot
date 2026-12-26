@@ -76,6 +76,7 @@ import {
   memoryNotesQueryOptions,
   memoryReviewQueryOptions,
   memoryTidyLastQueryOptions,
+  setMemoryNoteEssential,
   setMemoryReviewConfig,
   undoMemoryReview,
 } from "@/lib/memory-notes";
@@ -487,6 +488,14 @@ function MemoryPage() {
                                   deleteWithUndo([note], refresh);
                               }}
                               onEdit={() => openNoteDialog(note, null)}
+                              onToggleEssential={async (essential) => {
+                                try {
+                                  await setMemoryNoteEssential(note.id, essential);
+                                  await refresh();
+                                } catch {
+                                  toast.error(t("memoryNotes.pinFailed"));
+                                }
+                              }}
                             />
                           </div>
                         ))}
