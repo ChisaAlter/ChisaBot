@@ -1,3 +1,4 @@
+import type { Message } from "@ag-ui/client";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -202,6 +203,26 @@ export type ImServiceOptions = {
   streamThrottle?: Partial<ImStreamThrottle>;
   /** 测试用：注入适配器工厂，验证多平台接入行为而不拨号真实网络。 */
   adapterFactory?: (platform: ImPlatform, ctx: AdapterContext) => ImAdapter;
+  /**
+   * 忙碌插话（借鉴 DS-Bot #4524：IM 里「发消息纠正正在跑的回合」是用户直觉，排队是反直觉）。
+   * threadBusy 报告该线程此刻是否有一个正在跑的回合；steerBusyThread 把一条新消息作为即时插话
+   * 递交给那个回合（步边界注入，不打断写工具/审批），返回 false 表示没人在跑、照常新开一轮。
+   * 两个钩子都不给（旧接线）时退化为原来的按会话串行排队。
+   */
+  threadBusy?: (threadId: string) => Promise<boolean> | boolean;
+  steerBusyThread?: (
+    threadId: string,
+    input: {
+      messageId: string;
+      content: string;
+      queue?: boolean;
+      ownerUserId: string;
+      /** 与正常回合同一个构造的完整用户消息（含内联图片附件）。 */
+      message: Message;
+    },
+  ) => Promise<boolean>;
+  /** /status 用：这条线程里还在排队（未读入回合）的消息数。 */
+  countQueued?: (threadId: string) => Promise<number>;
 };
 
 export type ImService = ReturnType<typeof createImService>;
@@ -1093,8 +1114,36 @@ export function createImService(options: ImServiceOptions) {
         row,
         entry.adapter,
         inbound,
-        "直接发消息就会由机器人回复。\n/new 开始新话题\n/id 查看自己的用户 id\n/takeover 暂停本会话自动回复（仅号主）\n/release 恢复本会话自动回复（仅号主）\n允许 / 拒绝 审批待确认的操作卡片（只有主人在私聊里发才生效）",
+        "直接发消息就会由机器人回复。机器人正在回答时你发的消息会即时插进当前回合；想让它等这一轮结束再单独处理，用 /queue 开头发送。\n/new 开始新话题\n/status 查看当前回合与排队状态\n/queue <消息> 排队等本轮结束后再处理\n/id 查看自己的用户 id\n/takeover 暂停本会话自动回复（仅号主）\n/release 恢复本会话自动回复（仅号主）\n允许 / 拒绝 审批待确认的操作卡片（只有主人在私聊里发才生效）",
       ).catch(() => {});
+      return;
+    }
+    if (text === "/status" || text === "/状态") {
+      const statusThreadId = await threadFor(row, key, false, inbound).catch(
+        () => null,
+      );
+      const busy = statusThreadId
+        ? Boolean(
+            await Promise.resolve(
+              options.threadBusy?.(statusThreadId) ?? false,
+            ).catch(() => false),
+          )
+        : false;
+      const pending = statusThreadId
+        ? ((await options.countQueued?.(statusThreadId).catch(() => 0)) ?? 0)
+        : 0;
+      const lines = [
+        busy
+          ? "🟢 机器人正在处理这个对话的上一轮。你现在发的消息会即时插进当前回合；用 /queue 开头可改为排队等它结束。"
+          : "⚪ 当前没有正在处理的回合，直接发消息即可。",
+      ];
+      if (pending > 0) lines.push(`排队待处理：${pending} 条`);
+      lines.push(
+        `对话线程：${statusThreadId ? statusThreadId.slice(0, 18) : "尚未建立"}`,
+      );
+      await reply(row, entry.adapter, inbound, lines.join("\n")).catch(
+        () => {},
+      );
       return;
     }
     const approvalDecision = IM_APPROVE_WORDS.has(cmd)
@@ -1155,6 +1204,100 @@ export function createImService(options: ImServiceOptions) {
         "服务正在更新，这条消息尚未执行，请稍后重发。",
       );
       return;
+    }
+    // DS-Bot #4524：IM 里「发消息纠正正在跑的回合」是用户直觉——机器人忙时默认把消息即时
+    // 插进当前回合（步边界注入，不打断写工具/审批），而不是排队等下一轮。/queue 前缀显式排队。
+    let explicitQueue = false;
+    const queueMatch = /^\/(queue|排队)\s+([\s\S]+)$/.exec(text);
+    if (queueMatch) {
+      explicitQueue = true;
+      inbound = { ...inbound, text: queueMatch[2].trim() };
+    } else if (text === "/queue" || text === "/排队") {
+      await reply(
+        row,
+        entry.adapter,
+        inbound,
+        "用法：/queue <消息> —— 把这条消息排队，等当前这一轮结束后再单独处理（不带 /queue 的消息默认即时插进当前回合）。",
+      ).catch(() => {});
+      return;
+    }
+    const canSteer = Boolean(options.steerBusyThread && options.threadBusy);
+    if (canSteer && options.steerBusyThread && options.threadBusy) {
+      const busyThreadId = await threadFor(row, key, false, inbound).catch(
+        () => null,
+      );
+      if (
+        busyThreadId &&
+        (await Promise.resolve(options.threadBusy(busyThreadId)).catch(
+          () => false,
+        ))
+      ) {
+        const ownerPrivateSteer = isOwnerImSender(row, inbound);
+        const steerContent = frameInbound(
+          platformName,
+          inbound,
+          ownerPrivateSteer ? AUTHORITY.ownRequest : AUTHORITY.informationOnly,
+        );
+        const messageId = inbound.messageId
+          ? `im:${row.id}:${Buffer.from(JSON.stringify([key, inbound.messageId]), "utf8").toString("base64url")}`
+          : crypto.randomUUID();
+        // 与正常回合同一个构造：内联图片等多模态附件不丢。
+        const steerMessage = buildImUserMessage(
+          messageId,
+          steerContent,
+          inbound,
+        );
+        const steerAccepted = await options
+          .steerBusyThread(busyThreadId, {
+            messageId,
+            content: steerContent,
+            queue: explicitQueue,
+            ownerUserId: row.owner_user_id,
+            message: steerMessage,
+          })
+          .catch((error) => {
+            log(row.id, "warn", `插话递交失败：${errorText(error)}`);
+            return false;
+          });
+        if (steerAccepted) {
+          log(
+            row.id,
+            "info",
+            `收到 ${who}（${explicitQueue ? "显式排队" : "即时插话"}）：${text.slice(0, 80) || "（附件）"}`,
+          );
+          await delivery.accept({
+            id: messageId,
+            connection_id: row.id,
+            owner_user_id: row.owner_user_id,
+            agent_id: row.agent_id,
+            thread_id: busyThreadId,
+            inbound,
+          });
+          await sql
+            .unsafe("UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1", [
+              messageId,
+            ])
+            .catch(() => {});
+          // 与 acceptInbound 一致：定时任务/审批卡片主动推回这个会话需要最近一条消息的回复信息。
+          await sql
+            .unsafe(
+              "UPDATE chisabot_im_chats SET last_inbound = $3::text::jsonb, updated_at = now() WHERE connection_id = $1 AND chat_key = $2",
+              [row.id, key, JSON.stringify(inbound)],
+            )
+            .catch(() => {});
+          // 即时插话不需要回执打断用户（机器人这一轮的回答里自然体现）；显式排队的确认一句。
+          if (explicitQueue) {
+            await reply(
+              row,
+              entry.adapter,
+              inbound,
+              "收到，已排队：等当前这一轮结束后会单独处理这条。",
+            ).catch(() => {});
+          }
+          return;
+        }
+        // steerActive 返回 false：回合刚好结束或无法接管，退回到普通流程新开一轮。
+      }
     }
     const queue = queues.get(queueKey) ?? { tail: Promise.resolve(), size: 0 };
     if (queue.size >= MAX_QUEUE) {
@@ -1605,7 +1748,12 @@ export function createImService(options: ImServiceOptions) {
       } else {
         const reason = errorText(error);
         log(row.id, "error", `机器人回合失败：${reason}`);
-        answer = `抱歉，这次没能回答：${reason.slice(0, 200)}`;
+        // DS-Bot #4524：回合出错或被截断（超时强停）时要让 IM 用户明确感知，而不是静默或半句回答。
+        // 超时被停的回合提示里额外说明「可能被截断」，用户不会把半句当成完整回答。
+        const truncated = /stopped after|did not finish within/i.test(reason);
+        answer = truncated
+          ? `⚠️ 这一轮回答被截断了：机器人运行超时(${reason.slice(0, 120)})。上面的内容可能不完整，请重新发一次或换个问法。`
+          : `⚠️ 抱歉，这次没能回答：${reason.slice(0, 200)}`;
       }
     } finally {
       if (typingTimer) clearInterval(typingTimer);

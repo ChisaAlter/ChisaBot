@@ -150,6 +150,7 @@ export type MemoryReviewThreadState = {
   lastReviewedAt: string | null;
   lastAttemptAt: string | null;
   lastError: string | null;
+  signalCarry: ReviewSignalCarry | null;
 };
 
 type ThreadStateRow = {
@@ -160,6 +161,7 @@ type ThreadStateRow = {
   last_reviewed_at: Date | string | null;
   last_attempt_at: Date | string | null;
   last_error: string | null;
+  signal_carry?: unknown;
 };
 
 const toIso = (value: Date | string | null | undefined): string | null => {
@@ -168,6 +170,24 @@ const toIso = (value: Date | string | null | undefined): string | null => {
     ? value.toISOString()
     : new Date(value).toISOString();
 };
+
+function parseSignalCarry(value: unknown): ReviewSignalCarry | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const kinds = Array.isArray(record.kinds)
+    ? record.kinds.filter(
+        (kind): kind is ReviewSignalKind =>
+          kind === "correction" || kind === "friction" || kind === "reusable",
+      )
+    : [];
+  if (
+    kinds.length === 0 ||
+    typeof record.excerpt !== "string" ||
+    typeof record.windowCount !== "number"
+  )
+    return null;
+  return { kinds, excerpt: record.excerpt, windowCount: record.windowCount };
+}
 
 function mapThreadState(row: ThreadStateRow): MemoryReviewThreadState {
   return {
@@ -178,6 +198,7 @@ function mapThreadState(row: ThreadStateRow): MemoryReviewThreadState {
     lastReviewedAt: toIso(row.last_reviewed_at),
     lastAttemptAt: toIso(row.last_attempt_at),
     lastError: row.last_error,
+    signalCarry: parseSignalCarry(row.signal_carry),
   };
 }
 
@@ -188,7 +209,7 @@ export async function getMemoryReviewThreadState(
 ): Promise<MemoryReviewThreadState | null> {
   const [row] = await sql.unsafe<ThreadStateRow[]>(
     `SELECT owner_user_id, thread_id, agent_id, reviewed_message_count,
-            last_reviewed_at, last_attempt_at, last_error
+            last_reviewed_at, last_attempt_at, last_error, signal_carry
      FROM chisabot_memory_review_state
      WHERE owner_user_id = $1 AND thread_id = $2`,
     [owner, threadId],
@@ -204,27 +225,32 @@ export async function recordMemoryReviewSuccess(
     agentId: string | null;
     reviewedMessageCount: number;
     at?: Date;
+    /** 跨窗口携带的学习证据（signalCarry）；null = 清空，undefined = 清空（复盘成功即消费）。 */
+    signalCarry?: ReviewSignalCarry | null;
   },
 ): Promise<void> {
   const at = (input.at ?? new Date()).toISOString();
+  const carry = input.signalCarry ?? null;
   await sql.unsafe(
     `INSERT INTO chisabot_memory_review_state (
        owner_user_id, thread_id, agent_id, reviewed_message_count,
-       last_reviewed_at, last_attempt_at, last_error
+       last_reviewed_at, last_attempt_at, last_error, signal_carry
      )
-     VALUES ($1, $2, $3, $4, $5, $5, NULL)
+     VALUES ($1, $2, $3, $4, $5, $5, NULL, $6::text::jsonb)
      ON CONFLICT (owner_user_id, thread_id) DO UPDATE SET
        agent_id = EXCLUDED.agent_id,
        reviewed_message_count = EXCLUDED.reviewed_message_count,
        last_reviewed_at = EXCLUDED.last_reviewed_at,
        last_attempt_at = EXCLUDED.last_attempt_at,
-       last_error = NULL`,
+       last_error = NULL,
+       signal_carry = EXCLUDED.signal_carry`,
     [
       input.ownerUserId,
       input.threadId,
       input.agentId,
       input.reviewedMessageCount,
       at,
+      carry ? JSON.stringify(carry) : null,
     ],
   );
 }
@@ -261,6 +287,105 @@ export async function recordMemoryReviewFailure(
 }
 
 // ── 对话窗口与提示词 ────────────────────────────────────────────────────────
+
+/**
+ * 复盘零 token 门禁（借鉴 DS-Bot #4184「无信号不学习」）：新增对话里没有任何
+ * 摩擦 / 纠正 / 失败 / 可复用指令信号时直接跳过 LLM 调用，一条闲聊不值得烧 token。
+ * 信号分三类（启发式关键词匹配，宁多勿少——漏掉真信号的代价比误判一次闲聊高得多）：
+ * - correction：用户纠正/否定机器人（「不是」「你错了」「别这样」「重新来」等）；
+ * - friction：用户在流程里卡住、重复提问、表达不满（「怎么又」「还是不行」「太慢」「为什么」等）；
+ * - reusable：可复用的稳定偏好/指令（「以后」「记住」「每次都」「别忘记」「我喜欢/我讨厌」等）。
+ */
+export type ReviewSignalKind = "correction" | "friction" | "reusable";
+
+const SIGNAL_PATTERNS: Array<{ kind: ReviewSignalKind; pattern: RegExp }> = [
+  {
+    kind: "correction",
+    pattern:
+      /不对|错了|不是这|别这样|不要这|重新来|重来|搞错|弄错|你理解错|并不是|wrong|incorrect|not what i|that's not|try again|you misunderstood/i,
+  },
+  {
+    kind: "friction",
+    pattern:
+      /怎么又|还是不行|又失败|太慢|太卡|为什么(不|没)|怎么回事|出问题|有 bug|有bug|报错|不行啊|用不了|卡住|still (broken|failing)|why (didn't|won't|can't)|too slow|doesn't work|not working|failed again/i,
+  },
+  {
+    kind: "reusable",
+    pattern:
+      /以后|记住|记得|每次|别忘|不要再|我喜欢|我讨厌|我习惯|prefer|remember|always|never forget|from now on|i like|i hate|i usually/i,
+  },
+];
+
+/** 一条用户消息命中哪些学习信号（机器人自己的发言不算信号源）。 */
+export function detectReviewSignals(text: string): ReviewSignalKind[] {
+  const kinds = new Set<ReviewSignalKind>();
+  for (const { kind, pattern } of SIGNAL_PATTERNS) {
+    if (pattern.test(text)) kinds.add(kind);
+  }
+  return [...kinds];
+}
+
+/** 一段 transcript 里出现过的全部信号种类；空数组 = 无信号，复盘应跳过 LLM 调用。 */
+export function transcriptSignals(
+  transcript: string,
+): ReviewSignalKind[] {
+  const kinds = new Set<ReviewSignalKind>();
+  for (const line of transcript.split("\n")) {
+    // transcript 行形如「用户：…」/「助手：…」；信号只看用户说的。
+    if (!line.startsWith("用户：")) continue;
+    for (const kind of detectReviewSignals(line.slice(3))) kinds.add(kind);
+  }
+  return [...kinds];
+}
+
+/**
+ * signalCarry（跨窗口证据携带）：本窗口无信号时，若上一窗口攒下的携带证据未消费，
+ * 把它并进来一起复盘——一次闲聊窗口不会把上一窗口还没处理的纠正证据冲掉。
+ */
+export type ReviewSignalCarry = {
+  kinds: ReviewSignalKind[];
+  excerpt: string;
+  windowCount: number;
+};
+
+const SIGNAL_CARRY_EXCERPT_LIMIT = 4000;
+
+export function mergeSignalCarry(input: {
+  transcript: string;
+  signals: ReviewSignalKind[];
+  carry: ReviewSignalCarry | null;
+}): { transcript: string; signals: ReviewSignalKind[] } {
+  const signals = new Set(input.signals);
+  if (!input.carry) return { transcript: input.transcript, signals: [...signals] };
+  if (signals.size === 0) {
+    for (const kind of input.carry.kinds) signals.add(kind);
+    if (signals.size === 0) return { transcript: input.transcript, signals: [] };
+    const excerpt = input.carry.excerpt.slice(0, SIGNAL_CARRY_EXCERPT_LIMIT);
+    return {
+      transcript: `（上一窗口的未完成证据）\n${excerpt}\n（本窗口新增）\n${input.transcript}`,
+      signals: [...signals],
+    };
+  }
+  return { transcript: input.transcript, signals: [...signals] };
+}
+
+/** 复盘完成后要存回状态行的携带证据：本窗口有信号但没产出动作时继续攒着，最多滚 3 个窗口。 */
+export function nextSignalCarry(input: {
+  signals: ReviewSignalKind[];
+  transcript: string;
+  producedActions: boolean;
+  prior: ReviewSignalCarry | null;
+}): ReviewSignalCarry | null {
+  if (input.producedActions) return null;
+  if (input.signals.length === 0) return input.prior ?? null;
+  const windowCount = (input.prior?.windowCount ?? 0) + 1;
+  if (windowCount > 3) return null;
+  const excerpt = [input.prior?.excerpt ?? "", input.transcript]
+    .filter(Boolean)
+    .join("\n")
+    .slice(-SIGNAL_CARRY_EXCERPT_LIMIT);
+  return { kinds: input.signals, excerpt, windowCount };
+}
 
 export type ReviewMessage = {
   id?: unknown;

@@ -311,6 +311,30 @@ export async function createAutomationServices(deps: {
     database,
     encryptionKey: config.keyEncryptionKey,
     runTurn: imTurnRunner,
+    // DS-Bot #4524：机器人忙时 IM 新消息默认即时插进当前回合（/queue 前缀显式排队），
+    // 复用网页端同一条 thread-inbox + steerActive 链路与「写工具/审批期不强切」红线。
+    threadBusy: (threadId) => localBackend.control.isActive(threadId),
+    steerBusyThread: async (threadId, input) => {
+      if (!localBackend.control.isActive(threadId)) return false;
+      const message = input.message;
+      const inserted = await localBackend.inbox
+        .enqueue({
+          threadId,
+          ownerUserId: input.ownerUserId,
+          message: message as never,
+          deliveryMode: input.queue ? "queue" : "steer",
+        })
+        .catch(() => false);
+      if (!inserted) return false;
+      if (!input.queue && localBackend.control.steerActive) {
+        await localBackend.control
+          .steerActive(threadId, message as never)
+          .catch(() => {});
+      }
+      return true;
+    },
+    countQueued: async (threadId) =>
+      (await localBackend.inbox.queued(threadId).catch(() => [])).length,
     botAvailable: async (ownerUserId, agentId) => {
       try {
         const profile = await agentProfileStore.get(

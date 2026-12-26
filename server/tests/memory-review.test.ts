@@ -343,7 +343,12 @@ describe("memory review sweep, apply, and undo", () => {
     expect(prompts).toHaveLength(1);
 
     // A new message triggers another review; empty actions create no batch.
-    messages.push({ id: "m3", role: "user", content: "今天天气不错" });
+    // （带「以后」复用指令信号，否则零 token 门禁会跳过 LLM 调用。）
+    messages.push({
+      id: "m3",
+      role: "user",
+      content: "以后喝咖啡别加糖",
+    });
     llmReply = JSON.stringify({ actions: [] });
     const third = await sweep.runOnce();
     expect(third.reviewed).toEqual(["thread-1"]);
@@ -559,5 +564,190 @@ describe("memory review sweep, apply, and undo", () => {
     expect(result).toContain("已恢复自动复盘前的 1 条记忆");
     const rows = await notes.search(ACTOR_ID, "", undefined, 50);
     expect(rows.some((note) => note.content === "喜欢散步")).toBe(false);
+  });
+});
+
+describe("memory review zero-token signal gate (DS-Bot #4184)", () => {
+  test("signal detection covers correction, friction, and reusable instruction", async () => {
+    const { detectReviewSignals, transcriptSignals, mergeSignalCarry, nextSignalCarry } = await import(
+      "../src/memory-notes/review"
+    );
+    expect(detectReviewSignals("你搞错了，不是这个意思")).toContain("correction");
+    expect(detectReviewSignals("怎么又失败了，太慢了")).toContain("friction");
+    expect(detectReviewSignals("以后叫我阿明")).toContain("reusable");
+    expect(detectReviewSignals("今天天气不错")).toEqual([]);
+
+    const transcript = "助手：好的\n用户：今天天气不错\n用户：谢谢";
+    expect(transcriptSignals(transcript)).toEqual([]);
+    const withSignal = "用户：记住我喜欢龙井";
+    expect(transcriptSignals(withSignal)).toContain("reusable");
+
+    // mergeSignalCarry：无新信号时并入携带证据；有信号时原样通过。
+    const merged = mergeSignalCarry({
+      transcript: "用户：今天天气不错",
+      signals: [],
+      carry: { kinds: ["correction"], excerpt: "用户：你弄错了", windowCount: 1 },
+    });
+    expect(merged.signals).toContain("correction");
+    expect(merged.transcript).toContain("上一窗口的未完成证据");
+    expect(merged.transcript).toContain("你弄错了");
+
+    const ownSignal = mergeSignalCarry({
+      transcript: "用户：以后叫我阿明",
+      signals: ["reusable"],
+      carry: { kinds: ["correction"], excerpt: "x", windowCount: 1 },
+    });
+    expect(ownSignal.transcript).toBe("用户：以后叫我阿明");
+
+    // nextSignalCarry：有信号无产出则滚动携带（最多 3 窗），有产出则清空。
+    expect(
+      nextSignalCarry({
+        signals: ["reusable"],
+        transcript: "用户：以后叫我阿明",
+        producedActions: true,
+        prior: null,
+      }),
+    ).toBeNull();
+    const first = nextSignalCarry({
+      signals: ["reusable"],
+      transcript: "用户：以后叫我阿明",
+      producedActions: false,
+      prior: null,
+    });
+    expect(first?.windowCount).toBe(1);
+    const fourth = nextSignalCarry({
+      signals: ["reusable"],
+      transcript: "x",
+      producedActions: false,
+      prior: { kinds: ["reusable"], excerpt: "x", windowCount: 3 },
+    });
+    expect(fourth).toBeNull();
+  });
+
+  test("pure chit-chat windows skip the LLM call entirely and still advance the watermark", async () => {
+    const { sql, notes, tidySql } = await setupEnv();
+    await setMemoryReviewConfig(sql, ACTOR_ID, { enabled: true });
+    let calls = 0;
+    const sweep = createMemoryReviewSweep({
+      sql: tidySql,
+      listIdleThreads: async () => [
+        {
+          id: "thread-chitchat",
+          agentId: "bot-1",
+          messages: [
+            { id: "m1", role: "user", content: "今天天气不错" },
+            { id: "m2", role: "assistant", content: "是啊" },
+            { id: "m3", role: "user", content: "嗯嗯" },
+          ],
+          updatedAt: new Date(),
+        },
+      ],
+      complete: async () => {
+        calls += 1;
+        return '{"actions":[]}';
+      },
+      applyReview: (owner, input) => notes.applyReview(owner, input),
+    });
+    const report = await sweep.runOnce();
+    expect(report.gated).toEqual(["thread-chitchat"]);
+    expect(report.reviewed).toEqual([]);
+    expect(calls).toBe(0);
+    // Watermark advanced: the same window is not re-examined on later sweeps.
+    const state = await sql.unsafe<
+      Array<{ reviewed_message_count: number }>
+    >(
+      "SELECT reviewed_message_count FROM chisabot_memory_review_state WHERE owner_user_id = $1 AND thread_id = $2",
+      [ACTOR_ID, "thread-chitchat"],
+    );
+    expect(state[0]?.reviewed_message_count).toBe(3);
+    expect((await sweep.runOnce()).gated).toEqual([]);
+  });
+
+  test("signalCarry merges unconsumed evidence from a prior window into a chit-chat window", async () => {
+    const { sql, notes, tidySql } = await setupEnv();
+    await setMemoryReviewConfig(sql, ACTOR_ID, { enabled: true });
+    const messages = [
+      { id: "m1", role: "user", content: "以后叫我阿明" },
+    ];
+    let calls = 0;
+    const prompts: string[] = [];
+    const sweep = createMemoryReviewSweep({
+      sql: tidySql,
+      listIdleThreads: async () => [
+        {
+          id: "thread-carry",
+          agentId: "bot-1",
+          messages: [...messages],
+          updatedAt: new Date(),
+        },
+      ],
+      complete: async (prompt) => {
+        calls += 1;
+        prompts.push(prompt);
+        // First window: signal present but LLM finds nothing actionable.
+        return '{"actions":[]}';
+      },
+      applyReview: (owner, input) => notes.applyReview(owner, input),
+    });
+
+    const first = await sweep.runOnce();
+    expect(first.reviewed).toEqual(["thread-carry"]);
+    expect(calls).toBe(1);
+    // Evidence was unconsumed (no actions) so it is carried.
+    const stateRow = await sql.unsafe<Array<{ signal_carry: unknown }>>(
+      "SELECT signal_carry FROM chisabot_memory_review_state WHERE owner_user_id = $1 AND thread_id = $2",
+      [ACTOR_ID, "thread-carry"],
+    );
+    expect(stateRow[0]?.signal_carry).not.toBeNull();
+
+    // A chit-chat-only second window would be gated on its own, but the carry is merged in
+    // and forces one more LLM pass that includes the earlier evidence.
+    messages.push({ id: "m2", role: "user", content: "哈哈好的" });
+    const second = await sweep.runOnce();
+    expect(second.reviewed).toEqual(["thread-carry"]);
+    expect(second.gated).toEqual([]);
+    expect(calls).toBe(2);
+    expect(prompts[1]).toContain("上一窗口的未完成证据");
+    expect(prompts[1]).toContain("以后叫我阿明");
+  });
+
+  test("consumed evidence clears the carry so later chit-chat windows are gated again", async () => {
+    const { sql, notes, tidySql } = await setupEnv();
+    await setMemoryReviewConfig(sql, ACTOR_ID, { enabled: true });
+    const messages = [
+      { id: "m1", role: "user", content: "记住我喜欢喝龙井" },
+    ];
+    const reply = JSON.stringify({
+      actions: [{ op: "add", kind: "preference", content: "喜欢喝龙井" }],
+    });
+    let calls = 0;
+    const sweep = createMemoryReviewSweep({
+      sql: tidySql,
+      listIdleThreads: async () => [
+        {
+          id: "thread-consume",
+          agentId: "bot-1",
+          messages: [...messages],
+          updatedAt: new Date(),
+        },
+      ],
+      complete: async () => {
+        calls += 1;
+        return reply;
+      },
+      applyReview: (owner, input) => notes.applyReview(owner, input),
+    });
+    await sweep.runOnce();
+    expect(calls).toBe(1);
+    const stateRow = await sql.unsafe<Array<{ signal_carry: unknown }>>(
+      "SELECT signal_carry FROM chisabot_memory_review_state WHERE owner_user_id = $1 AND thread_id = $2",
+      [ACTOR_ID, "thread-consume"],
+    );
+    expect(stateRow[0]?.signal_carry ?? null).toBeNull();
+
+    messages.push({ id: "m2", role: "user", content: "嗯嗯好的" });
+    const second = await sweep.runOnce();
+    expect(second.gated).toEqual(["thread-consume"]);
+    expect(calls).toBe(1);
   });
 });
