@@ -22,6 +22,7 @@ import {
 } from "../../../shared/speech";
 import type { AppVariables } from "../auth/guards";
 import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
+import { RedactedWritebackError } from "../lib/redacted-writeback-guard";
 import { secretLast4Hint as keyHintOf } from "../lib/runtime-helpers";
 import { modelProviderFetch } from "../net/model-provider-fetch";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
@@ -31,9 +32,9 @@ import {
 } from "./ffmpeg-transcode";
 import {
   parseSpeechEndpointUrl,
-  sameSpeechOrigin,
   type SpeechSettingsStore,
   SpeechSettingsValidationError,
+  sameSpeechOrigin,
 } from "./speech-settings";
 
 export {
@@ -1472,7 +1473,10 @@ export function createSpeechService(options: {
         );
         return context.json(saved);
       } catch (error) {
-        if (error instanceof SpeechSettingsValidationError) {
+        if (
+          error instanceof SpeechSettingsValidationError ||
+          error instanceof RedactedWritebackError
+        ) {
           return context.json({ error: error.message }, 400);
         }
         return context.json(

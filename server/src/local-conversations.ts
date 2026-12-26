@@ -76,6 +76,10 @@ import {
   organizationScopeSql,
 } from "./organizations/sql";
 import { publicErrorMessage } from "./public-error";
+import {
+  cascadeDeleteThreadSessions,
+  readManagedDshEndpoint,
+} from "./runtime/thread-deletion-cascade";
 import { cancelSchedulesForDeletedThreads } from "./schedules/service";
 import { isWorkerResult, ThreadInbox } from "./thread-inbox";
 import { createThreadMessagesCache } from "./thread-messages-delta";
@@ -215,6 +219,10 @@ export async function createLocalConversations(
   options?: {
     triageClassifier?: MidTurnTriageClassifier;
     releaseLocksOnStart?: boolean;
+    /** OpenBot #42007 借鉴：删除线程时穿透清理 DSH 会话副本所需的部署信息。 */
+    deletionCascade?: {
+      dshRoot?: string | null;
+    };
   },
 ): Promise<LocalConversationBackend> {
   const commands = createConversationCommands(database);
@@ -475,7 +483,8 @@ export async function createLocalConversations(
           )
         : [];
       // Regeneration reuses the parent, so RUN_STARTED can have no fresh inputs.
-      if (!inputIds.length && row.command_user_id) inputIds.push(row.command_user_id);
+      if (!inputIds.length && row.command_user_id)
+        inputIds.push(row.command_user_id);
       const userId = userMessageIdForStoppedRun(inputIds, messages);
       if (userId) ids.add(userId);
     }
@@ -657,7 +666,9 @@ export async function createLocalConversations(
     status: "queued" | "held" | "paused",
   ) => {
     if (await runHasStarted(threadId, runId)) return;
-    await inbox.restoreClaimed(threadId, itemId, runId, status).catch(() => null);
+    await inbox
+      .restoreClaimed(threadId, itemId, runId, status)
+      .catch(() => null);
     await commands.status(threadId, runId, "failed").catch(() => {});
     runner.resolvePendingHandoff(threadId, runId);
   };
@@ -780,7 +791,13 @@ export async function createLocalConversations(
             (await inbox.stopGeneration(threadId)) !== stopGenerationBefore
           ) {
             await inbox
-              .restoreClaimed(threadId, claimed.id, nextRunId, "held", "user_stop")
+              .restoreClaimed(
+                threadId,
+                claimed.id,
+                nextRunId,
+                "held",
+                "user_stop",
+              )
               .catch(() => null);
             await commands
               .status(threadId, nextRunId, "failed")
@@ -824,7 +841,10 @@ export async function createLocalConversations(
             await commands
               .status(threadId, pendingQueuedDrain.nextRunId, "failed")
               .catch(() => {});
-            runner.resolvePendingHandoff(threadId, pendingQueuedDrain.nextRunId);
+            runner.resolvePendingHandoff(
+              threadId,
+              pendingQueuedDrain.nextRunId,
+            );
           }
           logger.warn(
             JSON.stringify({
@@ -871,12 +891,7 @@ export async function createLocalConversations(
           return;
         }
         const claimed = await inbox
-          .claimItemById(
-            threadId,
-            itemB.id,
-            meta.owner_user_id,
-            nextRunId,
-          )
+          .claimItemById(threadId, itemB.id, meta.owner_user_id, nextRunId)
           .catch(() => null);
         if (!claimed) {
           await commands.status(threadId, nextRunId, "failed").catch(() => {});
@@ -888,7 +903,13 @@ export async function createLocalConversations(
           (await inbox.stopGeneration(threadId)) !== stopGenerationBefore
         ) {
           await inbox
-            .restoreClaimed(threadId, claimed.id, nextRunId, "held", "user_stop")
+            .restoreClaimed(
+              threadId,
+              claimed.id,
+              nextRunId,
+              "held",
+              "user_stop",
+            )
             .catch(() => null);
           await commands.status(threadId, nextRunId, "failed").catch(() => {});
           runner.resolvePendingHandoff(threadId, nextRunId);
@@ -966,6 +987,32 @@ export async function createLocalConversations(
       }
       await serverTurnDispatcher(input);
     },
+    ...(options?.deletionCascade?.dshRoot
+      ? {
+          cascadeDeleteThreadSessions: async (input: {
+            threadId: string;
+            ownerUserId: string;
+            refs: readonly {
+              sessionId: string;
+              runtimeId: string | null;
+            }[];
+          }) => {
+            const dshRoot = options.deletionCascade?.dshRoot;
+            if (!dshRoot) return;
+            const endpoint = await readManagedDshEndpoint(
+              dshRoot,
+              input.ownerUserId,
+            );
+            await cascadeDeleteThreadSessions({
+              refs: input.refs,
+              threadId: input.threadId,
+              ownerUserId: input.ownerUserId,
+              dshRoot,
+              connectionEndpoint: endpoint,
+            });
+          },
+        }
+      : {}),
   };
 
   /**

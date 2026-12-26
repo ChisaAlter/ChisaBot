@@ -831,10 +831,27 @@ export function createSessionRunner({
               botId: binding.botId,
             },
           );
+        } else {
+          // 线程级会话同样在 journal 里钉入归属事件：删除线程的级联销毁靠它做冷路径归属核验。
+          appendPluginRecord(
+            state.handle.agent.session,
+            "plugin:chisabot/thread-session",
+            {
+              purpose: "thread",
+              sessionId: binding.sessionId,
+              ownerUserId: binding.actorId,
+              threadId: binding.threadId,
+              botId: binding.botId,
+            },
+          );
         }
         await ctx.sessions.flush(state.handle.agent.session);
         if (binding.disposable === true) {
           await disposableSessions.recordBinding(binding);
+        } else {
+          await disposableSessions
+            .recordThreadBinding(binding)
+            .catch(() => {});
         }
         if (maxIdleSessions > 0 && sessions.size > maxIdleSessions) {
           void sweepSessions().catch(() => {});

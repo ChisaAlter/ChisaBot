@@ -37,7 +37,15 @@ import type { AppVariables } from "../auth/guards";
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
-import { secretLast4Hint as keyHintOf, sha256Hex, toIsoString } from "../lib/runtime-helpers";
+import {
+  assertNotRedactedWriteback,
+  RedactedWritebackError,
+} from "../lib/redacted-writeback-guard";
+import {
+  secretLast4Hint as keyHintOf,
+  sha256Hex,
+  toIsoString,
+} from "../lib/runtime-helpers";
 import { modelProviderFetch } from "../net/model-provider-fetch";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
@@ -871,6 +879,14 @@ export function createMediaPoolService(
       keyHint = "";
     } else if (input.apiKey !== undefined) {
       const cleanKey = input.apiKey.trim();
+      // OpenBot #41957 借鉴：拒绝把视图回显的末四位 hint 或过短的值当真密钥覆盖已存密钥。
+      if (cleanKey) {
+        assertNotRedactedWriteback(
+          cleanKey,
+          existing.api_key ? keyHint : "",
+          "模型池条目的 API 密钥",
+        );
+      }
       sealed = cleanKey
         ? await encryptSecret(deps.encryptionKey, cleanKey)
         : null;
@@ -1409,15 +1425,16 @@ export function createMediaPoolService(
 
     const requestKey =
       input.requestKey?.trim() ||
-      `vg_${sha256Hex(JSON.stringify([
-            owner,
-            agentId,
-            entry.id,
-            input.prompt.trim(),
-            refs,
-            input.params ?? {},
-          ]))
-        .slice(0, 24)}`;
+      `vg_${sha256Hex(
+        JSON.stringify([
+          owner,
+          agentId,
+          entry.id,
+          input.prompt.trim(),
+          refs,
+          input.params ?? {},
+        ]),
+      ).slice(0, 24)}`;
 
     const loadedRefs: MediaFileRecord[] = [];
     for (const ref of refs) {
@@ -2391,6 +2408,9 @@ export function createMediaPoolService(
       if (error instanceof MediaPoolError) {
         return c.json({ error: error.message }, error.status);
       }
+      if (error instanceof RedactedWritebackError) {
+        return c.json({ error: error.message }, 400);
+      }
       if (error instanceof BlockedUrlError) {
         return c.json({ error: error.message }, 400);
       }
@@ -2467,6 +2487,9 @@ export function createMediaPoolService(
       c.header("Cache-Control", "no-store");
       if (error instanceof MediaPoolError) {
         return c.json({ error: error.message }, error.status);
+      }
+      if (error instanceof RedactedWritebackError) {
+        return c.json({ error: error.message }, 400);
       }
       if (error instanceof BlockedUrlError) {
         return c.json({ error: error.message }, 400);

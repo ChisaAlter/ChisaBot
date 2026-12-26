@@ -4,6 +4,7 @@ import { inboxStateSchema } from "../../../shared/inbox";
 import { forgetHistorySummaries } from "../agents/history-budget";
 import { deleteDirectThreadSearchMessages } from "../channels/search-index";
 import { resolveStopTarget } from "../conversations/stop-target";
+import { collectThreadSessionRefs } from "../conversations/thread-session-refs";
 import { imageDimsFor } from "../image-dims";
 import { logger } from "../lib/logger";
 import { messageTimestampsFor } from "../message-timestamps";
@@ -171,7 +172,9 @@ export async function handleThreadGetRoutes(
         inbox.list(threadId),
       ]);
       const activeRunId = runner.activeRunId(threadId) ?? null;
-      const activePhase = running ? runner.inspectActivePhase(threadId) : "boundary";
+      const activePhase = running
+        ? runner.inspectActivePhase(threadId)
+        : "boundary";
       const heldReason =
         items.find(
           (entry) =>
@@ -211,7 +214,7 @@ export async function handleThreadGetRoutes(
               ? { safeBoundaryRequired: entry.safeBoundaryRequired }
               : {}),
             ...(entry.workerTitle ? { workerTitle: entry.workerTitle } : {}),
-            ...(entry.triageWorkerId ?? entry.demotedWorkerId
+            ...((entry.triageWorkerId ?? entry.demotedWorkerId)
               ? { workerId: entry.triageWorkerId ?? entry.demotedWorkerId }
               : {}),
             ...(entry.demotedWorkerId
@@ -482,7 +485,9 @@ export async function handleThreadDeleteRoute(
 
   if (!operation && request.method === "DELETE") {
     const deleteIfPresent = async (
-      tx: { unsafe: <T = unknown>(sql: string, params?: unknown[]) => Promise<T> },
+      tx: {
+        unsafe: <T = unknown>(sql: string, params?: unknown[]) => Promise<T>;
+      },
       table: string,
       statement: string,
       params: unknown[],
@@ -497,6 +502,13 @@ export async function handleThreadDeleteRoute(
       hasTable: await hasOrganizationMembersTable(database),
       userParam: "$2",
     });
+    // OpenBot #42007 借鉴：穿透删除执行内核副本前，先收集本线程用过的全部 DSH session 引用
+    // ——引用必须在删行之前收集，事务一提交 chisabot_runtime_bindings / chisabot_dsh_runs 就没了。
+    const cascadeRefs = context.cascadeDeleteThreadSessions
+      ? await collectThreadSessionRefs(database.$client, threadId).catch(
+          () => [],
+        )
+      : [];
     const removed = await database.$client.begin(async (tx) => {
       const rows = await tx.unsafe<{ id: string }[]>(
         `SELECT id FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2
@@ -575,6 +587,18 @@ export async function handleThreadDeleteRoute(
     await cancelSchedulesForDeletedThreads(database.$client, actorId, [
       threadId,
     ]);
+    // OpenBot #42007 借鉴：删除必须穿透到执行内核侧副本（DSH Host 的 sessions/<id> 转录）。
+    // 库行已删完才做穿透：穿透失败只记日志，遗留目录由 pruneDshSessions 保留期清理兜底，
+    // 绝不让下游副本的清理故障反过来阻断用户删除自己的数据。
+    if (context.cascadeDeleteThreadSessions && cascadeRefs.length) {
+      await context
+        .cascadeDeleteThreadSessions({
+          threadId,
+          ownerUserId: actorId,
+          refs: cascadeRefs,
+        })
+        .catch(() => {});
+    }
     return new Response(null, { status: 204 });
   }
   return undefined;
