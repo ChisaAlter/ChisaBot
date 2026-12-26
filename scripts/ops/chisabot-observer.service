@@ -17,3 +17,7 @@ TimeoutStartSec=150
 Nice=10
 NoNewPrivileges=true
 PrivateTmp=true
+# 观察脚本只跑几十秒、纯采集，内存上限压紧：泄漏就先杀它，不许拖主服务（借鉴 OpenBot #41630）。
+MemoryHigh=256M
+MemoryMax=512M
+OOMScoreAdjust=800

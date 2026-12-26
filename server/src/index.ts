@@ -673,6 +673,26 @@ export async function startChisaBotServer(
 }
 
 if (import.meta.main) {
+  // 启动卡死 watchdog（借鉴 OpenBot #41615）：迁移在容器入口跑完后，api 长驻进程仍可能
+  // 因为外部存储、数据库连接、单次 lease 协商或本进程内任何 await 卡住而永远不到 listen；
+  // s6 / docker 看到的是「进程还在」，不会重启。在 import.meta.main 这里起一个一次性计时器：
+  // 超时还没进 listening 就自杀，让 s6 / docker restart 兜底。到达 listening 后
+  // bootHttpServerAndLifecycle 清掉它。
+  const startupTimeoutMs = Number(process.env.CHISABOT_STARTUP_TIMEOUT_MS ?? 5 * 60_000);
+  const startupWatchdog =
+    Number.isFinite(startupTimeoutMs) && startupTimeoutMs > 0
+      ? setTimeout(() => {
+          process.stderr.write(
+            `[chisabot] startup watchdog: server did not reach listening within ${startupTimeoutMs}ms; exiting so the supervisor can restart\n`,
+          );
+          process.exit(7);
+        }, startupTimeoutMs)
+      : null;
+  startupWatchdog?.unref?.();
   const { createBunServerHost } = await import("./runtime/bun-host");
-  await startChisaBotServer(createBunServerHost());
+  try {
+    await startChisaBotServer(createBunServerHost());
+  } finally {
+    if (startupWatchdog) clearTimeout(startupWatchdog);
+  }
 }

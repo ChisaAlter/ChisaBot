@@ -1029,11 +1029,56 @@ async function getAntigravityRuntimeStatus(options = {}) {
 }
 
 /**
+ * 用 `--version` 真实跑一遍新装二进制：起得来 → ok；crash / 非零 / 超时 → 返回 detail。
+ * 单独成函数一是让 installManagedAntigravity 主体不被 probe 噪音占据，二是让「二进制能不能跑」
+ * 这一件事可以被独立测（Windows/macOS/Linux 表现差异也只在这里集中处理）。
+ */
+async function probeManagedBinaryRuns(binaryPath, { timeoutMs = 5000 } = {}) {
+  try {
+    await execFilePromise(binaryPath, ["--version"], {
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    return { ok: true, detail: null };
+  } catch (err) {
+    const detail =
+      (err?.stderr && String(err.stderr).slice(0, 200)) ||
+      err?.message ||
+      String(err);
+    return { ok: false, detail };
+  }
+}
+
+/**
  * 一键托管安装 / 更新 Antigravity 官方 CLI：
  * - Manifest 校验 + 目标卷剩余空间检查 + 流式下载与 SHA-512 校验；
  * - Windows 直落盘 agy.exe + 清 Zone.Identifier；macOS/Linux tar 审计定向解压 + chmod 0755；
- * - 原子写 active.json + 保留最近 2 个版本 + finally 强制清理 staging/<jobId>/。
+ * - 原子写 active.json + 保留最近 2 个版本 + finally 强制清理 staging/<jobId>/；
+ * - 写入 active.json 之前先 probe `--version`：新版在本机起不来就放弃本次安装、保留旧版（OpenBot #41645）。
  */
+/**
+ * 同一 toolsDir 的安装/更新串行化（借鉴 OpenBot #41676 的锁粒度教训反过来用）：
+ * active.json 原子写 + staging 按 jobId 分目录已经避免物理破坏，但两个并行 install 同时
+ * 写入 active.json 时，「先完成的赢」还是「后完成的赢」是随机语义；而且两个并行下载会浪费带宽。
+ * 这里用 per-toolsDir 的 promise chain 把同一 toolsDir 的 install 串起来 —— 锁跟着资源走，
+ * 不是全局锁，所以不同 toolsDir（理论上的多实例）之间不互相阻塞。
+ */
+const installChains = new Map();
+
+function enqueueInstallForToolsDir(toolsDir, task) {
+  const key = path.resolve(toolsDir);
+  const previous = installChains.get(key) || Promise.resolve();
+  const run = previous.catch(() => {}).then(task);
+  installChains.set(
+    key,
+    run.finally(() => {
+      if (installChains.get(key) === run) installChains.delete(key);
+    }),
+  );
+  return run;
+}
+
 async function installManagedAntigravity(options = {}) {
   const customEnv = options.customEnv || process.env;
   const signal = options.signal || null;
@@ -1050,6 +1095,28 @@ async function installManagedAntigravity(options = {}) {
   if (signal?.aborted) throw makeAbortError("已取消安装");
 
   const toolsDir = resolveAntigravityToolsDir(customEnv, options);
+  return enqueueInstallForToolsDir(toolsDir, () =>
+    installManagedAntigravityInner({
+      ...options,
+      customEnv,
+      signal,
+      onProgress,
+      jobId,
+      platformSpec,
+      toolsDir,
+    }),
+  );
+}
+
+async function installManagedAntigravityInner({
+  customEnv,
+  signal,
+  onProgress,
+  jobId,
+  platformSpec,
+  toolsDir,
+  ...options
+}) {
   const stagingJobDir = path.join(toolsDir, "staging", jobId);
   const activeTmpPath = path.join(toolsDir, `active.json.tmp.${jobId}`);
 
@@ -1266,8 +1333,33 @@ async function installManagedAntigravity(options = {}) {
       installedAt: new Date().toISOString(),
       sourceUrl: finalUrl,
     };
+
+    // 新版二进制崩溃保留旧版（借鉴 OpenBot #41645）：
+    // 上游发布过启动即崩的版本（Copilot 1.0.128+ 在 Intel Mac），SHA-512 完整性过了、tar 安全审计过了、
+    // active.json 也原子写完了，结果二进制一跑就 segfault，用户的运行时从此消失。
+    // 这里在写入 active.json 之前先真实跑一遍 `--version`（5 秒上限，SIGKILL 兜底）：
+    // 起不来就直接放弃本次安装，保留旧版本目录与旧 active.json，让使用者继续用旧版。
+    const probeTimeoutMs = options.probeTimeoutMs ?? 5000;
+    onProgress({
+      stage: "verifying",
+      percent: 100,
+      downloadedBytes,
+      totalBytes,
+      message: `正在验证 Antigravity ${manifest.version} 能否在本机运行…`,
+    });
+    const probe = await probeManagedBinaryRuns(finalBinaryPath, {
+      timeoutMs: probeTimeoutMs,
+    });
+    if (!probe.ok) {
+      throw new Error(
+        `Antigravity ${manifest.version} 在本机启动失败（保留旧版本，未切换）：${probe.detail}`,
+      );
+    }
+
+    // 备份旧 active.json，确认新版能跑后再原子替换；保留旧版本目录由 pruneOldManagedVersions 控制。
+    const activeJsonPath = path.join(toolsDir, "active.json");
     fs.writeFileSync(activeTmpPath, `${JSON.stringify(activePayload, null, 2)}\n`, "utf8");
-    fs.renameSync(activeTmpPath, path.join(toolsDir, "active.json"));
+    fs.renameSync(activeTmpPath, activeJsonPath);
 
     await pruneOldManagedVersions(toolsDir, safeVerDirName);
 
@@ -1912,6 +2004,8 @@ module.exports = {
   readManagedAntigravityBinary,
   getAntigravityRuntimeStatus,
   installManagedAntigravity,
+  probeManagedBinaryRuns,
+  enqueueInstallForToolsDir,
   createAntigravityLoginManager,
   startAntigravityLogin,
   submitCode,
