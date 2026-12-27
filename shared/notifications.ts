@@ -586,3 +586,87 @@ export type ReplyNotificationEvent = {
   deepLink: string;
   createdAt: string;
 };
+
+/**
+ * 结构化主动通知描述符：服务端只携带语义与参数（bot 名/工具/链接），
+ * 展示文案由客户端按当前 locale 渲染，避免中文界面出现英文硬编码正文。
+ */
+export type NotificationDescriptor =
+  | {
+      type: "approval-request";
+      botName: string;
+      toolRef: string;
+    }
+  | {
+      type: "sign-in-required";
+      origin: string;
+      reason?: string;
+      link: string;
+    }
+  | {
+      type: "question-asked";
+      botName: string;
+      question: string;
+    };
+
+export function encodeNotificationDescriptor(
+  descriptor: NotificationDescriptor,
+): string {
+  return JSON.stringify({ v: 1, ...descriptor });
+}
+
+/** 宽进解析：缺 v/type 或字段类型不符时返回 null，调用方回退展示原始文本。 */
+export function parseNotificationDescriptor(
+  text: string,
+): NotificationDescriptor | null {
+  if (typeof text !== "string" || !text.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (parsed?.v !== 1) return null;
+    if (parsed.type === "approval-request") {
+      if (
+        typeof parsed.botName !== "string" ||
+        typeof parsed.toolRef !== "string"
+      ) {
+        return null;
+      }
+      return {
+        type: "approval-request",
+        botName: parsed.botName,
+        toolRef: parsed.toolRef,
+      };
+    }
+    if (parsed.type === "question-asked") {
+      if (
+        typeof parsed.botName !== "string" ||
+        typeof parsed.question !== "string"
+      ) {
+        return null;
+      }
+      return {
+        type: "question-asked",
+        botName: parsed.botName,
+        question: parsed.question,
+      };
+    }
+    if (parsed.type === "sign-in-required") {
+      if (
+        typeof parsed.origin !== "string" ||
+        typeof parsed.link !== "string"
+      ) {
+        return null;
+      }
+      return {
+        type: "sign-in-required",
+        origin: parsed.origin,
+        ...(typeof parsed.reason === "string" && parsed.reason
+          ? { reason: parsed.reason }
+          : {}),
+        link: parsed.link,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

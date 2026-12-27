@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AbstractAgent, Message } from "@ag-ui/client";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { encodeNotificationDescriptor } from "../../../shared/notifications";
 import { workOwner } from "../../../shared/work-owner";
 import {
   type RunAssertion,
@@ -201,7 +202,11 @@ export function createApprovalRuntimeService(deps: {
                 id: request.id,
                 kind: "approval",
                 requestId: request.id,
-                text: `${botName} asks for approval to use ${action.toolRef}. Open your ChisaBot approval inbox to review this action.`,
+                text: encodeNotificationDescriptor({
+                  type: "approval-request",
+                  botName,
+                  toolRef: action.toolRef,
+                }),
               },
             );
         }

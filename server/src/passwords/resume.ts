@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
+import { encodeNotificationDescriptor } from "../../../shared/notifications";
 import {
   type ApprovalContinuation,
   parseApprovalContinuation,
@@ -163,7 +164,12 @@ export function createSignInNotifier(deps: {
         id: `sign-in:${request.id}`,
         kind: "question",
         requestId: request.id,
-        text: `Your Bot needs you to sign in to ${request.origin}${request.reason ? ` (${request.reason})` : ""}. Open the private sign-in form: ${link}\nDo not reply with a password here.`,
+        text: encodeNotificationDescriptor({
+          type: "sign-in-required",
+          origin: request.origin,
+          ...(request.reason ? { reason: request.reason } : {}),
+          link,
+        }),
       },
     );
   };

@@ -8,6 +8,7 @@ import {
 } from "@/lib/chat/quote-event";
 import { addDraftFiles } from "@/lib/chat/ui-memory";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { t } from "@/lib/i18n";
 import {
   clearForegroundPresence,
   getClientDeviceId,
@@ -22,6 +23,7 @@ import { useUserPreferences } from "@/lib/settings/message-list";
 import {
   activeChannelIdFromPath,
   type NotificationKind,
+  parseNotificationDescriptor,
   type ReplyNotificationEvent,
   sanitizeNotificationExcerpt,
   shouldNotifyReply,
@@ -165,9 +167,34 @@ export function useNotificationExcerptAllowed(): boolean {
 }
 
 export function fallbackReplyNotificationBody(kind: NotificationKind): string {
-  if (kind === "needs-input") return "有待处理的确认请求，点击查看";
-  if (kind === "task-complete") return "后台任务已完成，点击查看";
-  return "收到一条新回复";
+  if (kind === "needs-input") return t("notify.fallback.needsInput");
+  if (kind === "task-complete") return t("notify.fallback.taskComplete");
+  return t("notify.fallback.reply");
+}
+
+/** 服务端结构化通知（审批/登录请求）按当前 locale 渲染正文；未知形态返回 null，调用方回退原文清洗。 */
+export function formatStructuredNotificationBody(preview: string): string | null {
+  const descriptor = parseNotificationDescriptor(preview);
+  if (!descriptor) return null;
+  if (descriptor.type === "approval-request") {
+    return t("notify.body.approvalRequest", {
+      bot: descriptor.botName,
+      tool: descriptor.toolRef,
+    });
+  }
+  if (descriptor.type === "question-asked") {
+    return t("notify.body.questionAsked", {
+      bot: descriptor.botName,
+      question: descriptor.question,
+    });
+  }
+  return t("notify.body.signInRequired", {
+    origin: descriptor.origin,
+    reason: descriptor.reason
+      ? t("notify.body.signInReasonSuffix", { reason: descriptor.reason })
+      : "",
+    link: descriptor.link,
+  });
 }
 
 /** 清洗回复通知正文，或在关闭消息摘要 / 激活隐私遮罩时回退为通用安全提示。 */
@@ -178,6 +205,10 @@ export function formatReplyNotificationBody(
   const fallback = fallbackReplyNotificationBody(event.kind);
   if (!allowExcerpt) {
     return fallback;
+  }
+  const structured = formatStructuredNotificationBody(event.preview);
+  if (structured) {
+    return sanitizeNotificationExcerpt(structured, 140) || fallback;
   }
   const cleaned = sanitizeNotificationExcerpt(event.preview, 140);
   return cleaned || fallback;
