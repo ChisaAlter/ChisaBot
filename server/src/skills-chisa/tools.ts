@@ -459,6 +459,12 @@ export function createChisaSkills(options: {
       : enriched;
   }
 
+  /**
+   * 版本快照是治理副产物，不是写入门禁：技能本体已经落库后，版本栈的坏版本/坏行/存储故障
+   * 绝不能反过来阻塞这次保存（否则一个损坏的版本行会让技能永远无法再更新）。
+   * 失败只记日志，返回 false 让调用方可以在响应里如实标注「本次未留版本快照」。
+   * 唯一的例外是显式的版本操作本身（rollback / 懒补基线），那里版本就是操作对象，失败必须报错。
+   */
   async function recordSkillVersion(input: {
     skillSlug: string;
     title: string;
@@ -467,9 +473,21 @@ export function createChisaSkills(options: {
     requiresTools?: readonly string[];
     author: string;
     reason?: string;
-  }): Promise<void> {
-    if (!versionStore) return;
-    await versionStore.recordRevision(input);
+  }): Promise<boolean> {
+    if (!versionStore) return false;
+    try {
+      await versionStore.recordRevision(input);
+      return true;
+    } catch (error) {
+      logger.warn(
+        JSON.stringify({
+          type: "chisa-skill-version-record-failed",
+          slug: input.skillSlug,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      return false;
+    }
   }
 
   /** `question`：这一轮用户最后说的话。像研究类问题、而研究技能对这个人可见时，把它的方法直接附在目录后面。 */
@@ -1003,15 +1021,38 @@ export function createChisaSkills(options: {
         if (!presets.length)
           return c.json({ error: "未找到该精选技能。" }, 404);
         let installedCount = 0;
+        let unchangedCount = 0;
+        const current = await visible(userId);
         for (const preset of presets) {
+          const existingOwner = await options.store.skillOwner(preset.slug);
           const plan = resolveSkillOwner({
-            existing: await options.store.skillOwner(preset.slug),
+            existing: existingOwner,
             userId,
             isAdmin,
             shared: wantShared,
           });
           if (!plan.ok) continue;
           enforceSkillSafety(preset);
+          /*
+           * 导入去重（B4）：重复安装内容完全相同的精选技能时，不重写 skills 行（避免无意义的
+           * updatedAt bump 制造出「有更新」的假象），也不往版本栈里塞重复快照。内容有变化
+           * （用户改过或目录升级）时照旧覆盖安装——与此前行为一致。
+           */
+          const existingSkill =
+            existingOwner !== undefined
+              ? current.find((skill) => skill.slug === preset.slug)
+              : undefined;
+          const unchanged = Boolean(
+            existingSkill &&
+              existingSkill.title.trim() === preset.title.trim() &&
+              existingSkill.summary.trim() === preset.summary.trim() &&
+              existingSkill.instructions.replace(/\r\n/g, "\n").trim() ===
+                preset.instructions.replace(/\r\n/g, "\n").trim(),
+          );
+          if (unchanged) {
+            unchangedCount++;
+            continue;
+          }
           await options.store.installSkill({
             slug: preset.slug,
             title: preset.title,
@@ -1035,7 +1076,8 @@ export function createChisaSkills(options: {
         return c.json({
           skills,
           installedCount,
-          skippedCount: presets.length - installedCount,
+          unchangedCount,
+          skippedCount: presets.length - installedCount - unchangedCount,
         });
       }
 
@@ -1098,8 +1140,9 @@ export function createChisaSkills(options: {
         body.slug?.trim() && SKILL_SLUG.test(body.slug.trim())
           ? body.slug.trim()
           : parsed.slug;
+      const existingOwner = await options.store.skillOwner(finalSlug);
       const plan = resolveSkillOwner({
-        existing: await options.store.skillOwner(finalSlug),
+        existing: existingOwner,
         userId,
         isAdmin,
         shared: wantShared,
@@ -1115,31 +1158,52 @@ export function createChisaSkills(options: {
         summary: parsed.summary,
         instructions: parsed.instructions,
       });
-      await options.store.installSkill({
-        slug: finalSlug,
-        title: parsed.title,
-        summary: parsed.summary,
-        instructions: parsed.instructions,
-        ownerUserId: plan.owner,
-        claimOwner: plan.claim,
-        by: userId,
-      });
-      await recordSkillVersion({
-        skillSlug: finalSlug,
-        title: parsed.title,
-        summary: parsed.summary,
-        instructions: parsed.instructions,
-        requiresTools: extractSkillRequiresTools({ instructions: rawText }),
-        author: userId,
-        reason: "从 GitHub / SKILL.md 导入",
-      });
+
+      /*
+       * 导入去重（B4）：重复导入相同内容的技能时，既不重写 skills 行（避免无意义的 updatedAt bump
+       * 制造出「有更新」的假象），也不往不可变版本栈里塞一行原因重复的快照。内容判等按标题/简介/正文
+       * 三个展示字段做 trim 比较——这正是 recordRevision 计算 contentSha256 所覆盖的同一组字段。
+       * `existingOwner !== undefined` 表示这个 slug 已有技能，本次是重复导入而不是新建。
+       */
+      const previous =
+        existingOwner !== undefined
+          ? (await visible(userId)).find((skill) => skill.slug === finalSlug)
+          : undefined;
+      const unchanged = Boolean(
+        previous &&
+          previous.title.trim() === parsed.title.trim() &&
+          previous.summary.trim() === parsed.summary.trim() &&
+          previous.instructions.replace(/\r\n/g, "\n").trim() ===
+            parsed.instructions.replace(/\r\n/g, "\n").trim(),
+      );
+      if (!unchanged) {
+        await options.store.installSkill({
+          slug: finalSlug,
+          title: parsed.title,
+          summary: parsed.summary,
+          instructions: parsed.instructions,
+          ownerUserId: plan.owner,
+          claimOwner: plan.claim,
+          by: userId,
+        });
+        await recordSkillVersion({
+          skillSlug: finalSlug,
+          title: parsed.title,
+          summary: parsed.summary,
+          instructions: parsed.instructions,
+          requiresTools: extractSkillRequiresTools({ instructions: rawText }),
+          author: userId,
+          reason: "从 GitHub / SKILL.md 导入",
+        });
+      }
       const saved = (await visible(userId)).find(
         (skill) => skill.slug === finalSlug,
       );
       const warnings = safetyWarningsOf(scan);
       return c.json({
         skill: saved ? view(userId)(saved) : null,
-        installedCount: 1,
+        installedCount: unchanged ? 0 : 1,
+        unchangedCount: unchanged ? 1 : 0,
         ...(warnings.length > 0 ? { safetyWarnings: warnings } : {}),
       });
     });
@@ -1155,17 +1219,28 @@ export function createChisaSkills(options: {
       }
       let result = await versionStore.listRevisions(skillId);
       if (result.revisions.length === 0) {
-        // 为历史存量技能按当前内容懒补基线不可变快照
-        await versionStore.recordRevision({
-          skillSlug: skillId,
-          title: skill.title,
-          summary: skill.summary,
-          instructions: skill.instructions,
-          requiresTools: extractSkillRequiresTools(skill),
-          author: skill.ownerUserId ?? "system",
-          reason: "基线快照",
-        });
-        result = await versionStore.listRevisions(skillId);
+        // 为历史存量技能按当前内容懒补基线不可变快照。
+        // 懒补失败（坏版本行/存储故障）只降级为空历史，绝不让「看版本」变成一个 500。
+        try {
+          await versionStore.recordRevision({
+            skillSlug: skillId,
+            title: skill.title,
+            summary: skill.summary,
+            instructions: skill.instructions,
+            requiresTools: extractSkillRequiresTools(skill),
+            author: skill.ownerUserId ?? "system",
+            reason: "基线快照",
+          });
+          result = await versionStore.listRevisions(skillId);
+        } catch (error) {
+          logger.warn(
+            JSON.stringify({
+              type: "chisa-skill-baseline-record-failed",
+              slug: skillId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        }
       }
       return c.json(result);
     });

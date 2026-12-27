@@ -254,12 +254,19 @@ export function previewOf(plan: TidyPlan): MemoryTidyPreview {
   };
 }
 
+/*
+ * 整理前必须全量遍历这个人自己的所有笔记（N3.4，OpenBot #35948 思路）：
+ * 以前这里带 LIMIT perUser（3000）截断——写入上限是 3000，但存量可以超过
+ * （历史导入、上限调低前的老数据）。被截断截掉的那些笔记永远进不了整理计划，
+ * 同主题的组一半在窗口里一半在窗口外时，合并不完整、重复行也清不掉，
+ * 用户越整理越乱。整理是低频、需确认的操作，全量扫一遍的代价远小于漏并的代价。
+ */
 const LOCK_ROWS =
-  "SELECT * FROM chisabot_memory_notes WHERE owner_user_id = $1 AND shared = false ORDER BY updated_at DESC, id LIMIT $2 FOR UPDATE";
+  "SELECT * FROM chisabot_memory_notes WHERE owner_user_id = $1 AND shared = false ORDER BY updated_at DESC, id FOR UPDATE";
 
 export class TidyConflictError extends Error {}
 
-/** 这个人自己的笔记（不含公共知识库），新到旧，并按四级可见性规则过滤。 */
+/** 这个人自己的笔记（不含公共知识库），新到旧，并按四级可见性规则过滤。全量，不截断。 */
 export async function loadTidyRows(
   sql: Pick<TidySql, "unsafe">,
   owner: string,
@@ -268,7 +275,7 @@ export async function loadTidyRows(
 ): Promise<TidyRow[]> {
   const rows = await sql.unsafe<TidyRow[]>(
     lock ? LOCK_ROWS : LOCK_ROWS.replace(" FOR UPDATE", ""),
-    [owner, MEMORY_LIMITS.perUser],
+    [owner],
   );
   return rows.filter((row) => canTidyMemoryNote(row, viewer));
 }
@@ -482,5 +489,138 @@ export async function undoTidy(
       [owner, batchId],
     );
     return { restored, skipped };
+  });
+}
+
+/*
+ * ── 忘掉记忆的撤销窗口（N3.3，OpenBot #40726 思路）：记忆生命周期闭环 ─────────────
+ *
+ * 对比：整理记忆（上面）能撤销、自动复盘能撤销，但用户说「忘掉 X」走 memory_forget / DELETE
+ * /api/memory-notes/:id 是彻底真删、不留任何副本——一次误删（模型把「换个说法」搜到的邻条一起删了）
+ * 就再也找不回来，与其它两条删除路径形成明显反差。这里给「忘掉」加同等的 7 天撤销窗口：
+ * 删前把原文存进独立备份表（不和整理的备份抢「每人只留最近一次」的槽位），撤销时原样插回；
+ * 7 天后过期清掉，或用户再忘一次时替换上一批。真删语义不变：过期后什么也不存在，备份不是归档。
+ */
+export const FORGET_BACKUP_DAYS = 7;
+
+export { MEMORY_FORGET_BACKUP_SCHEMA_SQL as FORGET_BACKUP_SCHEMA } from "../db/runtime-tables/memory-forget";
+
+export type MemoryForgetUndoResult = {
+  restored: number;
+  skipped: number;
+  batchId: string | null;
+};
+
+/**
+ * 在删除前的同一事务里记下原文（调用方负责事务与删除本身）。
+ * 永不抛错式失败不影响删除：备份只是给用户的后悔药，不能反过来让「忘掉」这个请求失败。
+ */
+export async function recordForgetBackup(
+  tx: Pick<TidySql, "unsafe">,
+  owner: string,
+  rows: readonly TidyRow[],
+): Promise<string | null> {
+  if (!rows.length) return null;
+  const batchId = `forget_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+  await tx.unsafe(
+    "DELETE FROM chisabot_memory_forget_backups WHERE owner_user_id = $1 OR created_at < now() - make_interval(days => $2)",
+    [owner, FORGET_BACKUP_DAYS],
+  );
+  for (const row of rows) {
+    await tx.unsafe(
+      `INSERT INTO chisabot_memory_forget_backups (batch_id, owner_user_id, note_id, original)
+       VALUES ($1, $2, $3, $4::jsonb)`,
+      [batchId, owner, row.id, JSON.stringify(row)],
+    );
+  }
+  return batchId;
+}
+
+/** 最近一次「忘掉」备份（7 天内），给 UI / 工具提示「可撤销」用。 */
+export async function lastForgetBackup(
+  sql: Pick<TidySql, "unsafe">,
+  owner: string,
+): Promise<{ batchId: string; count: number; createdAt: string } | null> {
+  const [row] = await sql.unsafe<
+    { batch_id: string; n: number; created_at: Date | string }[]
+  >(
+    `SELECT batch_id, count(*)::int AS n, max(created_at) AS created_at
+     FROM chisabot_memory_forget_backups
+     WHERE owner_user_id = $1 AND created_at >= now() - make_interval(days => $2)
+     GROUP BY batch_id ORDER BY max(created_at) DESC LIMIT 1`,
+    [owner, FORGET_BACKUP_DAYS],
+  );
+  return row
+    ? {
+        batchId: row.batch_id,
+        count: Number(row.n),
+        createdAt: new Date(row.created_at).toISOString(),
+      }
+    : null;
+}
+
+/** 撤销「忘掉」：把刚删的笔记原样插回。不给 batchId 就撤销最近一批（7 天内）。 */
+export async function undoForget(
+  sql: TidySql,
+  owner: string,
+  batchId?: string | null,
+): Promise<MemoryForgetUndoResult> {
+  return await sql.begin(async (tx) => {
+    let target = (batchId ?? "").trim() || null;
+    if (target) {
+      if (!/^forget_[a-f0-9]{8,40}$/.test(target)) {
+        return { restored: 0, skipped: 0, batchId: null };
+      }
+    } else {
+      const [row] = await tx.unsafe<{ batch_id: string }[]>(
+        `SELECT batch_id FROM chisabot_memory_forget_backups
+         WHERE owner_user_id = $1 AND created_at >= now() - make_interval(days => $2)
+         ORDER BY created_at DESC LIMIT 1`,
+        [owner, FORGET_BACKUP_DAYS],
+      );
+      target = row?.batch_id ?? null;
+    }
+    if (!target) return { restored: 0, skipped: 0, batchId: null };
+    const rows = await tx.unsafe<{ note_id: string; original: unknown }[]>(
+      "SELECT note_id, original FROM chisabot_memory_forget_backups WHERE owner_user_id = $1 AND batch_id = $2 FOR UPDATE",
+      [owner, target],
+    );
+    if (!rows.length) return { restored: 0, skipped: 0, batchId: null };
+    let restored = 0;
+    let skipped = 0;
+    for (const backup of rows) {
+      const original = (
+        typeof backup.original === "string"
+          ? JSON.parse(backup.original)
+          : backup.original
+      ) as TidyRow;
+      const visibility = resolveMemoryVisibility(original);
+      const essential = Boolean((original as TidyRow & { essential?: boolean }).essential);
+      const inserted = await tx.unsafe<{ id: string }[]>(
+        `INSERT INTO chisabot_memory_notes (id, owner_user_id, kind, subject, content, context, agent_id, shared, visibility, essential, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [
+          original.id,
+          owner,
+          original.kind,
+          original.subject,
+          original.content,
+          original.context,
+          original.agent_id,
+          visibility === "team" || visibility === "public",
+          visibility,
+          essential,
+          new Date(original.created_at).toISOString(),
+          new Date(original.updated_at).toISOString(),
+        ],
+      );
+      if (inserted.length) restored++;
+      else skipped++;
+    }
+    await tx.unsafe(
+      "DELETE FROM chisabot_memory_forget_backups WHERE owner_user_id = $1 AND batch_id = $2",
+      [owner, target],
+    );
+    return { restored, skipped, batchId: target };
   });
 }

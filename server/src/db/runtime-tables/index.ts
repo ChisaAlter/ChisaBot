@@ -57,6 +57,10 @@ import {
   MCP_OAUTH_LEASES_SCHEMA_SQL,
 } from "./mcp-oauth-leases";
 import {
+  ensureMemoryForgetBackupTable,
+  MEMORY_FORGET_BACKUP_SCHEMA_SQL,
+} from "./memory-forget";
+import {
   ensureMemoryReviewTables,
   MEMORY_REVIEW_SCHEMA_SQL,
 } from "./memory-review";
@@ -64,6 +68,10 @@ import {
   ensurePromptTemplatesTable,
   PROMPT_TEMPLATES_SCHEMA_SQL,
 } from "./prompt-templates";
+import {
+  ensureSkillBaselineTable,
+  SKILL_BASELINE_SCHEMA_SQL,
+} from "./skill-baseline";
 import {
   ensureThreadBranchesTables,
   THREAD_BRANCHES_SCHEMA_SQL,
@@ -162,6 +170,10 @@ export {
   MCP_OAUTH_LEASES_SCHEMA_SQL,
 } from "./mcp-oauth-leases";
 export {
+  ensureMemoryForgetBackupTable,
+  MEMORY_FORGET_BACKUP_SCHEMA_SQL,
+} from "./memory-forget";
+export {
   ensureMemoryReviewTables,
   MEMORY_REVIEW_SCHEMA_SQL,
 } from "./memory-review";
@@ -169,6 +181,10 @@ export {
   ensurePromptTemplatesTable,
   PROMPT_TEMPLATES_SCHEMA_SQL,
 } from "./prompt-templates";
+export {
+  ensureSkillBaselineTable,
+  SKILL_BASELINE_SCHEMA_SQL,
+} from "./skill-baseline";
 export {
   ensureThreadBranchesTables,
   THREAD_BRANCHES_SCHEMA_SQL,
@@ -199,6 +215,8 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   MCP_GLOBAL_GRANTS_SCHEMA_SQL,
   MCP_HEALTH_SCHEMA_SQL,
   MEMORY_REVIEW_SCHEMA_SQL,
+  MEMORY_FORGET_BACKUP_SCHEMA_SQL,
+  SKILL_BASELINE_SCHEMA_SQL,
   MCP_OAUTH_LEASES_SCHEMA_SQL,
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
   THREAD_BRANCHES_SCHEMA_SQL,
@@ -226,6 +244,8 @@ export async function ensureAllRuntimeTables(
   await client.unsafe(MCP_GLOBAL_GRANTS_SCHEMA_SQL);
   await ensureMcpHealthTable(client);
   await ensureMemoryReviewTables(client);
+  await ensureMemoryForgetBackupTable(client);
+  await ensureSkillBaselineTable(client);
   await ensureMcpOAuthLeasesTable(client);
   await ensureChannelSearchMessagesTable(client);
   await ensureThreadBranchesTables(client);

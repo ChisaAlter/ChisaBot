@@ -315,6 +315,7 @@ export async function startChisaBotServer(
     getWorkerService: () => workerServiceRef,
     getLivePanelService: () => livePanelServiceRef,
     handoffIndex,
+    skillBaseline: mediaTools.skillBaseline,
   });
 
   const assembly = createTurnToolAndResolverAssembly({

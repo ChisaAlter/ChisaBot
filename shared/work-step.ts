@@ -117,6 +117,8 @@ export function describeWorkerStep(
       return "正在更新记忆";
     case "memory_forget":
       return "正在删一条记忆";
+    case "memory_forget_undo":
+      return "正在恢复忘掉的记忆";
     case "connect_service":
       return "正在检查可用连接器";
     case "calendar_connect":
@@ -280,6 +282,8 @@ function describeWorkerStepEn(
       return "Updating memory";
     case "memory_forget":
       return "Deleting a memory";
+    case "memory_forget_undo":
+      return "Restoring a forgotten memory";
     case "connect_service":
       return "Checking available connectors";
     case "calendar_connect":

@@ -26,9 +26,14 @@ import {
 } from "../confirmations/service";
 import type { Database } from "../db/client";
 import { createFleetAudit } from "../fleet-audit/service";
+import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SignInService } from "../passwords/service";
 import type { PluginStore } from "../plugins/store";
+import {
+  installBaselineSkills,
+  type SkillBaselineStore,
+} from "../skills-chisa/baseline";
 import { createTurnRunner } from "../turns/run-turn";
 import { createUserPreferencesStore } from "../user-preferences";
 import { createWorkQueue } from "../work/queue";
@@ -81,6 +86,8 @@ export function createBotDomainServices(deps: {
   getLivePanelService: () => LivePanelService | undefined;
   /** What delivered hops asked, shared with the runner so the lifecycle refusal has entries. */
   handoffIndex?: HandoffIndex;
+  /** 新 Bot 默认技能基线的配置存储（与 media-and-tools 共享同一实例，读同一张表）。 */
+  skillBaseline?: SkillBaselineStore;
 }) {
   const {
     config,
@@ -96,6 +103,7 @@ export function createBotDomainServices(deps: {
     computerGateway,
     getWorkerService,
     getLivePanelService,
+    skillBaseline,
   } = deps;
 
   const handoffDesk = createHandoffDesk({
@@ -131,6 +139,32 @@ export function createBotDomainServices(deps: {
     allowPrivateHosts: config.computer?.allowPrivateHosts ?? false,
     allowedHosts: config.agentEndpointAllowedHosts,
     auditStore,
+    ...(skillBaseline
+      ? {
+          installSkillBaseline: async (ownerUserId: string) => {
+            const outcome = await installBaselineSkills({
+              store: pluginStore,
+              baseline: skillBaseline,
+              userId: ownerUserId,
+              actorFor: async (userId: string) => {
+                const actor = await actorFor(userId);
+                return { id: actor.id, isAdmin: actor.role === "admin" };
+              },
+              by: "skill-baseline",
+            });
+            if (outcome.installed.length || outcome.failed.length) {
+              logger.info(
+                JSON.stringify({
+                  type: "skill-baseline-on-bot-created",
+                  userId: ownerUserId,
+                  installed: outcome.installed,
+                  failed: outcome.failed,
+                }),
+              );
+            }
+          },
+        }
+      : {}),
   });
 
   const botLifecycle = createBotLifecycleStore(database);
