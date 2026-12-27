@@ -213,8 +213,19 @@ async function verifyDownloadedUpdate({ info, file, keys, hashFile = sha512File 
   }
   if (result.fields.size && String(stat.size) !== result.fields.size) fail("ERR_SIZE_MISMATCH", "下载的安装包大小和签名不符");
   const actual = await hashFile(file);
-  if (actual !== result.fields.sha512) fail("ERR_HASH_MISMATCH", "下载的安装包和签名不符");
+  if (!timingSafeTextEqual(actual, result.fields.sha512)) fail("ERR_HASH_MISMATCH", "下载的安装包和签名不符");
   return result;
+}
+
+function timingSafeTextEqual(left, right) {
+  const a = Buffer.from(String(left ?? ""), "utf8");
+  const b = Buffer.from(String(right ?? ""), "utf8");
+  if (a.length !== b.length) {
+    if (a.length > 0) crypto.timingSafeEqual(a, a);
+    return false;
+  }
+  if (a.length === 0) return true;
+  return crypto.timingSafeEqual(a, b);
 }
 
 /** 签名（scripts/sign-update.js 用）。privateKey：PKCS8 PEM 文本或 KeyObject。返回 chisabotSig 的值。 */

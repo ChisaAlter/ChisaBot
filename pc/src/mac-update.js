@@ -301,6 +301,53 @@ function verifyExtractedBundle({
   return { appPath: stagedApp, plist };
 }
 
+function archiveAppBundle({
+  appPath,
+  archivePath,
+  runCommand = defaultRunCommand,
+}) {
+  if (!appPath || !archivePath) {
+    throw new MacUpdateError("ERR_ARCHIVE", "缺少要归档的应用或归档路径");
+  }
+  const res = runCommand("/usr/bin/ditto", [
+    "-c",
+    "-k",
+    "--sequesterRsrc",
+    "--keepParent",
+    appPath,
+    archivePath,
+  ]);
+  if (res?.status !== 0) {
+    throw new MacUpdateError(
+      "ERR_ARCHIVE",
+      `归档旧版本失败：${String(res?.stderr || res?.error || "").trim().slice(0, 200)}`,
+    );
+  }
+}
+
+function extractAppArchive({
+  archivePath,
+  extractDir,
+  runCommand = defaultRunCommand,
+}) {
+  if (!archivePath || !extractDir) {
+    throw new MacUpdateError("ERR_EXTRACT", "缺少回退归档或解压目录");
+  }
+  const res = runCommand("/usr/bin/ditto", [
+    "-x",
+    "-k",
+    "--noqtn",
+    archivePath,
+    extractDir,
+  ]);
+  if (res?.status !== 0) {
+    throw new MacUpdateError(
+      "ERR_EXTRACT",
+      `回退载荷解压失败：${String(res?.stderr || res?.error || "").trim().slice(0, 200)}`,
+    );
+  }
+}
+
 function defaultAtomicReplace({
   appPath,
   stagedApp,
@@ -572,6 +619,8 @@ module.exports = {
   defaultRunCommand,
   defaultReadPlist,
   defaultVerifyCodesign,
+  archiveAppBundle,
+  extractAppArchive,
   defaultAtomicReplace,
   verifyExtractedBundle,
   swapAppBundle,

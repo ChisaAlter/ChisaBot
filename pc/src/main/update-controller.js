@@ -236,8 +236,15 @@ function electronManualNetFetch(netMod, sessionObj, input, init = {}) {
 }
 
 function createUpdateController(ctx, options = {}) {
-  const { app, BrowserWindow, Notification, nativeTheme, screen, shell } =
-    ctx.electron;
+  const {
+    app,
+    BrowserWindow,
+    Notification,
+    dialog,
+    nativeTheme,
+    screen,
+    shell,
+  } = ctx.electron;
   const { buildConfig, windowChrome } = ctx.deps;
   const rawStopTimeout =
     options?.stopTimeoutMs ??
@@ -259,6 +266,7 @@ function createUpdateController(ctx, options = {}) {
   let updatePromptAt = 0;
   let updateRemindTimer = null;
   let installInFlight = null;
+  let rollbackInFlight = null;
 
   function getDismissedReadyVersion() {
     if (dismissedReadyVersion !== null) return dismissedReadyVersion;
@@ -401,6 +409,14 @@ function createUpdateController(ctx, options = {}) {
   function currentUpdatePayload() {
     if (!ctx.updater) return null;
     const st = ctx.updater.state;
+    let rollback = null;
+    try {
+      const status =
+        typeof ctx.updater.rollbackStatus === "function"
+          ? ctx.updater.rollbackStatus()
+          : null;
+      if (status?.available) rollback = status;
+    } catch {}
     const percent =
       typeof st.percent === "number" && Number.isFinite(st.percent)
         ? Math.max(0, Math.min(100, st.percent))
@@ -433,6 +449,7 @@ function createUpdateController(ctx, options = {}) {
       deploymentMode: activeDeploymentMode(),
       error: st.error || "",
       downloadUrl: manualUpdateDownloadUrl(),
+      ...(rollback ? { rollback } : {}),
     };
   }
 
@@ -644,6 +661,8 @@ function createUpdateController(ctx, options = {}) {
     const { createUpdater } = ctx.getUpdaterMod();
     const updateSignature = require("../update-signature");
     const feed = buildConfig.resolveFeedDetail(ctx.BUILD, ctx.config.peek());
+    const userDataDir =
+      typeof app?.getPath === "function" ? app.getPath("userData") : "";
     let lastUpdaterTrayKey = "";
     ctx.updater = createUpdater({
       autoUpdater,
@@ -662,6 +681,10 @@ function createUpdateController(ctx, options = {}) {
       trustedHosts: resolveTrustedUpdateHosts(),
       getAutoUpdate: () => ctx.config.peek().autoUpdate !== false,
       macInPlace: process.platform === "darwin",
+      rollbackDir: userDataDir ? path.join(userDataDir, "update-rollback") : "",
+      dataFormatMarkerPath: userDataDir
+        ? path.join(userDataDir, "local-server", "pgdata", "data-format.json")
+        : "",
       logger: updateLogger(),
       onState: (nextState) => {
         sendUpdateState();
@@ -921,6 +944,197 @@ function createUpdateController(ctx, options = {}) {
     return installInFlight;
   }
 
+  async function requestRollback() {
+    if (rollbackInFlight) return rollbackInFlight;
+    if (
+      !ctx.updater ||
+      typeof ctx.updater.rollbackStatus !== "function" ||
+      typeof ctx.updater.rollback !== "function"
+    ) {
+      return {
+        ok: false,
+        code: "ERR_ROLLBACK_UNSUPPORTED",
+        reason: "当前版本不支持安全回退。",
+      };
+    }
+    const status = ctx.updater.rollbackStatus();
+    if (!status?.available) {
+      return {
+        ok: false,
+        code: status?.code || "ERR_ROLLBACK_MISSING",
+        reason: status?.reason || "没有可用的回退载荷。",
+      };
+    }
+    rollbackInFlight = (async () => {
+      const currentVersion = ctx.pkg?.version || "";
+      const targetVersion = status.version || "";
+      const compatText = status.compatible
+        ? status.currentFormat == null
+          ? "数据兼容性：未发现本机数据库格式标记；回退只替换应用二进制，不会修改 userData、聊天记录、配置或数据库。"
+          : `数据兼容性：当前数据格式 ${status.currentFormat}，旧版本最高可读取 ${status.targetReads}，兼容；回退只替换应用二进制，不会清空或降级覆盖 userData、聊天记录、配置或数据库。`
+        : `数据兼容性：不兼容，已阻止回退。${status.reason || ""}`;
+      if (!status.compatible) {
+        ctx.config?.appendAudit?.({
+          at: new Date().toISOString(),
+          actor: "本机",
+          operation: "update_rollback",
+          outcome: "blocked",
+          summary:
+            `回退到 ${targetVersion} 被阻止（${status.code || "ERR_DATA_FORMAT"}）：${status.reason || ""}`.slice(
+              0,
+              300,
+            ),
+        });
+        if (typeof dialog?.showMessageBox === "function") {
+          try {
+            await dialog.showMessageBox({
+              type: "warning",
+              title: "无法回退",
+              message: `无法回退到 ChisaBot ${targetVersion}`,
+              detail: `${compatText}\n\n当前应用保持 ChisaBot ${currentVersion} 不变。`,
+              buttons: ["知道了"],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            });
+          } catch {}
+        }
+        return {
+          ok: false,
+          code: status.code || "ERR_DATA_FORMAT",
+          reason: status.reason || compatText,
+        };
+      }
+      if (typeof dialog?.showMessageBox !== "function") {
+        return {
+          ok: false,
+          code: "ERR_ROLLBACK_CONFIRM",
+          reason: "缺少确认对话框，未执行回退。",
+        };
+      }
+      let confirmed = false;
+      try {
+        const answer = await dialog.showMessageBox({
+          type: "question",
+          title: "确认回退",
+          message: `将回退到 ChisaBot ${targetVersion}（当前 ${currentVersion}）`,
+          detail: `${compatText}\n\n只有点击「重启回退」才会替换应用并重启；取消或普通退出不会执行回退。`,
+          buttons: ["重启回退", "取消"],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        });
+        confirmed = Number(answer?.response) === 0;
+      } catch {
+        confirmed = false;
+      }
+      if (!confirmed) {
+        ctx.config?.appendAudit?.({
+          at: new Date().toISOString(),
+          actor: "本机",
+          operation: "update_rollback",
+          outcome: "cancelled",
+          summary: `取消回退 ${targetVersion}`,
+        });
+        return {
+          ok: false,
+          cancelled: true,
+          code: "ERR_ROLLBACK_CANCELLED",
+          reason: "用户取消回退。",
+        };
+      }
+      ctx.config?.appendAudit?.({
+        at: new Date().toISOString(),
+        actor: "本机",
+        operation: "update_rollback",
+        outcome: "confirmed",
+        summary: `用户确认回退到 ${targetVersion}`,
+      });
+      const log = updateLogger();
+      ctx.quitting = true;
+      stopTimersForQuit();
+      try {
+        ctx.agent?.stop?.();
+      } catch (error) {
+        log.warn(
+          `回退前停止设备代理异常：${error?.message ? error.message : error}`,
+        );
+      }
+      ctx.windowManager?.persistActiveChatWindowBoundsNow?.();
+      try {
+        await awaitServicesStopForUpdate(log);
+        try {
+          ctx.disposeResidentWinHelper?.();
+        } catch {}
+        ctx.config?.flushSync?.();
+        ctx.config?.flushAuditSync?.();
+        const result = await ctx.updater.rollback({ confirmed: true });
+        if (result?.ok) {
+          ctx.config?.appendAudit?.({
+            at: new Date().toISOString(),
+            actor: "本机",
+            operation: "update_rollback",
+            outcome: "succeeded",
+            summary: `已回退到 ${targetVersion}，仅替换应用二进制，userData/数据库未修改`,
+          });
+          ctx.config?.flushSync?.();
+          ctx.config?.flushAuditSync?.();
+          return result;
+        }
+        ctx.quitting = false;
+        const reason = result?.reason || "回退失败";
+        ctx.config?.appendAudit?.({
+          at: new Date().toISOString(),
+          actor: "本机",
+          operation: "update_rollback",
+          outcome: "failed",
+          summary:
+            `回退到 ${targetVersion} 失败（${result?.code || "ERR"}）：${reason}`.slice(
+              0,
+              300,
+            ),
+        });
+        try {
+          await dialog.showMessageBox({
+            type: "error",
+            title: "回退失败",
+            message: `未能回退到 ChisaBot ${targetVersion}`,
+            detail: `${reason}\n\n当前 ChisaBot ${currentVersion} 保持完整，重新启动应用即可恢复。`,
+            buttons: ["知道了"],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+        } catch {}
+        return result;
+      } catch (error) {
+        ctx.quitting = false;
+        const reason = error?.message || String(error);
+        ctx.config?.appendAudit?.({
+          at: new Date().toISOString(),
+          actor: "本机",
+          operation: "update_rollback",
+          outcome: "failed",
+          summary:
+            `回退到 ${targetVersion} 异常（${error?.code || "ERR"}）：${reason}`.slice(
+              0,
+              300,
+            ),
+        });
+        return {
+          ok: false,
+          code: error?.code || "ERR_ROLLBACK",
+          reason,
+        };
+      }
+    })();
+    try {
+      return await rollbackInFlight;
+    } finally {
+      rollbackInFlight = null;
+    }
+  }
+
   return {
     updateWindowBackground,
     manualUpdateDownloadUrl,
@@ -933,6 +1147,7 @@ function createUpdateController(ctx, options = {}) {
     promptUpdate,
     openUpdateWindow,
     installUpdateNow,
+    requestRollback,
     dismissCurrentVersion,
     clearDismissedVersion,
     isVersionDismissed,

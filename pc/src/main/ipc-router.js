@@ -364,6 +364,7 @@ function registerIpc(ctx) {
     return activeUpdater ? activeUpdater.check() : uc.currentUpdatePayload();
   });
   handleLocal("update:download-latest", () => uc.openManualUpdateDownload());
+  handleLocal("update:rollback", () => uc.requestRollback());
   handleLocal("window:local", (action, event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed() || win === ctx.windows.chat) return false;

@@ -32,6 +32,7 @@ const CHANNELS = new Set([
   "update:answer",
   "update:download-latest",
   "update:retry",
+  "update:rollback",
   "dialog:fit",
   "window:local",
   "quick-ask:state",
