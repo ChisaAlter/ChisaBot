@@ -140,6 +140,8 @@ export function ErrorCard({
   onRetry,
   retryLabel,
   className,
+  headingLevel = 4,
+  ...rest
 }: {
   title: React.ReactNode;
   description?: React.ReactNode;
@@ -150,7 +152,12 @@ export function ErrorCard({
   onRetry?: () => void;
   retryLabel?: string;
   className?: string;
-}) {
+  /**
+   * 标题层级（默认 h4）。页面级错误卡（页面上 h1 之后的第一个标题）传 2，
+   * 避免标题层级跳级（原 DeviceErrorCard 存在的唯一理由）。
+   */
+  headingLevel?: 2 | 3 | 4;
+} & Omit<React.ComponentProps<"div">, "title">) {
   const t = useT();
   const [detailOpen, setDetailOpen] = useState(false);
   const presented =
@@ -162,11 +169,12 @@ export function ErrorCard({
       : null;
   const resolvedDescription = description ?? presented?.summary;
   const resolvedDetail = detail ?? presented?.detail;
+  const Heading = `h${headingLevel}` as "h2" | "h3" | "h4";
   return (
-    <div className={cn("sg-errcard", className)} role="alert">
+    <div className={cn("sg-errcard", className)} role="alert" {...rest}>
       <IconAlertTriangle className="sg-errcard-ic size-[18px] shrink-0" />
       <div className="min-w-0 flex-1">
-        <h4 className="break-words [overflow-wrap:anywhere]">{title}</h4>
+        <Heading className="break-words [overflow-wrap:anywhere]">{title}</Heading>
         {resolvedDescription ? (
           <p className="break-words [overflow-wrap:anywhere]">
             {resolvedDescription}
@@ -188,7 +196,7 @@ export function ErrorCard({
           action
         )}
         {resolvedDetail ? (
-          <div className="mt-1.5 min-w-0 text-[13px] text-[var(--ink-3)]">
+          <div className="mt-1.5 min-w-0 text-[13px] text-[var(--text-caption)]">
             <button
               aria-expanded={detailOpen}
               className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors duration-150 hover:text-[var(--ink-1)]"

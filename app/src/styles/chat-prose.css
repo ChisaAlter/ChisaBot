@@ -68,7 +68,7 @@ html[data-canvas="pure"]
 
 [data-slot="bubble"].chat-doc-flow {
   width: 100%;
-  max-width: var(--chat-content-w, 736px);
+  max-width: var(--chat-content-w,744px);
 }
 
 /* 正文、流式回复与等待状态共用同一种气泡材质。 */
@@ -140,7 +140,7 @@ html.dark
   border-bottom-right-radius: var(--chat-bubble-join-radius);
 }
 
-/* 文档全列宽 Bot 气泡（至 736px，柔和圆角矩形，不随高度变成超大胶囊）。 */
+/* 文档全列宽 Bot 气泡（至 744px，柔和圆角矩形，不随高度变成超大胶囊）。 */
 [data-slot="bubble"].chat-doc-flow
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   width: 100%;
@@ -536,19 +536,19 @@ html[data-a11y-motion="reduce"] .chat-wait-dot {
 
 /* ── 3. AI 正文 Markdown 排版系统（短聊 / 文档 / 群聊嵌入共用统一字阶韵律） ────────────── */
 :is(html, [data-chat-reading-size])[data-chat-reading-size="compact"] {
-  --chat-reading-size: 14px;
+  --chat-reading-size: var(--chat-reading-size-compact);
 }
 
 :is(html, [data-chat-reading-size])[data-chat-reading-size="standard"] {
-  --chat-reading-size: 15px;
+  --chat-reading-size: var(--chat-reading-size-standard);
 }
 
 :is(html, [data-chat-reading-size])[data-chat-reading-size="relaxed"] {
-  --chat-reading-size: 17px;
+  --chat-reading-size: var(--chat-reading-size-relaxed);
 }
 
 :is(html, [data-chat-reading-size])[data-chat-reading-size="large"] {
-  --chat-reading-size: 18px;
+  --chat-reading-size: var(--chat-reading-size-large);
 }
 
 .chat-prose {

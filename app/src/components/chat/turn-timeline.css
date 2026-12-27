@@ -983,7 +983,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 }
 
 /* --------------------------------------------------------------------------
- * 4. 辅助卡收口（ScheduleCard 560px / JsonRenderSurface 736px / GalleryFrame / RefusedCard / BrowseChip）
+ * 4. 辅助卡收口（ScheduleCard 560px / JsonRenderSurface 744px / GalleryFrame / RefusedCard / BrowseChip）
  * -------------------------------------------------------------------------- */
 .schedule-card-v2 {
   width: min(100%, var(--chat-card-sub-w, 560px));
