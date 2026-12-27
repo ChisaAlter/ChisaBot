@@ -467,16 +467,35 @@ function isToolResult(
 export function toVisibleChatItems(
   messages: ReadonlyArray<Readonly<Message>>,
 ): VisibleChatItem[] {
-  // Gather results first so calls render with their current completion state in the same pass.
-  const results = new Map<string, string | undefined>();
+  /*
+   * 结果按「出现次序」配对，不按纯 id 索引（对照 DS-Bot #4787：UI 不能信任模型生成的 id 唯一性）。
+   *
+   * 某些模型每次调用都发同一个 `call_0`。网关按 turn:step 区分执行没错，但这里若用
+   * `Map<toolCallId, content>`，第二个 `call_0` 的结果会覆盖第一个——第一行卡片拿到别人的结果
+   * （卡片错位/答案错），按 id 消费的配对还会让先来的结果行被后到的同名行抢走。
+   *
+   * 改为 `Map<toolCallId, 有序队列>`：投影时第 N 次出现的调用消费该 id 队列里的第 N 个结果。
+   * id 唯一时行为与原来完全一致（队列只有一个元素）；重复 id 时各归各，按位置不错配。
+   */
+  const resultQueues = new Map<string, (string | undefined)[]>();
   for (const message of messages) {
     // Both passes over this array are guarded, not just this one: a guard on only the first would
     // move the throw into the flatMap below rather than remove it.
     if (!isReadableMessage(message)) continue;
-    if (isToolResult(message)) results.set(message.toolCallId, message.content);
+    if (isToolResult(message)) {
+      const queue = resultQueues.get(message.toolCallId);
+      if (queue) queue.push(message.content);
+      else resultQueues.set(message.toolCallId, [message.content]);
+    }
   }
 
   let turnAssistantBranch: MessageBranchInfo | undefined;
+  /*
+   * 跨整条 transcript 的 toolCall.id 出现计数：不仅同一 assistant message 内的并行调用会撞 id，
+   * 「每次调用都发 `call_0`」的模型跨消息、跨轮也发同一个 id。计数挂在整次投影上而不是单条
+   * message 上，重复 id 的第 N 次出现无论在哪条 message 里都拿稳定的位置后缀。
+   */
+  const callIdOccurrences = new Map<string, number>();
   return messages.flatMap((message): VisibleChatItem[] => {
     if (!isReadableMessage(message)) return [];
     // Every row built below is keyed on `message.id`, including the one that keys on it by string
@@ -539,15 +558,30 @@ export function toVisibleChatItems(
          * 否则会留下一个空条目，在 `gap-6` 列里多出一道空隙。
          */
         if (toolCall.function.name === GENERATE_SANDBOXED_UI) continue;
+        /*
+         * 重复 id 的行键按位置唯一化（DS-Bot #4787 同族）：这个 id 是模型生成的，某些模型每次调用
+         * 都发同一个 `call_0`。直接拿它当行键时，两行同 key —— React 按位置复用，滚动锚定 / 跳转 /
+         * 去重集合（hidden / liveTools / supersededPageCalls）全部串行，卡片错位甚至消失。
+         *
+         * 规则：第一次出现保持原 id（id 唯一的正常情况零变化）；第 N 次（N≥2）出现加 `#序号` 后缀。
+         * 后缀稳定在「出现次序」上而不是随机值上——流式重渲染同一批消息时次序不变，行键不漂移，
+         * 不会每帧 remount。`#` 不出现在任何已知 provider 的 call id 字符集里，不会与真实 id 撞名。
+         *
+         * 结果消费同序：第 N 次出现消费该 id 结果队列的第 N 个（见上面 resultQueues 注释）。
+         */
+        const seen = (callIdOccurrences.get(toolCall.id) ?? 0) + 1;
+        callIdOccurrences.set(toolCall.id, seen);
+        const rowId = seen === 1 ? toolCall.id : `${toolCall.id}#${seen}`;
+        const queue = resultQueues.get(toolCall.id);
+        // 队列长度 ≥ seen 即第 N 个结果行存在（哪怕 content 本身是 undefined，同原 Map.has 语义）。
+        const hasResult = queue !== undefined && queue.length >= seen;
         items.push({
           kind: "tool",
           // One assistant message can carry multiple tool calls.
-          id: toolCall.id,
+          id: rowId,
           toolCall,
           ...(createdAt ? { createdAt } : {}),
-          ...(results.has(toolCall.id)
-            ? { result: results.get(toolCall.id) }
-            : {}),
+          ...(hasResult ? { result: queue[seen - 1] } : {}),
         });
       }
       return items;
