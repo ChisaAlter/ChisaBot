@@ -35,6 +35,9 @@ export type StopSummaryStats = {
   succeeded: number;
   failed: number;
   unknown: number;
+  /** 已启动、停止后仍可能在后台继续的调用数（dispatching / outcome_unknown / 无回执）。 */
+  continuing: number;
+  continuingHighlights: string[];
   highlights: string[];
   textPreview: string;
 };
@@ -102,27 +105,20 @@ function isFailedOperationResult(result: unknown): boolean {
   return false;
 }
 
-function collectOperationEntries(
-  operations: readonly StopSummaryOperation[],
-  events: readonly unknown[],
-): Array<{
+type CollectedOperationEntry = {
   toolName: string;
   args?: unknown;
   status: "succeeded" | "failed" | "unknown";
-}> {
-  const byCallId = new Map<
-    string,
-    {
-      toolName: string;
-      args?: unknown;
-      status: "succeeded" | "failed" | "unknown";
-    }
-  >();
-  const anonymous: Array<{
-    toolName: string;
-    args?: unknown;
-    status: "succeeded" | "failed" | "unknown";
-  }> = [];
+  /** 已发出外部执行、停止后不会自动取消的调用。 */
+  continuing: boolean;
+};
+
+function collectOperationEntries(
+  operations: readonly StopSummaryOperation[],
+  events: readonly unknown[],
+): CollectedOperationEntry[] {
+  const byCallId = new Map<string, CollectedOperationEntry>();
+  const anonymous: CollectedOperationEntry[] = [];
 
   for (const op of operations) {
     const name = op.toolName.trim();
@@ -133,7 +129,13 @@ function collectOperationEntries(
     } else if (op.status === "failed") {
       status = "failed";
     }
-    const entry = { toolName: name, args: op.args, status };
+    // waiting_approval 表示还没执行（停止会关闭确认卡），不算已启动；
+    // dispatching / outcome_unknown / 其它非终态表示已发出执行且结果未知 → 可能仍在继续。
+    const continuing =
+      op.status !== "completed" &&
+      op.status !== "failed" &&
+      op.status !== "waiting_approval";
+    const entry = { toolName: name, args: op.args, status, continuing };
     if (op.callId?.trim()) {
       byCallId.set(op.callId.trim(), entry);
     } else {
@@ -144,7 +146,7 @@ function collectOperationEntries(
   // 若运行未经过 chisabot_tool_operations（如 classic 路径或纯事件回放），从 AG-UI 事件补齐工具统计。
   const eventTools = new Map<
     string,
-    { toolName: string; status: "succeeded" | "failed" | "unknown" }
+    { toolName: string; status: "succeeded" | "failed" | "unknown"; continuing: boolean }
   >();
   const eventToolOrder: string[] = [];
   for (const item of events) {
@@ -155,7 +157,11 @@ function collectOperationEntries(
       const toolName =
         typeof item.toolCallName === "string" ? item.toolCallName.trim() : "";
       if (!callId || !toolName || byCallId.has(callId)) continue;
-      eventTools.set(callId, { toolName, status: "unknown" });
+      eventTools.set(callId, {
+        toolName,
+        status: "unknown",
+        continuing: true,
+      });
       eventToolOrder.push(callId);
     } else if (item.type === "TOOL_CALL_RESULT") {
       const callId =
@@ -175,7 +181,10 @@ function collectOperationEntries(
     }
   }
 
-  const combined = [...byCallId.values(), ...anonymous];
+  const combined: CollectedOperationEntry[] = [
+    ...byCallId.values(),
+    ...anonymous,
+  ];
   for (const callId of eventToolOrder) {
     const entry = eventTools.get(callId);
     if (entry) combined.push(entry);
@@ -204,7 +213,9 @@ export function summarizeRunProgress(
   let succeeded = 0;
   let failed = 0;
   let unknown = 0;
+  let continuing = 0;
   const highlights: string[] = [];
+  const continuingHighlights: string[] = [];
 
   for (const entry of entries) {
     if (entry.status === "succeeded") succeeded += 1;
@@ -212,6 +223,14 @@ export function summarizeRunProgress(
     else unknown += 1;
     if (highlights.length < maxHighlights) {
       highlights.push(summarizeToolAction(entry.toolName, entry.args));
+    }
+    if (entry.continuing) {
+      continuing += 1;
+      if (continuingHighlights.length < maxHighlights) {
+        continuingHighlights.push(
+          summarizeToolAction(entry.toolName, entry.args),
+        );
+      }
     }
   }
 
@@ -222,6 +241,8 @@ export function summarizeRunProgress(
     succeeded,
     failed,
     unknown,
+    continuing,
+    continuingHighlights,
     highlights,
     textPreview,
   };
@@ -247,6 +268,15 @@ export function buildStopSummary(input: StopSummaryInput): string {
         : "";
     parts.push(
       `已执行 ${stats.totalTools} 次工具调用（${breakdown.join("、")}）${highlightSuffix}`,
+    );
+  }
+  if (stats.continuing > 0) {
+    const continuingNames =
+      stats.continuingHighlights.length > 0
+        ? `（${stats.continuingHighlights.join("、")}${stats.continuing > stats.continuingHighlights.length ? " 等" : ""}）`
+        : "";
+    parts.push(
+      `其中 ${stats.continuing} 个已启动的调用${continuingNames}不会随停止自动取消，可能仍在后台继续（结果未知）；停止只中止了助手这一轮，不是拒绝这些调用，稍后可以让我核对结果，不要直接当作已取消或重复执行`,
     );
   }
   if (stats.textPreview) {

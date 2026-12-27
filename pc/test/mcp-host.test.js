@@ -244,3 +244,156 @@ describe("pc mcp-host pooled local MCP sessions", () => {
     assert.equal(typeof spawn, "function");
   });
 });
+
+const SLOW_START_FIXTURE = `
+import fs from "node:fs";
+import { createInterface } from "node:readline";
+const marker = process.argv[2];
+const hangOnce = process.argv[3] === "hang-once";
+const delayMs = Number(process.argv[4] || "0");
+const send=(msg)=>process.stdout.write(JSON.stringify(msg)+"\\n");
+if (hangOnce && !fs.existsSync(marker)) {
+  fs.writeFileSync(marker, "hang");
+  process.stdin.resume();
+} else {
+  let ready = false;
+  const start = () => {
+    ready = true;
+    send({jsonrpc:"2.0",id:1,result:{protocolVersion:"2024-11-05",capabilities:{tools:{}},serverInfo:{name:"slow",version:"1"}}});
+  };
+  if (delayMs > 0) {
+    let ticks = 0;
+    const progress = setInterval(() => {
+      ticks += 1;
+      process.stderr.write("downloading " + ticks + "\\n");
+      if (ticks >= Math.ceil(delayMs / 40)) { clearInterval(progress); start(); }
+    }, 40);
+  } else start();
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    let req; try { req = JSON.parse(line); } catch { return; }
+    if (req.id === undefined) return;
+    if (req.id === 1) return;
+    send({jsonrpc:"2.0",id:req.id,result:{content:[{type:"text",text:"ready"}],isError:false}});
+  });
+}
+`;
+
+describe("pc mcp-host startup keepalive and recovery", () => {
+  it("keeps a slow first byte alive while the child keeps producing progress output", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-mcp-slow-"));
+    const fixture = path.join(dir, "slow-mcp.mjs");
+    fs.writeFileSync(fixture, SLOW_START_FIXTURE);
+    const pool = new McpSessionPool({ idleTimeoutMs: 5000 });
+    try {
+      const result = await callLocalMcp({
+        command: process.execPath,
+        args: [fixture, path.join(dir, "unused"), "normal", "500"],
+        action: "call_tool",
+        toolName: "echo",
+        timeoutMs: 3000,
+        initIdleTimeoutMs: 250,
+        initMaxTimeoutMs: 5000,
+        sessionPool: pool,
+      });
+      assert.equal(result.content?.[0]?.text, "ready");
+    } finally {
+      pool.drain();
+    }
+  });
+
+  it("reclaims a silent started session and lets the next call respawn in the same pool", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-mcp-hang-"));
+    const fixture = path.join(dir, "hang-mcp.mjs");
+    fs.writeFileSync(fixture, SLOW_START_FIXTURE);
+    const marker = path.join(dir, "hang.marker");
+    // hang-once needs a delay before the healthy phase responds.
+    const pool = new McpSessionPool({ idleTimeoutMs: 5000 });
+    try {
+      await assert.rejects(
+        callLocalMcp({
+          command: process.execPath,
+          args: [fixture, marker, "hang-once", "0"],
+          action: "call_tool",
+          toolName: "echo",
+          timeoutMs: 3000,
+          initIdleTimeoutMs: 800,
+          initMaxTimeoutMs: 3000,
+          sessionPool: pool,
+        }),
+        /初始化超过/,
+      );
+      const second = await callLocalMcp({
+        command: process.execPath,
+        args: [fixture, marker, "hang-once", "0"],
+        action: "call_tool",
+        toolName: "echo",
+        timeoutMs: 3000,
+        initIdleTimeoutMs: 800,
+        initMaxTimeoutMs: 3000,
+        sessionPool: pool,
+      });
+      assert.equal(second.content?.[0]?.text, "ready");
+    } finally {
+      pool.drain();
+    }
+  });
+
+  it("aborting during a slow initialization rejects promptly and does not poison later calls", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-mcp-abort-"));
+    const fixture = path.join(dir, "hang-mcp.mjs");
+    fs.writeFileSync(fixture, SLOW_START_FIXTURE);
+    const marker = path.join(dir, "hang.marker");
+    const pool = new McpSessionPool({ idleTimeoutMs: 5000 });
+    try {
+      const controller = new AbortController();
+      const pending = callLocalMcp({
+        command: process.execPath,
+        args: [fixture, marker, "hang-once", "0"],
+        action: "call_tool",
+        toolName: "echo",
+        timeoutMs: 3000,
+        initIdleTimeoutMs: 5000,
+        initMaxTimeoutMs: 9000,
+        signal: controller.signal,
+        sessionPool: pool,
+      });
+      await waitMs(60);
+      controller.abort();
+      await assert.rejects(pending, /已取消/);
+      const second = await callLocalMcp({
+        command: process.execPath,
+        args: [fixture, marker, "hang-once", "0"],
+        action: "call_tool",
+        toolName: "echo",
+        timeoutMs: 3000,
+        initIdleTimeoutMs: 800,
+        initMaxTimeoutMs: 3000,
+        sessionPool: pool,
+      });
+      assert.equal(second.content?.[0]?.text, "ready");
+    } finally {
+      pool.drain();
+    }
+  });
+
+  it("one-shot path does not count slow initialization against the call timeout", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-mcp-oneshot-"));
+    const fixture = path.join(dir, "slow-mcp.mjs");
+    fs.writeFileSync(fixture, SLOW_START_FIXTURE);
+    const { spawn } = require("node:child_process");
+    const result = await callLocalMcp({
+      command: process.execPath,
+      args: [fixture, path.join(dir, "unused"), "normal", "500"],
+      action: "call_tool",
+      toolName: "echo",
+      timeoutMs: 120,
+      initIdleTimeoutMs: 250,
+      initMaxTimeoutMs: 5000,
+      spawnImpl: spawn,
+      reuseSession: false,
+    });
+    assert.equal(result.content?.[0]?.text, "ready");
+  });
+});

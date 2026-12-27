@@ -479,6 +479,12 @@ export type DeviceToServer =
       error?: string;
     }
   | { type: "approval"; id: string; decision: "approve" | "deny" }
+  /**
+   * PC 端在调用执行期间弹出本机确认（本机强制审批）时告知服务器：这次「call」正在等用户在本机
+   * 点头，不要把这段时间算进调用超时；用户决定后再发 local_approval_done，服务器重新开始计时。
+   */
+  | { type: "local_approval_pending"; id: string }
+  | { type: "local_approval_done"; id: string }
   | {
       type: "set_config";
       name?: string;

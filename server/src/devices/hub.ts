@@ -90,9 +90,16 @@ export type DeviceSocket = {
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
   cleanup?: () => void;
+  /** 本机确认暂停：暂停调用超时计时（暂停期间仍有一个审批安全上限）。 */
+  pause?: () => void;
+  /** 本机确认结束：从完整执行超时重新计时。 */
+  resume?: () => void;
 };
+
+/** 本机确认期间暂停调用超时后的安全上限：用户最迟在这段时间内决定，避免调用永远挂着。 */
+const LOCAL_APPROVAL_PAUSE_MAX_MS = 10 * 60_000;
 
 type Connection = {
   deviceId: string;
@@ -336,6 +343,14 @@ export function createDeviceHub(options: {
   desktopLocal?: boolean;
   /** 可选：测试注入环境变量（默认 `defaultRuntimeEnvironment()`）。 */
   environment?: Record<string, string | undefined>;
+  /**
+   * 可选：执行时重新验证 Bot 仍属于/可见于设备主人（显示/审批时已查过一次）。
+   * 审批挂起期间 Bot 被删除、改为私有或转移时，执行前必须再次拒绝（TOCTOU 防护）。
+   */
+  authorizeBot?: (input: {
+    ownerUserId: string;
+    botId: string;
+  }) => Promise<boolean> | boolean;
 }) {
   const { store } = options;
   const env = options.environment ?? defaultRuntimeEnvironment();
@@ -853,6 +868,16 @@ export function createDeviceHub(options: {
               if (isBrowserExtensionPlatform(record.platform)) {
                 companionHooks?.onStateReport?.(record, message);
               }
+              return;
+            }
+            case "local_approval_pending": {
+              const pending = connection.pending.get(String(message.id));
+              if (pending) pending.pause?.();
+              return;
+            }
+            case "local_approval_done": {
+              const pending = connection.pending.get(String(message.id));
+              if (pending) pending.resume?.();
               return;
             }
             case "result": {
@@ -1508,6 +1533,20 @@ export function createDeviceHub(options: {
       }
 
       if (input.signal?.aborted) return refuse("cancelled", TOOL_STOPPED_ZH);
+      // 执行前再验一次 Bot 归属/可见性：审批挂起期间 Bot 可能被删除、改为私有或转移。
+      if (input.bot?.id && options.authorizeBot) {
+        const allowed = await Promise.resolve(
+          options.authorizeBot({
+            ownerUserId: record.ownerUserId,
+            botId: input.bot.id,
+          }),
+        ).catch(() => false);
+        if (!allowed)
+          return refuse(
+            "refused",
+            "这个机器人已不再对该设备主人可用，操作未执行。",
+          );
+      }
       const connection = connections.get(record.id);
       if (!connection) return refuse("offline", "这台设备当前离线。");
       const id = randomUUID();
@@ -1517,17 +1556,14 @@ export function createDeviceHub(options: {
       );
       try {
         let result = await new Promise<unknown>((resolve, reject) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let paused = false;
           const cleanup = () => {
             clearTimeout(timer);
+            timer = undefined;
             input.signal?.removeEventListener("abort", onAbort);
           };
-          const onAbort = () => {
-            if (!connection.pending.delete(id)) return;
-            cleanup();
-            send(connection, { type: "cancel", id });
-            reject(new DeviceRefusedError(TOOL_STOPPED_ZH));
-          };
-          const timer = setTimeout(() => {
+          const refuseTimeout = () => {
             if (!connection.pending.delete(id)) return;
             cleanup();
             send(connection, { type: "cancel", id });
@@ -1538,9 +1574,38 @@ export function createDeviceHub(options: {
                   : `PC 端 ${Math.round(timeoutMs / 1000)} 秒内没有返回结果。`,
               ),
             );
-          }, timeoutMs);
-          unref(timer);
-          connection.pending.set(id, { resolve, reject, timer, cleanup });
+          };
+          const arm = (ms: number) => {
+            clearTimeout(timer);
+            timer = setTimeout(refuseTimeout, ms);
+            unref(timer);
+          };
+          const onAbort = () => {
+            if (!connection.pending.delete(id)) return;
+            cleanup();
+            send(connection, { type: "cancel", id });
+            reject(new DeviceRefusedError(TOOL_STOPPED_ZH));
+          };
+          const pause = () => {
+            if (paused) return;
+            paused = true;
+            // 本机确认期间不计入执行超时：只留一个审批安全上限，防止用户离开后调用永远挂着。
+            arm(LOCAL_APPROVAL_PAUSE_MAX_MS);
+          };
+          const resume = () => {
+            if (!paused) return;
+            paused = false;
+            arm(timeoutMs);
+          };
+          connection.pending.set(id, {
+            resolve,
+            reject,
+            cleanup,
+            pause,
+            resume,
+          });
+          // 旧版 PC 不会发本机确认暂停通知，行为保持原样（从发出起计时）。
+          arm(timeoutMs);
           input.signal?.addEventListener("abort", onAbort, { once: true });
           if (input.signal?.aborted) {
             onAbort();

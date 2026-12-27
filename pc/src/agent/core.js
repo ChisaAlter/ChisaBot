@@ -508,20 +508,25 @@ function createNodeAgent(options) {
         controller.signal.addEventListener("abort", closePrompt, {
           once: true,
         });
-        const decision = await options
-          .approve({
-            id: `local-${id}`,
-            operation,
-            summary: summarize(operation, args),
-            botName: message.botName,
-            local: true,
-            // 本机确认最多等到这次调用的超时（服务器那边到点就按失败处理），上限 2 分钟。
-            remainingMs: Math.min(
-              120_000,
-              Math.max(10_000, (message.timeoutMs || 120_000) - 5_000),
-            ),
-          })
-          .catch(() => "deny");
+        // 本机确认暂停计入调用超时：先告知服务器暂停计时，决定后恢复；这样用户在想的时候
+        // 调用不会被「PC 端 N 秒内没有返回结果」杀掉。
+        send({ type: "local_approval_pending", id });
+        let decision = "deny";
+        try {
+          decision = await options
+            .approve({
+              id: `local-${id}`,
+              operation,
+              summary: summarize(operation, args),
+              botName: message.botName,
+              local: true,
+              // 本机确认有自己的审批窗口（与服务端审批 TTL 对齐），与执行超时无关。
+              remainingMs: 120_000,
+            })
+            .catch(() => "deny");
+        } finally {
+          send({ type: "local_approval_done", id });
+        }
         controller.signal.removeEventListener("abort", closePrompt);
         if (controller.signal.aborted) return reply(false, "已取消。");
         if (decision !== "approve")
