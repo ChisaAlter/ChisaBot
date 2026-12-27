@@ -1,6 +1,7 @@
 import { compactEvents, type Message } from "@ag-ui/client";
 import { MessageSchema } from "@ag-ui/core/schemas";
 import { inboxStateSchema } from "../../../shared/inbox";
+import { queueWaitCause } from "../../../shared/interaction-protocol";
 import { forgetHistorySummaries } from "../agents/history-budget";
 import { deleteDirectThreadSearchMessages } from "../channels/search-index";
 import { resolveStopTarget } from "../conversations/stop-target";
@@ -227,6 +228,14 @@ export async function handleThreadGetRoutes(
           },
         };
       });
+      const waitCause = queueWaitCause(
+        items.find(
+          (entry) =>
+            entry.status === "held" ||
+            entry.status === "paused" ||
+            entry.status === "queued",
+        ) ?? { status: "none" },
+      );
       return Response.json(
         inboxStateSchema.parse({
           running,
@@ -234,6 +243,7 @@ export async function handleThreadGetRoutes(
           activePhase,
           paused,
           heldReason,
+          waitCause,
           items: itemsWithTriage,
         }),
       );

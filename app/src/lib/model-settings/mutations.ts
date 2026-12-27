@@ -92,11 +92,20 @@ export function discoverModelsMutationOptions() {
   });
 }
 
+/** 保存「备用模型」的响应：models 之外带保存时按目录核对的不可用清单（R4-2.7）。 */
+export type FallbackModelsSaveResult = {
+  models: string[];
+  unavailable: string[];
+  checked: boolean;
+};
+
 /** 保存「备用模型」顺序并通过 setQueryData + invalidateQueries 刷新服务器视图。 */
 export function saveFallbackModelsMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     meta: { suppressGlobalErrorToast: true },
-    mutationFn: async (models: string[]): Promise<{ models: string[] }> => {
+    mutationFn: async (
+      models: string[],
+    ): Promise<FallbackModelsSaveResult> => {
       const response = await client("/api/admin/model-fallbacks", {
         method: "PUT",
         body: { models },
@@ -104,13 +113,23 @@ export function saveFallbackModelsMutationOptions(queryClient: QueryClient) {
       });
       const parsed = (await response.json().catch(() => null)) as {
         models?: string[];
+        unavailable?: string[];
+        checked?: boolean;
       } | null;
       if (!parsed || !Array.isArray(parsed.models))
         throw new Error("保存失败，请重试");
-      return { models: parsed.models };
+      return {
+        models: parsed.models,
+        unavailable: Array.isArray(parsed.unavailable)
+          ? parsed.unavailable
+          : [],
+        checked: parsed.checked === true,
+      };
     },
     onSuccess: (saved) => {
-      queryClient.setQueryData(modelSettingsKeys.fallbacks, saved);
+      queryClient.setQueryData(modelSettingsKeys.fallbacks, {
+        models: saved.models,
+      });
       return queryClient.invalidateQueries({
         queryKey: modelSettingsKeys.fallbacks,
       });

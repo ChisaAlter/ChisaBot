@@ -4,7 +4,9 @@ import { Observable } from "rxjs";
 import { estimateEventCostUsd } from "../../shared/usage-pricing";
 import {
   type FallbackUse,
+  type QuotaWaitEvent,
   withFallbackListener,
+  withQuotaWaitListener,
 } from "./agents/model-fallback";
 import type { ModelCallContext, ModelCallMeter } from "./quotas/model-call-meter";
 import type { QuotaReservation } from "./quotas/service";
@@ -374,8 +376,23 @@ export function meterRun(
     const onFallback = (use: FallbackUse) => {
       meter.fallback ??= use;
     };
+    /*
+     * 限额 / 冷却等待（R4-4.1）：模型调用内部的配额退避此前对外界完全不可见——worker 步骤、inbox
+     * 快照、状态聚合工具在几十秒到几分钟里只能显示 running，依赖它的 agent 误判「卡住」重复开工。
+     * 这里把 model-fallback 的同步观测落成事件流里的一等公民 CUSTOM 事件（与 chisabot.capacity
+     * 同一范式），下游 worker 步骤观察器 / 无头回合 deadline / 前端各自按已存通道消费。
+     */
+    const onQuotaWait = (wait: QuotaWaitEvent) => {
+      if (subscriber.closed) return;
+      subscriber.next({
+        type: EventType.CUSTOM,
+        name: "chisabot.quota-wait",
+        value: wait,
+      } as BaseEvent);
+    };
     const subscription = meters.run(meter, () =>
       withFallbackListener(onFallback, () =>
+        withQuotaWaitListener(onQuotaWait, () =>
         run().subscribe({
           next: (event) => {
             if (
@@ -400,6 +417,7 @@ export function meterRun(
           error: (error) => subscriber.error(error),
           complete: () => subscriber.complete(),
         }),
+        ),
       ),
     );
     return () => subscription.unsubscribe();

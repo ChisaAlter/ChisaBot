@@ -34,7 +34,10 @@ import {
 } from "@/lib/conversations/thread-inbox";
 import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { QueueHoldReason } from "../../../../../shared/interaction-protocol";
+import {
+  type QueueHoldReason,
+  queueWaitCause,
+} from "../../../../../shared/interaction-protocol";
 
 export type QueueDockProps = {
   threadId?: string | null;
@@ -65,6 +68,27 @@ export function holdReasonLabel(
       return t("queue.hold.serverRestart");
     case "demote_aborted":
       return t("queue.hold.demoteAborted");
+    default:
+      return t("queue.hold.default");
+  }
+}
+
+/**
+ * 跨端统一等待原因（D8）的文案层：唯一判定规则在 shared/interaction-protocol 的 queueWaitCause，
+ * 这里只做「原因键 → 文案」翻译，不再自行组合 status/holdReason。
+ */
+export function queueWaitCauseLabel(cause: string | null | undefined): string {
+  switch (cause) {
+    case "held_user_stop":
+      return t("queue.hold.userStop");
+    case "held_run_error":
+      return t("queue.hold.runError");
+    case "held_server_restart":
+      return t("queue.hold.serverRestart");
+    case "held_demote_aborted":
+      return t("queue.hold.demoteAborted");
+    case "paused":
+      return t("queue.hold.default");
     default:
       return t("queue.hold.default");
   }
@@ -155,9 +179,16 @@ function QueueDockImpl({
     [dockItems],
   );
   const hasHeld = heldItems.length > 0;
-  const primaryHoldReason = heldItems.find(
-    (item) => item.holdReason,
-  )?.holdReason;
+  const primaryHeld = heldItems.find((item) => item.holdReason) ?? heldItems[0];
+  const primaryHoldReason = primaryHeld?.holdReason;
+  // D8：展示口径与 shared queueWaitCause 对齐——同一规则、同一键，服务端 waitCause 字段同源。
+  const primaryWaitCause = primaryHeld
+    ? queueWaitCause({
+        status: primaryHeld.status,
+        holdReason: primaryHeld.holdReason,
+        deliveryMode: primaryHeld.deliveryMode,
+      })
+    : null;
 
   // 若用户在编辑期间该条已被服务端认领出队，把未保存修改退回输入框，避免丢字。
   useEffect(() => {
@@ -419,7 +450,9 @@ function QueueDockImpl({
           <span className="queue-dock-held-info">
             <span aria-hidden="true" className="triage-dot is-warn" />
             <span className="min-w-0 truncate">
-              {holdReasonLabel(primaryHoldReason)}
+              {primaryWaitCause
+                ? queueWaitCauseLabel(primaryWaitCause)
+                : holdReasonLabel(primaryHoldReason)}
             </span>
           </span>
           <div className="queue-dock-held-ops">

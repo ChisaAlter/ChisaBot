@@ -81,11 +81,24 @@ export function createModelFallbackStore(database: Database): ModelFallbackStore
   };
 }
 
+/**
+ * 保存时的即时可用性反馈（竞品借鉴 R4-2.7，OpenBot #41999 同形态）：备用模型只有真出故障时
+ * 才会被用到——保存一个注定被跳过的 backup（目录里不可用 / 不支持工具调用），用户要等 failover
+ * 真发生那天才发现它无效。所以保存响应里带上按当前完整目录核对的不可用清单，UI 即时明说；
+ * 目录暂时读不到 / 过期时 `checked=false`（目录没资格否决手输的模型，与 fallbackCandidates 一致）。
+ */
+export type ModelFallbackSaveResult = ModelFallbackSettings & {
+  /** 按当前目录核对后确认会被跳过的模型 id；`checked=false` 时恒为空（不代表可用）。 */
+  unavailable: string[];
+  /** 本次是否完成了完整目录核对。 */
+  checked: boolean;
+};
+
 export type ModelFallbackService = {
   /** 聊天每一轮问候选时用（缓存 30 秒）。 */
   models(): Promise<string[]>;
   get(): Promise<ModelFallbackSettings>;
-  save(input: unknown, actorUserId?: string): Promise<ModelFallbackSettings>;
+  save(input: unknown, actorUserId?: string): Promise<ModelFallbackSaveResult>;
   routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>): Hono<{ Variables: AppVariables }>;
 };
 
@@ -93,6 +106,14 @@ export function createModelFallbackService(options: {
   store: ModelFallbackStore;
   now?: () => number;
   cacheMs?: number;
+  /**
+   * 保存时核对可用性的目录快照（与 fallbackCandidates 同一份目录）。返回 entries + stale 标记；
+   * 缺省或抛错时按「无法核对」处理，保存照常成功。
+   */
+  catalog?: () => Promise<{
+    models: readonly (string | { id: string; supportsTools?: boolean })[];
+    stale?: boolean;
+  }>;
 }): ModelFallbackService {
   const now = options.now ?? Date.now;
   const cacheMs = options.cacheMs ?? 30_000;
@@ -113,7 +134,27 @@ export function createModelFallbackService(options: {
       const models = parseFallbackModels(input);
       await options.store.write(models, actorUserId);
       cached = { at: now(), models };
-      return { models };
+      // 保存即时核对（R4-2.7）：目录核对不上不阻塞保存——读取失败按「无法核对」而不是「不可用」。
+      let checked = false;
+      let unavailable: string[] = [];
+      if (options.catalog && models.length > 0) {
+        const snapshot = await options.catalog().catch(() => null);
+        if (snapshot && !snapshot.stale) {
+          const entries = snapshot.models
+            .map((row) => (typeof row === "string" ? { id: row } : row))
+            .filter((row) => typeof row.id === "string" && row.id);
+          if (entries.length > 0) {
+            checked = true;
+            const usable = new Set(
+              entries
+                .filter((row) => row.supportsTools !== false)
+                .map((row) => row.id),
+            );
+            unavailable = models.filter((id) => !usable.has(id));
+          }
+        }
+      }
+      return { models, unavailable, checked };
     },
     routes(requireUser) {
       const routes = new Hono<{ Variables: AppVariables }>();

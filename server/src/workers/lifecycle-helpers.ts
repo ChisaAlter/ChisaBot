@@ -71,6 +71,39 @@ export function createWorkerStepObserver(
     ) {
       state.step = "等待后台执行位";
       persistLive(workerId);
+    } else if (
+      e.type === EventType.CUSTOM &&
+      "name" in e &&
+      e.name === "chisabot.quota-wait"
+    ) {
+      /*
+       * 限额 / 冷却等待（R4-4.1）：模型在配额退避里时把等待原因写上步骤——否则 worker 视图在
+       * 几十秒到几分钟里冻结在上一句步骤，状态聚合（worker_status / list_agents）看着像卡住，
+       * 依赖它的 agent 会重复开工。end 闭合后回到通用「正在想怎么做」，后续真实步骤照常覆盖。
+       */
+      const wait = (
+        e as BaseEvent & {
+          value?: {
+            phase?: string;
+            reason?: string;
+            cooldownSeconds?: number | null;
+          };
+        }
+      ).value;
+      if (wait?.phase === "begin" || wait?.phase === "candidate-skip") {
+        const seconds =
+          typeof wait.cooldownSeconds === "number" && wait.cooldownSeconds > 0
+            ? `（约 ${wait.cooldownSeconds >= 60 ? `${Math.round(wait.cooldownSeconds / 60)} 分钟` : `${wait.cooldownSeconds} 秒`}）`
+            : "";
+        state.step =
+          wait.reason === "unavailable"
+            ? `等待模型服务恢复${seconds}`
+            : `等待模型限额恢复${seconds}`;
+        persistLive(workerId);
+      } else if (wait?.phase === "end") {
+        state.step = "正在想怎么做";
+        persistLive(workerId);
+      }
     } else if (e.type === EventType.TOOL_CALL_START && e.toolCallId) {
       calls.set(e.toolCallId, { name: e.toolCallName ?? "", args: "" });
     } else if (e.type === EventType.TOOL_CALL_ARGS && e.toolCallId) {

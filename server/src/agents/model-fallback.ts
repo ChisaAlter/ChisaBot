@@ -36,6 +36,49 @@ export type FallbackReason = "quota" | "unavailable" | "rejected" | "refused";
 export type FallbackUse = { from: string; to: string; reason: FallbackReason };
 type FallbackListener = (use: FallbackUse) => void;
 
+/**
+ * 「这一轮正在等限额 / 冷却」的结构化观测（竞品借鉴 R4-4.1，OpenBot #42005 同形态）：
+ * 主模型撞额度进冷却、候选链逐个再撞冷却的等待，此前完全发生在模型调用内部——worker 视图 /
+ * inbox / 工作流步骤状态全部冻结在 running，依赖状态聚合的 agent（list_agents / worker_status）
+ * 只能看到「在跑」，误判卡住而重复开工。这里把冷却决策同步成同步观测事件，接线方
+ * （agent-runner）把它落成一等公民的等待原因（与 capacity_wait 同一范式）。
+ *
+ * - begin：一次调用首次决定「等冷却 / 换候选」时发出一次，带主模型的冷却剩余秒数与原因；
+ * - candidate-skip：候选因冷却 / 套餐不可用被跳过（可多次，附候选 id 与原因）；
+ * - end：链式兜底落定（无论成功换模、主模型恢复还是耗尽抛错）时发出一次闭合。
+ */
+export type QuotaWaitEvent =
+  | {
+      phase: "begin";
+      model: string;
+      reason: FallbackReason;
+      cooldownSeconds: number | null;
+      indefinite?: boolean;
+    }
+  | {
+      phase: "candidate-skip";
+      model: string;
+      candidate: string;
+      reason: string;
+    }
+  | { phase: "end"; model: string; outcome: "recovered" | "switched" | "exhausted" };
+export type QuotaWaitListener = (event: QuotaWaitEvent) => void;
+
+const quotaWaitListeners = new AsyncLocalStorage<QuotaWaitListener>();
+export function withQuotaWaitListener<T>(
+  listener: QuotaWaitListener,
+  run: () => T,
+): T {
+  return quotaWaitListeners.run(listener, run);
+}
+function announceQuotaWait(event: QuotaWaitEvent) {
+  try {
+    quotaWaitListeners.getStore()?.(event);
+  } catch {
+    // 观测失败不影响回答。
+  }
+}
+
 /*
  * 谁想知道「这一轮换了模型」：聊天运行（context-usage.ts meterRun → RUN_FINISHED 的
  * metadata.modelFallback → 对话里的淡色小字）和管理员自检（admin-smoke.ts）。AsyncLocalStorage，
@@ -978,19 +1021,62 @@ export function fallbackLanguageModel<T>(
           ...(until === Number.POSITIVE_INFINITY ? { indefinite: true } : {}),
         });
       }
+      /*
+       * 走到这里 = 主模型这一轮没能直接答上（冷却跳过或刚失败）：对外发出一次结构化
+       * 「在等限额 / 冷却」的 begin，直到候选链落定才闭合（R4-4.1）。拒绝重试（rejected）
+       * 不算等待——那次重试紧跟着发生，不把状态视图带进「等待」。
+       */
+      let quotaWaitOpen = false;
+      if (reason !== "rejected") {
+        const cooldownUntil = cooldown.get(primaryId);
+        const remaining =
+          cooldownUntil !== undefined && Number.isFinite(cooldownUntil)
+            ? Math.max(0, Math.round((cooldownUntil - now()) / 1000))
+            : null;
+        announceQuotaWait({
+          phase: "begin",
+          model: primaryId,
+          reason,
+          cooldownSeconds: remaining,
+          ...(cooldownUntil === Number.POSITIVE_INFINITY
+            ? { indefinite: true }
+            : {}),
+        });
+        quotaWaitOpen = true;
+      }
+      const closeQuotaWait = (outcome: "recovered" | "switched" | "exhausted") => {
+        if (!quotaWaitOpen) return;
+        quotaWaitOpen = false;
+        announceQuotaWait({ phase: "end", model: primaryId, outcome });
+      };
       const skipped: { model: string; reason: FallbackSkipReason }[] = [];
       for (const id of list) {
         parentSignal?.throwIfAborted();
         if (id === primaryId) continue;
         if (isModelPlanUnavailable(id, now())) {
           skipped.push({ model: id, reason: "plan-unavailable" });
+          if (quotaWaitOpen)
+            announceQuotaWait({
+              phase: "candidate-skip",
+              model: primaryId,
+              candidate: id,
+              reason: "plan-unavailable",
+            });
           continue;
         }
         if (coolingDown(id, now())) {
+          const skipReason = cooledReason.get(id) ?? "unavailable";
           skipped.push({
             model: id,
-            reason: cooledReason.get(id) ?? "unavailable",
+            reason: skipReason,
           });
+          if (quotaWaitOpen)
+            announceQuotaWait({
+              phase: "candidate-skip",
+              model: primaryId,
+              candidate: id,
+              reason: skipReason,
+            });
           continue;
         }
         const other = deps.build(id) as Model | null;
@@ -1034,6 +1120,7 @@ export function fallbackLanguageModel<T>(
             reason,
           });
           announce({ from: primaryId, to: id, reason });
+          closeQuotaWait("switched");
           return result;
         } catch (error) {
           if (parentSignal?.aborted) throw error;
@@ -1074,7 +1161,9 @@ export function fallbackLanguageModel<T>(
       // 这一次主模型是因为冷却被跳过的（没真的试）：候选都不行就再试一次主模型，它可能已经恢复了。
       if (!firstError) {
         try {
-          return await primaryCall(primaryOptions);
+          const probed = await primaryCall(primaryOptions);
+          closeQuotaWait("recovered");
+          return probed;
         } catch (probeError) {
           if (parentSignal?.aborted) throw probeError;
           // 探测也失败：主模型与所有候选都不可用，同样按链式兜底耗尽给出原因（R3-2.2）。
@@ -1089,6 +1178,7 @@ export function fallbackLanguageModel<T>(
             })),
             candidatesConfigured: list.length > 0,
           });
+          closeQuotaWait("exhausted");
           throw new FallbackExhaustedError(
             probeError,
             primaryId,
@@ -1106,6 +1196,7 @@ export function fallbackLanguageModel<T>(
         skipped: skipped.map((row) => ({ model: row.model, reason: row.reason })),
         candidatesConfigured: list.length > 0,
       });
+      closeQuotaWait("exhausted");
       throw new FallbackExhaustedError(firstError, primaryId, skipped, list.length > 0);
     };
   return new Proxy(model as unknown as object, {
