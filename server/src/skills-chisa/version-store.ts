@@ -680,11 +680,22 @@ export function createSkillVersionStore(
       throw new SkillVersionError("无法写入技能不可变版本快照。", 400);
     }
 
+    /*
+     * 头部指针只有在真的指向了新版本时才 bump updated_at：同一内容重复记录
+     * （重复导入 / 重复保存）时 revision 行因 ON CONFLICT DO NOTHING 不变，
+     * 头部若再 bump 时间戳就会让「上次更新」撒谎——版本栈下游会把这当成一次真实变更。
+     */
     await sql.unsafe(
       `INSERT INTO chisabot_skill_heads (skill_slug, current_revision_id, updated_at)
        VALUES ($1, $2, now())
        ON CONFLICT (skill_slug)
-       DO UPDATE SET current_revision_id = EXCLUDED.current_revision_id, updated_at = now()`,
+       DO UPDATE SET
+         current_revision_id = EXCLUDED.current_revision_id,
+         updated_at = CASE
+           WHEN chisabot_skill_heads.current_revision_id IS DISTINCT FROM EXCLUDED.current_revision_id
+           THEN now()
+           ELSE chisabot_skill_heads.updated_at
+         END`,
       [input.skillSlug, saved.id],
     );
 

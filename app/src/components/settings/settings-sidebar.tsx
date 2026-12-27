@@ -23,56 +23,60 @@ import { type Locale, useLocale, useT } from "@/lib/i18n";
 import { pcBridge } from "@/lib/pc-bridge";
 import {
   generalSectionTitle,
+  settingsGroupLabel,
   settingsPageTitle,
 } from "@/lib/settings/i18n";
 import {
-  COMMON_SETTINGS_PAGE_IDS,
   GENERAL_SECTIONS,
   generalSectionForHash,
   navGroups,
   type SettingsViewer,
 } from "@/lib/settings/registry";
 
+/**
+ * 左栏分层：上级是设置组（可折叠），组内是子项。
+ * 「常规」页自己的四个分区（常规/外观/快捷键/个性化）展开在顶层分组里。
+ * 展开的持久化：当前页所在的组总是展开；其余组按 localStorage 记忆，没记过时默认展开。
+ */
 function preferenceGroups(
   viewer: SettingsViewer,
   current: string | undefined,
   locale: Locale,
-  commonLabel: string,
-  advancedLabel: string,
 ): RailGroup[] {
-  const pages = navGroups(viewer).flatMap(({ pages }) => pages);
-  const primary: RailItem[] = GENERAL_SECTIONS.map(({ id, title, icon }) => ({
-    title: generalSectionTitle(id, title, locale),
-    icon,
-    exact: true,
-    selected: current === id,
-    linkOptions: { to: "/settings", hash: id === "general" ? "" : id },
-  }));
-  const more: RailItem[] = [];
-  const links = new Map<string, RailItem>();
-  for (const page of pages) {
-    if (page.id === "general") continue;
-    const item = {
-      title: settingsPageTitle(page, locale),
-      icon: page.icon,
-      linkOptions: { to: page.to } as LinkOptions,
-    };
-    if ((COMMON_SETTINGS_PAGE_IDS as readonly string[]).includes(page.id)) {
-      links.set(page.id, item);
-    } else {
-      more.push(item);
+  const generalItems: RailItem[] = GENERAL_SECTIONS.map(
+    ({ id, title, icon }) => ({
+      title: generalSectionTitle(id, title, locale),
+      icon,
+      exact: true,
+      selected: current === id,
+      linkOptions: { to: "/settings", hash: id === "general" ? "" : id },
+    }),
+  );
+  const groups: RailGroup[] = [];
+  for (const { group, pages } of navGroups(viewer)) {
+    const items: RailItem[] = [];
+    if (group.id === "general") {
+      /* 「我的」组的子项全部指向 /settings 的 hash 分区：别的设置页都以 /settings 开头，
+         inGroup 的前缀匹配会让这个组永远算「当前所在」。hash 变化交给下面 useRouterState 订阅，
+         这里用 exact + pathname 精确匹配。 */
+      items.push(...generalItems);
     }
-  }
-  for (const id of COMMON_SETTINGS_PAGE_IDS) {
-    const item = links.get(id);
-    if (item) primary.push(item);
-  }
-  const groups: RailGroup[] = [{ label: commonLabel, items: primary }];
-  if (more.length) {
+    for (const page of pages) {
+      if (page.id === "general") continue;
+      items.push({
+        title: settingsPageTitle(page, locale),
+        icon: page.icon,
+        linkOptions: { to: page.to } as LinkOptions,
+      });
+    }
+    if (!items.length) continue;
     groups.push({
-      label: advancedLabel,
-      collapsible: { storageKey: "chisabot-preferences-more" },
-      items: more,
+      label: settingsGroupLabel(group.id, locale) ?? group.label,
+      collapsible: {
+        storageKey: `chisabot-settings-group-${group.id}`,
+        defaultOpen: true,
+      },
+      items,
     });
   }
   return groups;
@@ -107,15 +111,8 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
         : undefined,
   });
   const groups = useMemo(
-    () =>
-      preferenceGroups(
-        viewer,
-        current,
-        locale,
-        t("settings.common"),
-        t("settings.advanced"),
-      ),
-    [viewer, current, locale, t],
+    () => preferenceGroups(viewer, current, locale),
+    [viewer, current, locale],
   );
   const search = useSettingsSearch(viewer);
   const back = botsTarget();

@@ -824,6 +824,40 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   gap: 8px;
 }
 
+/*
+ * 窄卡（900 三栏下审批/确认卡内容宽 ~370px）：四个操作不再单项孤立换行——「拒绝」掉到第二行、
+ * 「始终允许此范围」右对齐紧贴拒绝、层级被打散。改为整组换行：主行只放决定类按钮（允许/拒绝），
+ * 「始终允许」整行左对齐独占第二行，与决定按钮拉开一级视觉距离，避免误点放行。
+ * `.decision-card` 宽度 min(100%, 560px) 由容器宽决定，故用容器查询而非视口断点。
+ */
+.decision-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 470px) {
+  .decision-actions {
+    gap: 6px;
+  }
+  /* 窄卡比宽卡少 4px/侧的按钮内边距，三个决定按钮才挤得进同一行，不再让「拒绝」孤零零掉到第二行。 */
+  .decision-actions [data-slot="button"] {
+    min-width: 0;
+    padding-inline: 10px;
+  }
+  /*
+   * 「始终允许此范围」是范围更大的授权（记住该范围不再询问），不是普通次级操作：
+   * 独占一行、左对齐、上留一道间距，和「拒绝」不在同一排相邻，防误点放行。
+   */
+  .decision-actions .cf-always,
+  .decision-actions .cf-lock {
+    margin-left: 0;
+    flex-basis: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    margin-top: 2px;
+    padding: 4px 0;
+  }
+}
+
 /* 已决定态单行收起（比待决定态显著更轻，走 data-surface="inset" 13px） */
 .decision-settled-row {
   width: min(100%, var(--chat-card-sub-w, 560px));
@@ -983,7 +1017,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 }
 
 /* --------------------------------------------------------------------------
- * 4. 辅助卡收口（ScheduleCard 560px / JsonRenderSurface 736px / GalleryFrame / RefusedCard / BrowseChip）
+ * 4. 辅助卡收口（ScheduleCard 560px / JsonRenderSurface 744px / GalleryFrame / RefusedCard / BrowseChip）
  * -------------------------------------------------------------------------- */
 .schedule-card-v2 {
   width: min(100%, var(--chat-card-sub-w, 560px));

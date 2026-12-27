@@ -39,6 +39,7 @@ import { createPromptWorkbenchRoutes } from "../prompts/routes";
 import type { QuotaService } from "../quotas/service";
 import { createWebhookPanelRoutes } from "../responsibilities/webhook-panel-routes";
 import { createSharingRoutes } from "../sharing/routes";
+import { createSkillBaselineRoutes } from "../skills-chisa/baseline";
 import { createSystemUpdateRoutes } from "../system-update";
 import type { UserPreferencesStore } from "../user-preferences";
 import { createWebSearchRoutes } from "../web/tools";
@@ -407,6 +408,14 @@ export function buildExtraRoutesFactory(deps: {
     [
       "/api/admin/harness",
       modelStack.harnessSettingsService.routes(requireUser),
+    ],
+    [
+      "/api/admin/skill-baseline",
+      createSkillBaselineRoutes({
+        baseline: mediaTools.skillBaseline,
+        store: infra.pluginStore,
+        requireUser,
+      }),
     ],
     [
       "/api/admin/prompts",

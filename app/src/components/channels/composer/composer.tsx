@@ -1,4 +1,3 @@
-import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { useRouter } from "@tanstack/react-router";
 import { hasChips, isSegmentsEmpty, type Segment } from "prompt-area/helpers";
 import {
@@ -14,6 +13,7 @@ import {
   useOptionalModelAdmin,
 } from "@/components/agents/model-setup-hint";
 import { useElementSync, useExternalConnection } from "@/hooks";
+import { useElementWidth } from "@/hooks/use-element-width";
 import { useBusySendMode } from "@/lib/chat/busy-send-mode";
 import {
   attachmentIdsInContent,
@@ -849,6 +849,7 @@ function ComposerImpl({
     setExpanded,
     wrappedMultiline,
   });
+  const composerWidth = useElementWidth(containerRef);
   const { placeholder } = useComposerPlaceholder({
     agentName,
     busySendMode,
@@ -857,6 +858,7 @@ function ComposerImpl({
     composing,
     disabled,
     isBusy,
+    containerWidth: composerWidth,
   });
   const handleEditorKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -908,15 +910,7 @@ function ComposerImpl({
       canSendRecording={canSendRecording}
       className={className}
       compact={compact}
-      extraTools={
-        conversation && shape === "card" && expanded ? (
-          <div className="chat-composer-tools">
-            {spotlightButton}
-            {leadingControl}
-            {contextControl}
-          </div>
-        ) : null
-      }
+      extraTools={null}
       containerRef={containerRef}
       dictation={dictation}
       dragOver={canAttach && dragOver}
@@ -1006,7 +1000,7 @@ function ComposerImpl({
       toolbarEnd={
         <>
           {modelPicker}
-          {!conversation && contextControl}
+          {contextControl}
           {dictationButton}
           {conversationShapeToggle}
           {expandToggle}
@@ -1018,21 +1012,8 @@ function ComposerImpl({
         conversation ? (
           <>
             {renderAttachButton(true)}
-            <button
-              aria-expanded={expanded}
-              aria-label={t(
-                expanded
-                  ? "chat.composer.collapseTools"
-                  : "chat.composer.expandTools",
-              )}
-              className="composer-tools-toggle"
-              data-testid={expanded ? "composer-collapse" : "composer-expand"}
-              onClick={() => setExpanded(!expanded)}
-              type="button"
-            >
-              <IconAdjustmentsHorizontal aria-hidden size={17} stroke={1.8} />
-              <span>{t("chat.composer.tools")}</span>
-            </button>
+            {spotlightButton}
+            {leadingControl}
             {workspaceControl}
           </>
         ) : (

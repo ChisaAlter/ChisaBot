@@ -5,7 +5,6 @@ import {
   settingsPageTitle,
 } from "@/lib/settings/i18n";
 import {
-  COMMON_SETTINGS_PAGE_IDS,
   type SettingsViewer,
   visiblePages,
 } from "@/lib/settings/registry";
@@ -111,14 +110,9 @@ export function searchPalette(
     const navPages = visiblePages(options.viewer).filter(
       (page) => page.nav !== false,
     );
-    const common = COMMON_SETTINGS_PAGE_IDS.map((id) =>
-      navPages.find((page) => page.id === id),
-    ).filter((page): page is (typeof navPages)[number] => Boolean(page));
-    const rest = navPages.filter(
-      (page) => !(COMMON_SETTINGS_PAGE_IDS as readonly string[]).includes(page.id),
-    );
-    const pages = [...common, ...rest].map((page) => pageEntry(page, locale));
-    return [...actions, ...pages].slice(0, limit);
+    // 空查询：一页不落，按登记表顺序（即分组顺序）全部列出，不截断。
+    const pages = navPages.map((page) => pageEntry(page, locale));
+    return [...actions, ...pages];
   }
   const tokens = q.split(" ").filter(Boolean);
   const actions = options.actions

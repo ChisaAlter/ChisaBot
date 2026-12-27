@@ -10,6 +10,7 @@ import {
   FOCUS_VISIBLE_MATCHES_ALLOWLIST,
   findBareConsoleViolations,
   findBuiltInThemeAccentContrastViolations,
+  findCanonicalTokenRedefinitionViolations,
   findChatDirAutoViolations,
   findClipboardBypassViolations,
   findComposerSlotViolations,
@@ -595,6 +596,48 @@ describe("Rule 24: project-wide prohibition on focus borders, outlines, and ring
     expect(good).toEqual([]);
   });
 
+  test("CSS: glass-composer focus elevation shadow exemption is narrow and verifiable", () => {
+    // (a) .glass-composer 的上浮投影（非零 Y 偏移 drop shadow）放行
+    const composerElevation = findCssNoFocusBorderViolations(
+      `
+        html .a-monolith .glass-composer:focus-within:not([data-drag-over="true"]) {
+          background: var(--surface-solid-elevated);
+          box-shadow: var(--shadow-2);
+        }
+        .glass-composer:focus-within {
+          box-shadow: 0 18px 44px -8px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.07);
+        }
+      `,
+      "app/src/styles/composer-rail-v93.css",
+    );
+    expect(composerElevation).toEqual([]);
+
+    const blocked = findCssNoFocusBorderViolations(
+      `
+        /* (b) 其他选择器的 focus 阴影仍被拦（即便同样是上浮投影形态） */
+        .other-input:focus-within {
+          box-shadow: 0 18px 44px -8px rgba(15, 23, 42, 0.18);
+        }
+        /* (c) composer 上的光晕 ring 模式仍被拦 */
+        .glass-composer:focus-within {
+          box-shadow: 0 0 0 3px var(--focus);
+        }
+        .glass-composer:focus-visible {
+          box-shadow: 0 0 0 2px var(--accent), 0 8px 20px rgba(0, 0, 0, 0.1);
+        }
+        /* (d) composer 上的 focus border-color 仍被拦 */
+        .glass-composer:focus-within {
+          border-color: var(--accent);
+        }
+      `,
+      "app/src/styles/composer-rail-v93.css",
+    );
+    expect(blocked).toHaveLength(4);
+    expect(blocked.every((v) => v.rule === "Rule 24 (no-focus-border)")).toBe(true);
+    expect(blocked.filter((v) => v.message.includes("box-shadow"))).toHaveLength(3);
+    expect(blocked.some((v) => v.message.includes("border-color: var(--accent)"))).toBe(true);
+  });
+
   test("CSS: handles nested focus rules", () => {
     const nested = findCssNoFocusBorderViolations(
       `
@@ -765,6 +808,79 @@ describe("Rule 25: full-matrix skin contrast", () => {
         (v) => v.message.includes("lower baseline floor"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("Rule 35: canonical design tokens single source", () => {
+  test("flags redefinition outside tokens.css and allows tokens.css itself", () => {
+    const bad = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); --chat-content-w: 744px; }",
+    );
+    expect(bad).toHaveLength(2);
+    expect(bad[0]?.rule).toBe("Rule 35 (canonical-design-tokens)");
+
+    const good = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/tokens.css",
+      ":root { --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1); }",
+    );
+    expect(good).toEqual([]);
+
+    const unrelated = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --glass-collapse-ms: var(--dur-collapse); }",
+    );
+    expect(unrelated).toEqual([]);
+  });
+
+  test("honours the scoped workbench composer gap allowlist", () => {
+    const allowed = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-composer-bottom-gap: 10px; }",
+    );
+    expect(allowed).toEqual([]);
+    const forked = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-content-w: 700px; }",
+    );
+    expect(forked).toHaveLength(1);
+  });
+});
+
+
+describe("Rule 35: canonical design tokens single source", () => {
+  test("flags redefinition outside tokens.css and allows tokens.css itself", () => {
+    const bad = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); --chat-content-w: 744px; }",
+    );
+    expect(bad).toHaveLength(2);
+    expect(bad[0]?.rule).toBe("Rule 35 (canonical-design-tokens)");
+
+    const good = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/tokens.css",
+      ":root { --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1); }",
+    );
+    expect(good).toEqual([]);
+
+    const unrelated = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --glass-collapse-ms: var(--dur-collapse); }",
+    );
+    expect(unrelated).toEqual([]);
+  });
+
+  test("honours the scoped workbench composer gap allowlist", () => {
+    const allowed = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-composer-bottom-gap: 10px; }",
+    );
+    expect(allowed).toEqual([]);
+    const forked = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-content-w: 700px; }",
+    );
+    expect(forked).toHaveLength(1);
   });
 });
 

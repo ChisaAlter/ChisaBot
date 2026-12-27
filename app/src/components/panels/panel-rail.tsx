@@ -1116,6 +1116,9 @@ const PanelRailBody = memo(function PanelRailBody({
           />
         )}
         {moveActionsToStage ? null : headActions}
+        {/* 右栏头部是拖窗区，但它晚于顶栏渲染、会盖掉窗口按钮的 no-drag 挖孔；
+         * 末尾这一小块把窗控所在区域再标回 no-drag，窗口按钮点击才不会被当成拖窗。 */}
+        <span aria-hidden className="rail-head-drag-guard" />
       </header>
       {moveActionsToStage && active && stageActionsSlot
         ? createPortal(headActions, stageActionsSlot)

@@ -82,10 +82,11 @@ export type RailGroup = {
 function inGroup(group: RailGroup, pathname: string) {
   return group.items.some((item) => {
     const to = item.linkOptions?.to;
-    return (
-      typeof to === "string" &&
-      (pathname === to || pathname.startsWith(`${to}/`))
-    );
+    if (typeof to !== "string") return false;
+    /* exact 的行（设置的「我的」组全部指向 /settings 的 hash 分区）只做精确匹配：
+       否则 /settings 前缀会让这个组在每个设置页都算「当前所在」，永远无法折叠。 */
+    if (item.exact) return pathname === to;
+    return pathname === to || pathname.startsWith(`${to}/`);
   });
 }
 

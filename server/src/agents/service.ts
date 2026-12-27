@@ -255,6 +255,12 @@ export type CoworkerServiceDeps = {
   allowedHosts?: ReadonlySet<string>;
   /** Where a change to a Bot is recorded. Absent in tests that do not care about the trail. */
   auditStore?: AuditStore;
+  /**
+   * 新 Bot 的技能基线钩子（B3，OpenBot #39416 思路）：创建成功后为这位主人补装管理员配置的
+   * 基线技能。best-effort——基线失败绝不反过来让「创建 Bot」失败（Bot 已经建好），
+   * 失败细节由钩子自己记录。缺席时（测试、未配置）什么也不做。
+   */
+  installSkillBaseline?: (ownerUserId: string) => Promise<void>;
 };
 
 /** What a Bot-made coworker carries that a form-made one does not. */
@@ -396,6 +402,16 @@ export function createCoworkerService(deps: CoworkerServiceDeps) {
         hasKey: Boolean(parsed.value.auth),
         ...(options.audit ?? {}),
       });
+      if (deps.installSkillBaseline) {
+        try {
+          await deps.installSkillBaseline(actor.id);
+        } catch (error) {
+          logger.error(
+            `[agents] skill baseline install after creating ${agent.id} failed:`,
+            error,
+          );
+        }
+      }
       return { ok: true, agent };
     },
 

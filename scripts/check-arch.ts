@@ -4470,6 +4470,26 @@ function isAllowedFocusBoxShadowSuppression(val: string): boolean {
   return normalized === "none" || ZERO_BOX_SHADOW_RE.test(normalized);
 }
 
+/* Rule 24 窄豁免：仅 .glass-composer 的聚焦上浮投影（elevation drop shadow）。
+ * 规则意图是禁光晕式 focus-ring（`0 0 0 Npx color`，零偏移圆环描边），
+ * 而带正 Y 偏移/负 spread 的上浮投影是悬浮高程，不是 ring：
+ * 用户 2026-12-11（commit 1f0571ff）与 2026-12-27 两次明确要求 composer 聚焦悬浮阴影。
+ * ring 模式、其他选择器的 focus 阴影、focus 边框仍一律禁止。 */
+const GLASS_COMPOSER_FOCUS_RE = /\.glass-composer\b/;
+/* 光晕 ring 层：x/y 偏移皆零（`0 0 …` 或 `inset 0 0 …` 开头的阴影层），
+ * 正是 Rule 24 要禁的 focus-ring 形态；带非零偏移的上浮投影不匹配。 */
+const FOCUS_RING_LAYER_RE = /(?:^|,)\s*(?:inset\s+)?0(?:px)?\s+0(?:px)?(?:\s|,|$)/;
+
+function isAllowedComposerElevationShadow(
+  focusLabel: string,
+  val: string,
+): boolean {
+  if (!GLASS_COMPOSER_FOCUS_RE.test(focusLabel)) return false;
+  const normalized = val.replace(/\s+/g, " ").trim().toLowerCase();
+  if (normalized === "none" || normalized.length === 0) return false;
+  return !FOCUS_RING_LAYER_RE.test(normalized);
+}
+
 function isAllowedFocusBorderSuppression(prop: string, val: string): boolean {
   const normalized = val.replace(/\s+/g, " ").trim().toLowerCase();
   if (FOCUS_BORDER_COLOR_PROPS.has(prop)) {
@@ -4553,7 +4573,10 @@ function walkCssFocusViolations(
             });
           }
         } else if (prop === "box-shadow") {
-          if (!isAllowedFocusBoxShadowSuppression(rawVal)) {
+          if (
+            !isAllowedFocusBoxShadowSuppression(rawVal) &&
+            !isAllowedComposerElevationShadow(activeFocusLabel, rawVal)
+          ) {
             found.push({
               rule: "Rule 24 (no-focus-border)",
               file: rel,
@@ -6070,6 +6093,114 @@ export function findNativeSelectViolations(
   return found;
 }
 
+/* ── Rule 35: Canonical design tokens are defined once, in tokens.css ── */
+
+/*
+ * Geometry / motion tokens (`--chat-content-w`, `--chat-composer-w`, `--chat-reading-*`,
+ * `--dur-*`, `--ease-*`, `--rise-*`, `--scale-*`) have exactly one definition site:
+ * `app/src/styles/tokens.css`. Re-defining them in another stylesheet forks the design grid —
+ * the chat column actually rendered 744px for months while tokens.css documented 736px, and
+ * `--ease-spring` had two different cubic-bezier curves fighting in the cascade. Scoped
+ * overrides that are part of a component contract are allowlisted below with their reason.
+ */
+const CANONICAL_TOKEN_REDEFINITIONS: ReadonlyMap<string, RegExp> = new Map([
+  // composer-rail-v93.css `.a-monolith[data-has-workbench]` intentionally tightens the
+  // composer bottom gap to 10px in the workbench layout — a scoped layout override, not a fork.
+  ["app/src/styles/composer-rail-v93.css", /^--chat-composer-bottom-gap$/],
+]);
+
+const CANONICAL_TOKEN_NAMES = new Set([
+  "--chat-content-w",
+  "--chat-composer-w",
+  "--chat-reading-lh",
+  "--chat-reading-size",
+  "--dur-0",
+  "--dur-1",
+  "--dur-2",
+  "--dur-3",
+  "--dur-exit",
+  "--dur-collapse",
+  "--dur-shimmer",
+  "--dur-success-hold",
+  "--ease-out",
+  "--ease-in",
+  "--ease-std",
+  "--ease-spring",
+  "--ease-gel",
+  "--ease-spring-island",
+  "--rise-sm",
+  "--rise-md",
+  "--scale-pop",
+  "--scale-exit",
+  "--scale-press",
+  "--chat-composer-bottom-gap",
+]);
+
+/*
+ * Legitimate mode overrides — values a user or runtime mode may legitimately substitute:
+ * reduced-motion zeroes displacement/scale/collapse; perf/static mode zeroes collapse; the
+ * reading-size preference re-points `--chat-reading-size` at a step token. Anything else
+ * (a raw px/ms/cubic-bezier value, or a var chain not on this list) is a fork of the grid.
+ */
+const CANONICAL_TOKEN_MODE_OVERRIDES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["--rise-sm", new Set(["0px"])],
+  ["--rise-md", new Set(["0px"])],
+  ["--scale-pop", new Set(["1"])],
+  ["--scale-exit", new Set(["1"])],
+  ["--scale-press", new Set(["1"])],
+  ["--dur-collapse", new Set(["0ms"])],
+  [
+    "--chat-reading-size",
+    new Set([
+      "var(--chat-reading-size-compact)",
+      "var(--chat-reading-size-standard)",
+      "var(--chat-reading-size-relaxed)",
+      "var(--chat-reading-size-large)",
+    ]),
+  ],
+]);
+
+export function findCanonicalTokenRedefinitionViolations(
+  rel: string,
+  cssText: string,
+): Violation[] {
+  const normalized = toPosix(rel);
+  if (normalized === "app/src/styles/tokens.css") return [];
+  if (!normalized.startsWith("app/src/")) return [];
+  const allowlist = CANONICAL_TOKEN_REDEFINITIONS.get(normalized);
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true, parseCustomProperty: true });
+  csstree.walk(ast, {
+    visit: "Declaration",
+    enter(node) {
+      if (!node.property.startsWith("--")) return;
+      const name = node.property.trim();
+      if (!CANONICAL_TOKEN_NAMES.has(name)) return;
+      if (allowlist?.test(name)) return;
+      const value = csstree.generate(node.value).trim();
+      if (CANONICAL_TOKEN_MODE_OVERRIDES.get(name)?.has(value)) return;
+      found.push({
+        rule: "Rule 35 (canonical-design-tokens)",
+        file: normalized,
+        line: node.loc?.start.line,
+        message: `${name} is redefined to "${value}" outside tokens.css; canonical geometry/motion tokens have exactly one definition site (app/src/styles/tokens.css). Move the value there or remove this fork.`,
+      });
+    },
+  });
+  return found;
+}
+
+function checkCanonicalDesignTokens(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) => n.endsWith(".css"))) {
+    const rel = relPath(file);
+    const text = readFileSync(file, "utf8");
+    for (const v of findCanonicalTokenRedefinitionViolations(rel, text)) {
+      violations.push(v);
+    }
+  }
+}
+
 /* ── Rule 29: Chat inputs must declare dir="auto" for mixed-direction text ── */
 
 const CHAT_INPUT_TAGS = new Set(["input", "textarea", "Input", "Textarea"]);
@@ -7180,6 +7311,7 @@ if (import.meta.main) {
   checkNoFocusBorder();
   checkFullMatrixContrast();
   checkStyleDebtRatchet();
+  checkCanonicalDesignTokens();
   checkDesignGuards();
   checkNoSilentEmptyCatch();
   checkNoBareConsole();
@@ -7195,5 +7327,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 34 rules clean).");
+  console.log("OK: AST architecture guard passed (all 35 rules clean).");
 }

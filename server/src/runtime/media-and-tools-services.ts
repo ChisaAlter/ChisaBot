@@ -43,6 +43,7 @@ import type { TriggerStore } from "../responsibilities/triggers";
 import type { ResponsibilityStore } from "../responsibilities/types";
 import { createPgWebhookPanelStore } from "../responsibilities/webhook-panel-routes";
 import { runtimeModelEndpoint } from "../routing/model";
+import { createSkillBaselineStore } from "../skills-chisa/baseline";
 import { createChisaSkills } from "../skills-chisa/tools";
 import { createSkillVersionStore } from "../skills-chisa/version-store";
 import { createVault } from "../vault/service";
@@ -626,6 +627,7 @@ export async function createMediaAndToolsServices(deps: {
   );
 
   const skillVersions = createSkillVersionStore(database);
+  const skillBaseline = createSkillBaselineStore(database);
   await runWithConcurrency(
     [
       () => memoryNotes.ensure(),
@@ -645,6 +647,7 @@ export async function createMediaAndToolsServices(deps: {
       () => modelStack.promptWorkbenchStore.ensure(),
       () => mediaPool.ensure(),
       () => skillVersions.ensure(),
+      () => skillBaseline.ensure(),
     ],
     6,
   );
@@ -685,6 +688,7 @@ export async function createMediaAndToolsServices(deps: {
     speechService,
     mediaPool,
     skillVersions,
+    skillBaseline,
     chisaSkills,
   };
 }

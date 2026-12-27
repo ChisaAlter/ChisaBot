@@ -1423,7 +1423,7 @@ function ChatTranscriptImpl({
                 data-testid="chat-transcript"
                 data-tail-first-pending={tailPending ? "" : undefined}
                 data-tail-first-truncated={tailTruncated ? "" : undefined}
-                className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-[var(--turn-gap)] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad chat-direct-log"
+                className="mx-auto w-full max-w-[calc(var(--chat-content-w,744px)+2*var(--chat-gutter,16px))] gap-[var(--turn-gap)] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad chat-direct-log"
               >
                 {topNotice ? (
                   <div className="chat-top-notice">{topNotice}</div>

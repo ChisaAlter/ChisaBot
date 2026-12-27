@@ -396,7 +396,7 @@ describe("BotCoreReadinessAlert DSH 恢复动作", () => {
 });
 
 describe("BotCoreSelector 收敛重复原生选项", () => {
-  test("DSH 对话始终显示当前模型，工具开合和模型切换互不影响", async () => {
+  test("DSH 对话始终显示当前模型，合并后的单行工具栏与模型切换互不影响", async () => {
     const { Composer } = await import("@/components/channels/composer");
     const { ComposerWorkspace } = await import("@/components/agents/bot-core-selector");
     const { ModelPicker } = await import("@/components/agents/model-picker");
@@ -463,9 +463,14 @@ describe("BotCoreSelector 收敛重复原生选项", () => {
       expect(view.queryByText("DSH")).toBeNull();
       expect(view.queryByText("工作区")).toBeNull();
       expect(view.getByRole("button", { name: "附加文件" })).toBeDefined();
-      fireEvent.click(view.getByRole("button", { name: "展开工具" }));
+      // 独立的「工具」行已并入底部工具栏：不再有展开/收起工具开关，聚光按钮与模型选择同排常显
+      const spotlight = view.getByTestId("composer-spotlight-btn");
+      const toolbar = spotlight.closest(".glass-composer-toolbar");
+      expect(toolbar).not.toBeNull();
+      expect(toolbar?.querySelector(".chat-composer-tools")).toBeNull();
+      expect(view.queryByRole("button", { name: "展开工具" })).toBeNull();
+      expect(view.queryByRole("button", { name: "收起工具" })).toBeNull();
       expect(view.getByRole("combobox", { name: "模型选择" })).toBe(picker);
-      fireEvent.click(view.getByRole("button", { name: "收起工具" }));
       fireEvent.click(picker);
       fireEvent.click(await view.findByText("Pro"));
       await waitFor(() => {

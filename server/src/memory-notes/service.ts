@@ -61,14 +61,18 @@ import {
 } from "./search";
 import {
   applyTidy,
+  FORGET_BACKUP_SCHEMA,
+  lastForgetBackup,
   lastTidy,
   loadTidyRows,
   planTidy,
   previewOf,
+  recordForgetBackup,
   summaryOf,
   TIDY_SCHEMA,
   TidyConflictError,
   type TidySql,
+  undoForget,
   undoTidy,
 } from "./tidy";
 
@@ -79,6 +83,7 @@ import {
  * 旧镜像只是看不到这张表）。chisabot_memory_bots：哪个机器人被关掉了记忆（没有行 = 开着）。
  *
  * 删除就是真删（不留副本）：用户说「忘掉 X」，机器人先 memory_search 找出每一条相关的，再 memory_forget 一次删掉。
+ * 唯一例外是 N3.3 的 7 天撤销窗口：删前把本人原文记进 chisabot_memory_forget_backups，memory_forget_undo 可放回，过期即清。
  * 上游 ChisaBot 的 personal_memories（一条一事实、只回给写它的机器人）在 ChisaBot 里不再给机器人用。
  */
 const ID = /^mem_[a-f0-9]{8,40}$/;
@@ -887,6 +892,7 @@ export function createMemoryNotes(
         PRIMARY KEY (owner_user_id, agent_id)
       );
       ${TIDY_SCHEMA}
+      ${FORGET_BACKUP_SCHEMA}
       ${MEMORY_REVIEW_SCHEMA}
     `);
   }
@@ -1351,26 +1357,40 @@ export function createMemoryNotes(
     return view(next);
   }
 
+  /**
+   * 删除（「忘掉」）笔记：真删仍不变，但同事务里把本人的原文记进 7 天撤销备份（N3.3）。
+   * 只有本人的笔记才备份——管理员删掉的团队/公共笔记是所有人的数据，不提供「私自插回」的路径。
+   */
   async function remove(
     owner: string,
     ids: readonly string[],
     viewerOrIsAdmin: boolean | Partial<MemoryViewer> = false,
-  ) {
+  ): Promise<{ removed: ReturnType<typeof view>[]; batchId: string | null }> {
     const valid = [...new Set(ids)].filter((id) => ID.test(id));
-    if (!valid.length) return [];
+    if (!valid.length) return { removed: [], batchId: null };
     const viewer = await buildViewer(owner, viewerOrIsAdmin);
-    const candidates = await sql.unsafe<Row[]>(
-      "SELECT * FROM chisabot_memory_notes WHERE (owner_user_id = $1 OR ($2::boolean AND (visibility IN ('team', 'public') OR shared = true))) AND id = ANY(string_to_array($3, chr(31)))",
-      [owner, Boolean(viewer.isAdmin), valid.join("\u001f")],
-    );
-    const allowedIds = candidates
-      .filter((row) => canModifyMemoryNote(toVisibilityNote(row), viewer))
-      .map((row) => row.id);
-    if (!allowedIds.length) return [];
-    const rows = await sql.unsafe<Row[]>(
-      "DELETE FROM chisabot_memory_notes WHERE (owner_user_id = $1 OR ($2::boolean AND (visibility IN ('team', 'public') OR shared = true))) AND id = ANY(string_to_array($3, chr(31))) RETURNING *",
-      [owner, Boolean(viewer.isAdmin), allowedIds.join("\u001f")],
-    );
+    const isAdmin = Boolean(viewer.isAdmin);
+    const { rows, batchId } = await tidySql.begin(async (tx) => {
+      const candidates = await tx.unsafe<Row[]>(
+        "SELECT * FROM chisabot_memory_notes WHERE (owner_user_id = $1 OR ($2::boolean AND (visibility IN ('team', 'public') OR shared = true))) AND id = ANY(string_to_array($3, chr(31)))",
+        [owner, isAdmin, valid.join("\u001f")],
+      );
+      const allowedIds = candidates
+        .filter((row) => canModifyMemoryNote(toVisibilityNote(row), viewer))
+        .map((row) => row.id);
+      if (!allowedIds.length) return { rows: [] as Row[], batchId: null as string | null };
+      const deleted = await tx.unsafe<Row[]>(
+        "DELETE FROM chisabot_memory_notes WHERE (owner_user_id = $1 OR ($2::boolean AND (visibility IN ('team', 'public') OR shared = true))) AND id = ANY(string_to_array($3, chr(31))) RETURNING *",
+        [owner, isAdmin, allowedIds.join("\u001f")],
+      );
+      const own = deleted.filter((row) => row.owner_user_id === owner);
+      const backupBatch = await recordForgetBackup(
+        tx,
+        owner,
+        own as unknown as Parameters<typeof recordForgetBackup>[2],
+      );
+      return { rows: deleted, batchId: backupBatch };
+    });
     if (rows.length > 0) {
       if (rows.some((r) => isSharedVisibility(resolveMemoryVisibility(r)))) {
         evictAllContextCache();
@@ -1380,7 +1400,17 @@ export function createMemoryNotes(
         for (const affected of affectedOwners) evictOwnerContextCache(affected);
       }
     }
-    return rows.map(view);
+    return { removed: rows.map(view), batchId };
+  }
+
+  /** 撤销「忘掉」（N3.3）：把刚删的本人笔记原样插回。不填 batchId 撤销最近一批（7 天内）。 */
+  async function undoForgot(owner: string, batchId?: string | null) {
+    const result = await undoForget(tidySql, owner, batchId);
+    if (result.restored > 0) evictOwnerContextCache(owner);
+    return result;
+  }
+  async function lastForgot(owner: string) {
+    return await lastForgetBackup(tidySql, owner);
   }
 
   /**
@@ -1809,13 +1839,26 @@ export function createMemoryNotes(
       ),
       tool(
         "memory_forget",
-        "删除笔记（真删，不留副本）。用户让你忘掉什么时：先 memory_search 找出所有相关条目（不同说法都搜一下），确认是用户指的那些，再把它们的 id 一起传进来。只删用户指的。",
+        "删除笔记（真删；删前自动留 7 天撤销备份，可用 memory_forget_undo 放回）。用户让你忘掉什么时：先 memory_search 找出所有相关条目（不同说法都搜一下），确认是用户指的那些，再把它们的 id 一起传进来。只删用户指的。",
         z.strictObject({ ids: z.array(z.string().max(60)).min(1).max(100) }),
         async ({ ids }) => {
-          const removed = await remove(owner, ids, viewerInput);
-          return removed.length
-            ? `已删除 ${removed.length} 条：\n${removed.map(line).join("\n")}`
+          const result = await remove(owner, ids, viewerInput);
+          return result.removed.length
+            ? `已删除 ${result.removed.length} 条：\n${result.removed.map(line).join("\n")}${result.batchId ? "\n（7 天内可以说「恢复刚才忘掉的」，会用 memory_forget_undo 放回。）" : ""}`
             : "没有删掉任何笔记（id 不对或已经删了）。";
+        },
+      ),
+      tool(
+        "memory_forget_undo",
+        "撤销最近一次「忘掉」（memory_forget）：把刚删的本人笔记原样放回。用户说「恢复刚才忘掉的」「撤销删除」时调用；batchId 不填就恢复最近一批（7 天内有效）。",
+        z.strictObject({ batchId: z.string().max(64).optional() }),
+        async ({ batchId }) => {
+          if (toolOptions.isGroupChat) {
+            return `${REFUSAL_MARKER} 群聊中不会恢复私人记忆，请在私聊中操作。`;
+          }
+          const res = await undoForgot(owner, batchId);
+          if (!res.batchId) return "没有可以恢复的删除记录（超过 7 天或没有忘掉过）。";
+          return `已恢复 ${res.restored} 条${res.skipped ? `（${res.skipped} 条已被新内容占用，没有覆盖）` : ""}。`;
         },
       ),
       tool(
@@ -2067,12 +2110,12 @@ export function createMemoryNotes(
       });
     });
     app.delete("/:id", async (c) => {
-      const removed = await remove(
+      const result = await remove(
         c.var.actor.id,
         [c.req.param("id")],
         c.var.actor.role === "admin",
       );
-      return removed.length
+      return result.removed.length
         ? c.body(null, 204)
         : c.json({ error: "找不到这条记忆。" }, 404);
     });
@@ -2080,11 +2123,21 @@ export function createMemoryNotes(
       const { ids } = z
         .object({ ids: z.array(z.string()).min(1).max(500) })
         .parse(await c.req.json());
-      return c.json({
-        removed: (
-          await remove(c.var.actor.id, ids, c.var.actor.role === "admin")
-        ).length,
-      });
+      const result = await remove(
+        c.var.actor.id,
+        ids,
+        c.var.actor.role === "admin",
+      );
+      return c.json({ removed: result.removed.length, batchId: result.batchId });
+    });
+    app.get("/forget/last", async (c) =>
+      c.json({ last: await lastForgot(c.var.actor.id) }),
+    );
+    app.post("/forget/undo", async (c) => {
+      const body = z
+        .strictObject({ batchId: z.string().max(80).optional() })
+        .parse(await c.req.json().catch(() => ({})));
+      return c.json(await undoForgot(c.var.actor.id, body.batchId ?? null));
     });
     app.put("/bots/:agentId", async (c) => {
       const agentId = c.req.param("agentId");
@@ -2106,6 +2159,8 @@ export function createMemoryNotes(
     update,
     setEssential,
     remove,
+    undoForgot,
+    lastForgot,
     previewDream,
     dream,
     undoDream,
@@ -2135,6 +2190,6 @@ export const MEMORY_GUIDANCE = `你有一份跨对话、跨机器人共用的长
 - 变了就改原条（memory_update），不要留两条打架的。
 - 每会话必备（memory_pin）：用户明确说「每次都记住/永远别忘了」时，把对应条目提升为必备，之后每次对话开头自动带上，不再依赖关键词召回；滥用会把前缀撑大，只用于真正的长期约定。
 - 用户问「你记得我什么」：按方面（人、饮食、出行、工作、家…）各一句概括，不报 id、不念原文、不列地址电话。
-- 用户让你忘掉某事：memory_search 换几种说法把相关条目都找出来，memory_forget 一次删掉，再搜一遍确认没有了才告诉用户已经忘了。
+- 用户让你忘掉某事：memory_search 换几种说法把相关条目都找出来，memory_forget 一次删掉，再搜一遍确认没有了才告诉用户已经忘了。删错了或用户说「恢复刚才忘掉的」：用 memory_forget_undo 放回（7 天内的最后一次删除）。
 - 日志记录（memory_log）：仅当用户明确要求记录进展/待办，或在多步骤长任务中确需跨轮保留关键节点时才记一句（做了什么、还差什么）；不要为普通回答额外记日志，也不要擅自追加延时唤醒（确实值得延后跟进时在回复末尾简短提议即可）。
 - 用记忆把事办好，不要把记忆念给用户听；提到时只说大概（「按你的口味」）。回答里不要写「来源：记忆笔记」「根据我的记录」这类出处，除非用户问你是怎么知道的（外部查证和常识事实仍须标清出处，记忆笔记是用户自己告诉你的情况，不在此列）。`;

@@ -78,7 +78,7 @@ const ChatTranscript = lazyPart(
   (props) =>
     props.restoring || props.hydrating || props.messages.length > 0 ? (
       <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-        <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad">
+        <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,744px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad">
           <RestoringTranscript />
         </div>
       </div>

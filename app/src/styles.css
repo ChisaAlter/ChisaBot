@@ -2408,7 +2408,7 @@ html .page-rows [data-slot="separator"] { background: color-mix(in srgb, var(--i
 .page-rows [data-slot="item-media"][data-variant="icon"] {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--ink-1) 4%, transparent);
   border: 0;
   color: var(--ink-2);
@@ -2445,7 +2445,7 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 .sg-stat-v.is-ok { color: var(--success); } .sg-stat-v.is-warn { color: var(--warn); } .sg-stat-v.is-danger { color: var(--danger); }
 .sg-stat-d { margin-top: 2px; font-size: 12px; color: var(--ink-3); }
 .sg-empty { text-align: center; padding: 40px 24px; }
-.sg-empty-ic { width: 52px; height: 52px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: 16px; background: var(--glass-2); border: 1px solid var(--stroke); color: var(--ink-2); }
+.sg-empty-ic { width: 52px; height: 52px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: var(--r-bubble); background: var(--glass-2); border: 1px solid var(--stroke); color: var(--ink-2); }
 .sg-empty h3 { margin: 0; font-size: 16px; font-weight: 600; }
 .sg-empty p { margin: 6px auto 16px; max-width: 360px; font-size: 13px; color: var(--ink-3); }
 .sg-errcard {
@@ -2460,7 +2460,7 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 }
 .sg-errcard > :not(.sg-errcard-ic) { min-width: 0; flex: 1 1 0%; }
 .sg-errcard-ic { color: var(--danger); margin-top: 2px; flex: none; }
-.sg-errcard h4 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; }
+.sg-errcard :is(h2, h3, h4) { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; }
 .sg-errcard p { margin: 2px 0 8px; font-size: var(--fs-14); line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; word-break: break-word; }
 .sg-errcard details { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
 .sg-errcard summary { cursor: pointer; }
@@ -2818,7 +2818,7 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .pair-meta { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; min-height: 24px; }
 .pair-dot { animation-duration: 1.6s; }
 .pair-countdown { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.pair-steps { list-style: none; width: 100%; margin: 0; padding: 10px 14px; border-radius: 16px; background: var(--glass-2); border: 1px solid var(--line); }
+.pair-steps { list-style: none; width: 100%; margin: 0; padding: 10px 14px; border-radius: var(--r-bubble); background: var(--glass-2); border: 1px solid var(--line); }
 .pair-steps li { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .pair-steps li > svg { flex: none; margin-top: 3px; color: var(--accent-blue); }
 .pair-steps b { font-weight: 600; color: var(--ink-1); }
@@ -3199,7 +3199,7 @@ html.dark .jr-card {
 
 /* ---------- Pages ---------- */
 .sg-empty { padding: 28px 24px; }
-.sg-empty-ic { width: 40px; height: 40px; border-radius: 12px; margin-bottom: 10px; }
+.sg-empty-ic { width: 40px; height: 40px; border-radius: var(--r-12); margin-bottom: 10px; }
 .sg-empty p { margin-bottom: 0; }
 /* §82：空状态里说明下面的按钮不贴着说明（上面那条把 p 的下边距清掉了）。 */
 .sg-empty > p + * { margin-top: 16px; }
@@ -3329,25 +3329,10 @@ body[data-has-collapsed-sidebar] .glass-shell .glass-topbar-start { width: auto;
  * 放在最后，压过上面的旧规则。只写不带前缀的 backdrop-filter。
  * ========================================================================================== */
 
-/* ---------- 动效令牌（DESIGN-v3 §8 / 2026-11-23 全站动效收敛）：时长 / 缓动 / 位移 / 缩放，组件只引用这些名字 ---------- */
+/* ---------- 动效令牌 ----------
+ * 唯一定义在 tokens.css（--dur-* / --ease-* / --rise-* / --scale-* / --dur-shimmer / --dur-success-hold），
+ * 本节只保留引用它们的组件规则。历史上 styles.css 整段复制了一份且 --ease-spring 值冲突，已删除。 ---------- */
 :root {
-  --dur-0: 100ms;        /* 按下、菜单项高亮、Tooltip 退出 */
-  --dur-1: 150ms;        /* 悬停、颜色、焦点、Tooltip 出现 */
-  --dur-2: 200ms;        /* 状态切换、菜单 / 弹出层 / Select 进入、Tab 滑块、列表项进场 */
-  --dur-3: 260ms;        /* 弹窗、抽屉、toast 进入、壁纸交叉淡入 */
-  --dur-exit: 150ms;     /* 所有退出（菜单、弹窗、抽屉、toast）都比进入快 */
-  --dur-collapse: 260ms; /* 左右栏收起 / 展开、网格折叠展开 */
-  --dur-shimmer: 1400ms; /* 骨架流光一个周期 */
-  --dur-success-hold: 1500ms; /* 异步按钮 ✓ 停留（实现见 async-action.ts） */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);    /* 进入、展开、滑动（与 lib/motion.ts EASE_OUT 1:1 对齐） */
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);          /* 退出、收起到消失 */
-  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);       /* 原地变化（颜色、底色、边框） */
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); /* ✓ 对号弹出、小徽标弹入，只用于小元素 */
-  --rise-sm: 4px;        /* 菜单、弹出层、列表项进入的位移 */
-  --rise-md: 8px;        /* 弹窗、toast、页面进入的位移 */
-  --scale-pop: 0.96;     /* 菜单 / 弹窗进入起始缩放 */
-  --scale-exit: 0.98;    /* 菜单 / 弹窗退出目标缩放 */
-  --scale-press: 0.97;   /* 按下 */
   --glass-collapse-ms: var(--dur-collapse);
   --glass-collapse-ease: var(--ease-out);
 }
@@ -4433,7 +4418,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
   .wf-span-2, .wf-span-3 { grid-column: auto; }
 }
 .wf-list { display: flex; flex-direction: column; gap: 10px; }
-.wf-item { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--glass-2); border: 1px solid var(--line); }
+.wf-item { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border-radius: var(--r-bubble); background: var(--glass-2); border: 1px solid var(--line); }
 .wf-item.is-grouped { border-left: 3px solid var(--accent-blue); }
 .wf-item-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wf-item-no { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--glass-1); border: 1px solid var(--stroke); font-size: 12px; font-weight: 600; color: var(--ink-3); flex: none; }
@@ -6792,7 +6777,7 @@ body[data-has-takeover] .install-hint { display: none; }
 }
 .install-hint-x:hover { background: var(--glass-2); color: var(--ink-1); }
 .install-hint-ios {
-  margin: 4px 4px 4px; padding: 10px 12px 10px 30px; border-radius: 16px; background: var(--glass-2);
+  margin: 4px 4px 4px; padding: 10px 12px 10px 30px; border-radius: var(--r-bubble); background: var(--glass-2);
   display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 20px; color: var(--ink-2);
   list-style: decimal; white-space: normal; max-width: 320px;
   animation: install-hint-in var(--dur-2, 220ms) var(--ease-out, ease-out) both;
@@ -7665,7 +7650,7 @@ html[data-canvas="wallpaper"] .top-fade-veil {
 /* 轻量并行后台任务条（32px 单行摘要 + 可展开任务列表，零虚线排队框） */
 .composer-quota-strip {
   pointer-events: auto;
-  width: min(100%, var(--chat-content-w, 736px));
+  width: min(100%, var(--chat-content-w,744px));
   margin: 0 auto 8px;
   padding: 8px 14px;
   border-radius: 10px;
@@ -7723,7 +7708,7 @@ html[data-canvas="wallpaper"] .top-fade-veil {
 
 .parallel-task-strip {
   pointer-events: auto;
-  width: min(100%, var(--chat-content-w, 736px));
+  width: min(100%, var(--chat-content-w,744px));
   margin: 0 auto 8px;
   border-radius: 12px;
   display: flex;
@@ -9877,7 +9862,7 @@ html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrls { pointer-events:
   --hk-drawer-close: 36px;
   --hk-drawer-radius: 16px;
   --hk-drawer-line: rgba(15, 23, 42, 0.08);
-  --hk-drawer-solid: rgb(246, 247, 250);
+  --hk-drawer-solid: var(--surface-solid-panel);
   --surface-bg: var(--surface-solid-elevated, var(--hk-drawer-solid));
   background: var(--surface-bg-solid, var(--surface-solid-elevated, var(--hk-drawer-solid)));
   padding: 0 0 0 var(--safe-l);
@@ -9968,7 +9953,7 @@ html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrls { pointer-events:
 }
 .dark [data-slot="sidebar"].hk-drawer {
   --hk-drawer-line: rgba(255, 255, 255, 0.08);
-  --hk-drawer-solid: rgb(29, 31, 36);
+  --hk-drawer-solid: var(--surface-solid-panel);
 }
 html[data-phone] [data-slot="sidebar"].hk-drawer { --hk-drawer-close: 44px; }
 /* PC 小窗：顶上 40px 是窗口按钮和拖动条（抽屉开着时浮在遮罩上），第一行从它下面开始。 */
@@ -11168,12 +11153,12 @@ html.dark .dyn-shell[data-state="error"] .dyn-error-ico {
 .dyn-inline-attn {
   flex: none;
   min-width: 16px;
-  height: 15px;
+  height: 18px;
   padding: 0 6px;
   border-radius: 999px;
   background: var(--sem-warn);
   color: var(--sem-warn-ink);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;

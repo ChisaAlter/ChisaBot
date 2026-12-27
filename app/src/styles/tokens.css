@@ -219,8 +219,8 @@
   --composer-radius-pill: 24px;
   --composer-radius-expanded: 20px;
 
-  /* 唯一聊天几何网格（对话记录与输入框统一 736px 严格等宽对齐 + 16px 底空隙） */
-  --chat-content-w: 736px;
+  /* 唯一聊天几何网格（对话记录与输入框统一 744px 严格等宽对齐 + 16px 底空隙） */
+  --chat-content-w: 744px;
   --chat-composer-w: var(--chat-content-w);
   --chat-gutter: 16px;
   --chat-composer-bottom-gap: 16px;
@@ -251,9 +251,6 @@
   --z-tooltip: 85;
   --z-banner: 90;
   --z-toast: 100;
-  --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1);
-  --ease-gel: cubic-bezier(0.24, 1.3, 0.38, 1);
-  --ease-spring-island: cubic-bezier(0.32, 1.16, 0.46, 1);
 
   /* 圆角 */
   --r-xs: 6px;
@@ -275,16 +272,32 @@
   --icon-lg: 20px;
   --icon-stroke: 1.8;
 
-  /* 动效与过渡 */
-  --dur-1: 150ms;
-  --dur-2: 200ms;
-  --dur-3: 260ms;
-  --dur-exit: 150ms;
-  --dur-collapse: 260ms;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
-  --press-scale: 0.97;
+  /* 动效与过渡（DESIGN.md §10：时长 / 缓动的唯一定义处；styles.css 只引用不重复定义） */
+  --dur-0: 100ms;        /* 按下、菜单项高亮、Tooltip 退出 */
+  --dur-1: 150ms;        /* 悬停、颜色、焦点、Tooltip 出现 */
+  --dur-2: 200ms;        /* 状态切换、菜单 / 弹出层 / Select 进入、Tab 滑块、列表项进场 */
+  --dur-3: 260ms;        /* 弹窗、抽屉、toast 进入、壁纸交叉淡入 */
+  --dur-exit: 150ms;     /* 所有退出（菜单、弹窗、抽屉、toast）都比进入快 */
+  --dur-collapse: 260ms; /* 左右栏收起 / 展开、网格折叠展开 */
+  --dur-shimmer: 1400ms; /* 骨架流光一个周期 */
+  --dur-success-hold: 1500ms; /* 异步按钮 ✓ 停留（实现见 async-action.ts） */
+  /* 紧凑 / 标准 / 宽松 / 大字四档阅读尺寸（[data-chat-reading-size] 覆盖，chat-prose.css 消费） */
+  --chat-reading-size-compact: 14px;
+  --chat-reading-size-standard: 15px;
+  --chat-reading-size-relaxed: 17px;
+  --chat-reading-size-large: 18px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);    /* 进入、展开、滑动（与 lib/motion.ts EASE_OUT 1:1 对齐） */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);          /* 退出、收起到消失 */
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);       /* 原地变化（颜色、底色、边框） */
+  --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1); /* ✓ 对号弹出、小徽标弹入，只用于小元素 */
+  --ease-gel: cubic-bezier(0.24, 1.3, 0.38, 1);
+  --ease-spring-island: cubic-bezier(0.32, 1.16, 0.46, 1);
+  --rise-sm: 4px;        /* 菜单、弹出层、列表项进入的位移 */
+  --rise-md: 8px;        /* 弹窗、toast、页面进入的位移 */
+  --scale-pop: 0.96;     /* 菜单 / 弹窗进入起始缩放 */
+  --scale-exit: 0.98;    /* 菜单 / 弹窗退出目标缩放 */
+  --scale-press: 0.97;   /* 按下 */
+  --press-scale: var(--scale-press);
   --t-fast: var(--dur-1);
   --t-ease: var(--ease-out);
 
@@ -313,6 +326,25 @@
   --avatar-ink: #111113;
   --avatar-bg: #ffffff;
   --avatar-border: var(--line-strong);
+
+  /* ── 语义墨色别名（对比度 / 文字角色的唯一消费口） ──
+   * 设置页 / 外壳 / composer / 列表不再直写 --ink-N 或 light-dark() 字面量，
+   * 统一消费这层别名；主题只需保证 --ink-N 单调，别名自动跟随。
+   * 角色定义（DESIGN.md §4 字阶 §14 对比度的落实）：
+   *   --text-heading    页面与卡片标题、列表主行
+   *   --text-body       正文、控件文字
+   *   --text-muted      次级说明、描述行
+   *   --text-caption    分组标题、时间戳、脚注小字（仍须 ≥ 4.5:1）
+   *   --text-disabled   禁用态（不参与对比度承诺）
+   *   --text-on-accent  强调底上的文字
+   * 注意：既有的 --text-primary（ink-1）/ --text-secondary（ink-2）在下方「薄别名桥接」里，
+   * 语义角色层不覆盖它们，避免改变既有消费方（link-card / task-center 等）的观感。 */
+  --text-heading: var(--ink-1);
+  --text-body: var(--ink-1);
+  --text-muted: var(--ink-3);
+  --text-caption: var(--ink-3);
+  --text-disabled: var(--ink-4);
+  --text-on-accent: var(--ink-on-accent);
 
   /* ── Layer 2: Accent 强调层（随主题 / customAccent 切换） ── */
   --accent: #2563eb;
@@ -364,6 +396,19 @@
   --surface-edge-rgb: 15 23 42;
   --surface-hl-top: rgba(255, 255, 255, 0.54);
   --surface-hl-ring: rgba(255, 255, 255, 0.14);
+
+  /* ── 语义表面别名（卡片 / 弹层 / 嵌片区 / 控件底的唯一消费口） ──
+   * 与墨色别名同理：各表面的实底令牌在上面逐主题定义，这层提供角色名，
+   * 组件写角色不写实现；玻璃档位由 materials.css 的 --mat-* 体系承载。
+   *   --surface-card      卡片底（sg-card、弹层的内容面）
+   *   --surface-panel     面板底（侧栏卡片、抽屉）
+   *   --surface-inset     嵌片区（搜索框、内嵌列表底）
+   *   --surface-control   输入框 / 控件静息底
+   */
+  --surface-card: var(--surface-solid-elevated);
+  --surface-panel: var(--surface-solid-panel);
+  --surface-inset: var(--surface-solid-inset);
+  --surface-control: var(--surface-solid-control);
 
   /* 浅色材质色标预合成（在 <html> 一次求值，自动响应 6 套主题与 customAccent） */
   --mat-glass-panel-1: color-mix(
@@ -728,7 +773,7 @@
   --secondary: var(--glass-2);
   --secondary-foreground: var(--ink-1);
   --muted: var(--hover-wash);
-  --muted-foreground: var(--ink-3);
+  --muted-foreground: var(--text-muted);
   --accent-foreground: var(--ink-1);
   --border: var(--line);
   --input: var(--control-border);
@@ -1090,7 +1135,7 @@ html.dark {
   --secondary: var(--glass-2);
   --secondary-foreground: var(--ink-1);
   --muted: var(--hover-wash);
-  --muted-foreground: var(--ink-3);
+  --muted-foreground: var(--text-muted);
   --accent-foreground: var(--ink-1);
   --destructive: var(--sem-danger);
   --border: var(--line);
@@ -1113,7 +1158,7 @@ html:not(.dark) {
   --secondary: var(--glass-2);
   --secondary-foreground: var(--ink-1);
   --muted: var(--hover-wash);
-  --muted-foreground: var(--ink-3);
+  --muted-foreground: var(--text-muted);
   --accent: #2563eb;
   --accent-foreground: var(--ink-1);
   --destructive: var(--sem-danger);

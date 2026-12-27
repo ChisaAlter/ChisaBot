@@ -9,6 +9,7 @@ import {
   resolveScenarioRoute,
   type ScenarioRouteEventInput,
 } from "../../../shared/model-scenario-routing";
+import { encodeNotificationDescriptor } from "../../../shared/notifications";
 import {
   isGroupTurnContext,
   isImTurnContext,
@@ -1341,7 +1342,11 @@ export function createTurnToolAndResolverAssembly(deps: {
           },
           {
             id: key,
-            text: `${botName} asks: ${question.question}`,
+            text: encodeNotificationDescriptor({
+              type: "question-asked",
+              botName,
+              question: question.question,
+            }),
             kind: "question",
             requestId: key,
           },

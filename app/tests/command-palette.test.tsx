@@ -418,14 +418,14 @@ describe("CommandPalette UI", () => {
       ).toBe("1");
     });
 
-    // Action: navigation to schedules.
+    // Settings entry: navigation to schedules.
     const input2 = await openPalette();
-    fireEvent.change(input2, { target: { value: "打开定时任务" } });
+    fireEvent.change(input2, { target: { value: "定时任务" } });
     await waitFor(() => {
       expect(
-        document.querySelector('[data-testid="command-palette-option-action"]')
+        document.querySelector('[data-testid="command-palette-option-settings"]')
           ?.textContent,
-      ).toContain("打开定时任务");
+      ).toContain("定时任务");
     });
     fireEvent.keyDown(input2, { key: "Enter" });
     await waitFor(() => {

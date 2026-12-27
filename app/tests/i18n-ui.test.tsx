@@ -333,7 +333,15 @@ describe("English rendering of core screens", () => {
     expect(view.getByText("Quota & usage")).toBeTruthy();
     expect(view.getByText("Version & updates")).toBeTruthy();
     expect(view.getByText("Account & data")).toBeTruthy();
-    expect(view.getByText("Help & about")).toBeTruthy();
-    expect(view.getByText("Advanced")).toBeTruthy();
+    // 分组标题与页名可能同文（如 Help & about 既是组名又是页面名），用 getAllByText 允许重复。
+    for (const label of [
+      "Account & org",
+      "Assistants",
+      "Integrations",
+      "Models & usage",
+      "Help & about",
+    ]) {
+      expect(view.getAllByText(label).length).toBeGreaterThan(0);
+    }
   });
 });
