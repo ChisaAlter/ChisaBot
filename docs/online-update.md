@@ -47,8 +47,26 @@ macOS 客户端在**已使用开发者证书签名**且更新源提供 `SHA256SU
 9a2e...  ChisaBot-0.1.225-x64-mac.zip
 ```
 
+### 2.3 桌面端安全回退
+
+macOS 原地更新成功后保留上一版本作为**回退载荷**（`pc/src/update-rollback.js` + `pc/src/updater.js` + `pc/src/mac-update.js`）：
+
+1. **备份旧版**：交换新 `.app` 之前，先把当前已安装的旧 `.app` 用 `ditto -c -k --sequesterRsrc --keepParent` 归档到 `<userData>/update-rollback/releases/<id>/payload.zip`，清单记录 `scheme`、版本、Bundle ID、SHA-256、大小和旧版本声明的数据格式读取能力；只有新版本原子交换成功后才原子写入 `pending.json`。交换失败会清理暂存目录，不会覆盖上一份仍有效的回退记录。
+2. **显式确认门**：更新窗口只有在存在待回退版本时才显示「重启回退」；点击后主进程弹出原生确认框，写清**目标版本、当前版本、数据兼容性**以及只替换应用二进制。用户必须点「重启回退」才会调用 `rollback({ confirmed: true })`；点取消、关闭更新窗口、普通退出（`before-quit` / `installOnQuit`）都不会安装或交换回退载荷。普通退出只处理已下载并通过校验的**新版本**更新。
+3. **回退校验（fail-closed）**：
+   - 归档 SHA-256 用 `crypto.timingSafeEqual` 常量时间比较，不一致立即拒绝（`ERR_ROLLBACK_HASH`）；
+   - 解压后校验唯一 `.app`、`Contents/Info.plist` 的 Bundle ID / 版本 / 可执行文件；
+   - `codesign --verify --deep --strict` 通过，且 Team ID / 证书 Authority 与当前应用一致；失败拒绝（`ERR_CODESIGN`）；
+   - 若回退清单带 Ed25519 签名，则用内置 `update-keys.json` 公钥验签，签名不符/缺公钥一律拒绝（`ERR_ROLLBACK_SIGNATURE`）；
+   - 任一失败都保持当前应用完整，不替换、不执行未通过校验的旧包。
+4. **数据安全**：回退只替换应用二进制，绝不删除、降级、覆盖或迁移 `userData`、聊天记录、配置与数据库。回退前读取 `<userData>/local-server/pgdata/data-format.json` 与旧版本 bundle 内 `DATA_FORMAT.reads`；如果当前格式高于旧版本可读上限，或无法确认旧版本读取能力，阻止回退并提示先备份数据目录、升级回当前版本或从升级前备份恢复（`ERR_DATA_FORMAT` / `ERR_DATA_FORMAT_UNKNOWN`）。即便如此，旧版本启动时仍会再次执行自身的 `data-format` fail-closed 检查。
+5. **原子替换与恢复**：回退与更新共用同一套原子交换（macOS `NSFileManager replaceItemAtURL`，其他/测试环境使用可恢复的备份 rename 序列）；交换失败自动恢复备份，启动时若目标缺失会把 `.backup-*` 备份换回，避免留下半截二进制。回退成功后清理已消费的 `pending.json`。
+6. **平台与发布签名链边界**：当前只有 macOS 开发者证书签名的原地更新启用回退。Windows NSIS 安装包当前不代码签名，因此不会执行「信任磁盘上任意旧 exe」的回退路径。新版本和回退目标都依赖发布链：macOS Developer ID 证书与 `codesign`、`latest.yml` / `latest-mac.yml` 的 Ed25519 签名、`update-keys.json` 公钥表、`SHA256SUMS` 缺一不可；本地 Linux 测试只能行为验证归档/哈希/清单/确认门/交换恢复逻辑（通过注入 archive、codesign、atomicReplace 等依赖），真实 `ditto`、`codesign`、`NSFileManager replaceItemAtURL` 与 Developer ID 签名必须在 macOS 签名构建/发布环境验证，不能由本机测试伪造。
+
 ## 3. 服务器
 
 管理后台将请求放入队列。宿主机更新器负责拉取 main、比较构建依赖、备份和切换镜像，应用容器无需挂载 Docker 套接字。发起请求后查看任务的最终结果，再核对当前提交。具体操作见[部署手册](deploy.md)，客户端打包见[发版流程](release.md)。
+
+服务器发布门禁继续由 [deploy/updater/verify-release.sh](../deploy/updater/verify-release.sh) + [verify-release.mjs](../deploy/updater/verify-release.mjs) 校验签名发布清单（与桌面端共用 `update-keys.json` 公钥格式），回滚仍由管理后台显式入队 `request.sh rollback` → `rollback.sh` 执行，并与部署锁、DSH 兼容检查、健康检查和失败恢复兼容；桌面端安全回退不改变服务器更新队列。
 
 发布后可选启用健康门（`deploy/updater/release-gate.sh`）：在观察窗口内采样容器健康、`/health`、`/api/version` 与聚合健康，给出 `GO` / `HOLD` / `WAIT`。默认关闭且不阻塞更新流程；在 `config.env` 设置 `CHISABOT_RELEASE_GATE=1` 启用，设置 `CHISABOT_RELEASE_GATE_ENFORCE=1` 时 `HOLD` 会自动回滚。详见[部署手册 5.4](deploy.md#54-发布后健康门deployupdaterrelease-gatesh)。

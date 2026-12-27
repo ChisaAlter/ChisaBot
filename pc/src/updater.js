@@ -35,6 +35,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 const macUpdate = require("./mac-update");
+const updateRollback = require("./update-rollback");
 const updateSignature = require("./update-signature");
 
 const FIRST_CHECK_MS = 30 * 1000;
@@ -998,6 +999,9 @@ function createUpdater({
   now = () => new Date(),
   macInPlace = false,
   macUpdateDeps = {},
+  rollbackDir = "",
+  dataFormatMarkerPath = "",
+  rollbackDeps = {},
 }) {
   // Windows：只有 NSIS 安装版能更新（安装目录里有卸载程序）；开发运行、免安装 zip 不行。
   // macOS：打包好的 .app 还得带证书签名——adhoc 签名过不了 Squirrel 的 requirement 校验。
@@ -1011,12 +1015,37 @@ function createUpdater({
           : false),
   );
   const macInPlaceRequested = platform === "darwin" && macInPlace === true;
-  const macSignatureStable = macInPlaceRequested
+  let macSignatureStable = macInPlaceRequested
     ? hasStableMacSignature({ execPath, spawnSync })
     : false;
-  const macBundle = macInPlaceRequested
+  let macBundle = macInPlaceRequested
     ? macUpdate.resolveMacAppBundle(execPath, { access: macUpdateDeps.access })
     : null;
+  const startupFs = macUpdateDeps.fsImpl || fs;
+  if (macInPlaceRequested && macBundle?.appPath) {
+    try {
+      const parentDir = path.dirname(macBundle.appPath);
+      const baseName = path.basename(macBundle.appPath);
+      const backups = startupFs
+        .readdirSync(parentDir)
+        .filter((name) => name.startsWith(`${baseName}.backup-`))
+        .sort()
+        .reverse();
+      if (!startupFs.existsSync(macBundle.appPath) && backups.length > 0) {
+        const restored = macUpdate.recoverInterruptedSwap({
+          appPath: macBundle.appPath,
+          backupPath: path.join(parentDir, backups[0]),
+          fsImpl: startupFs,
+        });
+        if (restored) {
+          macBundle = macUpdate.resolveMacAppBundle(execPath, {
+            access: macUpdateDeps.access,
+          });
+          macSignatureStable = hasStableMacSignature({ execPath, spawnSync });
+        }
+      }
+    } catch {}
+  }
   let macDisabledReason = "";
   let macDisabledMessage = "";
   if (macInPlaceRequested) {
@@ -1048,6 +1077,20 @@ function createUpdater({
     ((args) =>
       macUpdate.defaultVerifyCodesign({ ...args, runCommand: macRunCommand }));
   const macFs = macUpdateDeps.fsImpl || fs;
+  const rollbackFs = rollbackDeps.fsImpl || macFs;
+  const rollbackRunCommand = rollbackDeps.runCommand || macRunCommand;
+  const rollbackReadPlist = rollbackDeps.readPlist || macReadPlist;
+  const rollbackVerifyCodesign =
+    rollbackDeps.verifyCodesign || macVerifyCodesign;
+  const rollbackArchiveApp =
+    rollbackDeps.archiveApp ||
+    ((args) =>
+      macUpdate.archiveAppBundle({ ...args, runCommand: rollbackRunCommand }));
+  const rollbackExtractArchive =
+    rollbackDeps.extract ||
+    ((args) =>
+      macUpdate.extractAppArchive({ ...args, runCommand: rollbackRunCommand }));
+  const rollbackEnabled = Boolean(macInPlaceActive && rollbackDir);
   let macStaged = null;
   const gateByClient = Boolean(String(clientHash || "").trim());
   // updateKeys：update-signature.loadKeys() 的结果。不给（旧调用方 / 测试）= 不验签。
@@ -1095,24 +1138,6 @@ function createUpdater({
       state.disabledReason = macDisabledReason;
       state.disabledMessage = macDisabledMessage;
     }
-  }
-  if (macInPlaceActive && macBundle?.appPath) {
-    try {
-      const parentDir = path.dirname(macBundle.appPath);
-      const baseName = path.basename(macBundle.appPath);
-      const backups = fs
-        .readdirSync(parentDir)
-        .filter((name) => name.startsWith(`${baseName}.backup-`))
-        .sort()
-        .reverse();
-      if (!fs.existsSync(macBundle.appPath) && backups.length > 0) {
-        macUpdate.recoverInterruptedSwap({
-          appPath: macBundle.appPath,
-          backupPath: path.join(parentDir, backups[0]),
-          fsImpl: macFs,
-        });
-      }
-    } catch {}
   }
   let installing = false;
   let downloading = null;
@@ -1766,12 +1791,114 @@ function createUpdater({
     return checking;
   }
 
+  function readMacBundleIdentity(appPath) {
+    try {
+      const plist = rollbackReadPlist(
+        path.join(appPath, "Contents", "Info.plist"),
+      );
+      return {
+        version: String(plist?.CFBundleShortVersionString || "")
+          .trim()
+          .replace(/^v/i, ""),
+        bundleId: String(plist?.CFBundleIdentifier || ""),
+      };
+    } catch {
+      return { version: "", bundleId: "" };
+    }
+  }
+
+  function rollbackStatus() {
+    if (!rollbackEnabled) return { available: false };
+    let pending;
+    try {
+      pending = updateRollback.readPendingRollback({
+        rollbackDir,
+        fsImpl: rollbackFs,
+      });
+    } catch (error) {
+      return {
+        available: false,
+        code: error?.code || "ERR_ROLLBACK_MANIFEST",
+        reason: cleanMessage(error),
+      };
+    }
+    if (!pending) return { available: false };
+    const target = pending.manifest;
+    if (currentVersion && target.version === currentVersion) {
+      return {
+        available: false,
+        code: "ERR_ROLLBACK_STALE",
+        reason: "回退目标与当前版本相同",
+      };
+    }
+    try {
+      updateRollback.verifyManifestSignature(target, updateKeys?.keys);
+    } catch (error) {
+      return {
+        available: false,
+        code: error?.code || "ERR_ROLLBACK_SIGNATURE",
+        reason: cleanMessage(error),
+      };
+    }
+    let compatibility;
+    try {
+      compatibility = updateRollback.inspectDataFormatCompatibility({
+        markerPath: dataFormatMarkerPath,
+        manifestDataFormat: target.dataFormat,
+        targetVersion: target.version,
+        fsImpl: rollbackFs,
+      });
+    } catch (error) {
+      compatibility = {
+        compatible: false,
+        code: error?.code || "ERR_DATA_FORMAT",
+        currentFormat: null,
+        targetReads: target.dataFormat?.reads ?? null,
+        reason: cleanMessage(error),
+        dataDir: error?.details?.dataDir || "",
+      };
+    }
+    return {
+      available: true,
+      version: target.version,
+      bundleId: target.bundleId || "",
+      createdAt: target.createdAt,
+      compatible: compatibility.compatible,
+      currentFormat: compatibility.currentFormat,
+      targetReads: compatibility.targetReads,
+      reason: compatibility.reason || "",
+      code: compatibility.code || "",
+      dataDir: compatibility.dataDir || "",
+    };
+  }
+
   function installMacInPlace({ relaunch }) {
     if (!macInPlaceActive || !macStaged || installing) return false;
     if (state.status !== "downloaded") return false;
     installing = true;
     const staged = macStaged;
+    let stagedRollback = null;
     try {
+      if (rollbackEnabled) {
+        const identity = readMacBundleIdentity(macBundle.appPath);
+        const archiveVersion = identity.version || currentVersion;
+        stagedRollback = updateRollback.stageRollbackPayload({
+          rollbackDir,
+          appPath: macBundle.appPath,
+          version: archiveVersion,
+          bundleId: identity.bundleId,
+          dataFormat: updateRollback.readAppBundleDataFormat(
+            macBundle.appPath,
+            {
+              fsImpl: rollbackFs,
+            },
+          ),
+          archiveApp: rollbackArchiveApp,
+          fsImpl: rollbackFs,
+          runCommand: rollbackRunCommand,
+          now,
+        });
+      }
       const backupPath = `${macBundle.appPath}.backup-${Date.now().toString(36)}`;
       macUpdate.swapAppBundle({
         appPath: macBundle.appPath,
@@ -1783,6 +1910,25 @@ function createUpdater({
         platform,
         verifySwapped: macUpdateDeps.verifySwapped,
       });
+      if (stagedRollback) {
+        try {
+          updateRollback.publishRollbackPayload({
+            rollbackDir,
+            manifest: stagedRollback.manifest,
+            fsImpl: rollbackFs,
+          });
+        } catch (error) {
+          logger?.warn?.(
+            `发布回退载荷失败（${error?.code || "ERR"}）：${error?.message || error}`,
+          );
+          updateRollback.discardStagedRollback({
+            rollbackDir,
+            releaseDir: stagedRollback.releaseDir,
+            fsImpl: rollbackFs,
+          });
+        }
+        stagedRollback = null;
+      }
       cleanupMacStaging(staged.stagingRoot);
       macStaged = null;
       if (relaunch) {
@@ -1795,6 +1941,13 @@ function createUpdater({
       }
       return true;
     } catch (error) {
+      if (stagedRollback) {
+        updateRollback.discardStagedRollback({
+          rollbackDir,
+          releaseDir: stagedRollback.releaseDir,
+          fsImpl: rollbackFs,
+        });
+      }
       installing = false;
       const code = error?.code || "ERR_SWAP";
       const reason = error?.message || String(error);
@@ -1807,6 +1960,153 @@ function createUpdater({
       });
       onRejected?.({ version: staged.version, code, reason });
       return false;
+    }
+  }
+
+  /**
+   * 显式回退：只有 confirmed === true 才允许执行。先校验回退载荷哈希（常量时间）、解压并核验
+   * Info.plist/codesign、确认当前数据格式能被旧版本读取，最后才原子替换；失败时当前应用保持不变。
+   * 普通退出路径不调用本函数。
+   */
+  async function rollback({ confirmed = false, relaunch = true } = {}) {
+    if (confirmed !== true) {
+      return {
+        ok: false,
+        code: "ERR_ROLLBACK_CONFIRM",
+        reason: "回退必须由用户显式确认后才会执行。",
+      };
+    }
+    if (!rollbackEnabled) {
+      return {
+        ok: false,
+        code: "ERR_ROLLBACK_UNSUPPORTED",
+        reason: "当前平台或安装方式不支持安全回退。",
+      };
+    }
+    let pending;
+    try {
+      pending = updateRollback.readPendingRollback({
+        rollbackDir,
+        fsImpl: rollbackFs,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        code: error?.code || "ERR_ROLLBACK_MANIFEST",
+        reason: cleanMessage(error),
+        details: error?.details || {},
+      };
+    }
+    if (!pending) {
+      return {
+        ok: false,
+        code: "ERR_ROLLBACK_MISSING",
+        reason: "没有可用的回退载荷。",
+      };
+    }
+    const target = pending.manifest;
+    if (currentVersion && target.version === currentVersion) {
+      return {
+        ok: false,
+        code: "ERR_ROLLBACK_STALE",
+        reason: "回退目标与当前版本相同，已取消。",
+      };
+    }
+    const failRollback = (error, fallbackCode = "ERR_ROLLBACK") => {
+      const code = error?.code || fallbackCode;
+      const reason = error?.message || String(error);
+      logger?.warn?.(`macOS 回退受阻（${code}）：${reason}`);
+      onRejected?.({ version: target.version, code, reason });
+      return { ok: false, code, reason, details: error?.details || {} };
+    };
+    try {
+      updateRollback.verifyManifestSignature(target, updateKeys?.keys);
+    } catch (error) {
+      return failRollback(error, "ERR_ROLLBACK_SIGNATURE");
+    }
+    try {
+      updateRollback.verifyArchiveSha256({
+        archivePath: pending.archivePath,
+        expectedSha256: target.sha256,
+        fsImpl: rollbackFs,
+      });
+    } catch (error) {
+      return failRollback(error, "ERR_ROLLBACK_HASH");
+    }
+    const extractDir = path.join(
+      path.dirname(macBundle.appPath),
+      `.chisabot-rollback-${process.pid}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`,
+      "extracted",
+    );
+    const stagingRoot = path.dirname(extractDir);
+    let swapped = false;
+    try {
+      rollbackFs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
+      await rollbackExtractArchive({
+        archivePath: pending.archivePath,
+        extractDir,
+        runCommand: rollbackRunCommand,
+      });
+      const currentIdentity = readMacBundleIdentity(macBundle.appPath);
+      const expectedBundleId = target.bundleId || currentIdentity.bundleId;
+      const verified = macUpdate.verifyExtractedBundle({
+        extractDir,
+        expectedVersion: target.version,
+        expectedBundleId,
+        readPlist: rollbackReadPlist,
+        verifyCodesign: rollbackVerifyCodesign,
+        runCommand: rollbackRunCommand,
+        fsImpl: rollbackFs,
+        currentApp: macBundle.appPath,
+      });
+      const bundledDataFormat = updateRollback.readAppBundleDataFormat(
+        verified.appPath,
+        { fsImpl: rollbackFs },
+      );
+      const targetReads = bundledDataFormat?.reads;
+      updateRollback.checkDataFormatCompatibility({
+        markerPath: dataFormatMarkerPath,
+        targetReads,
+        targetVersion: target.version,
+        fsImpl: rollbackFs,
+      });
+      const backupPath = `${macBundle.appPath}.backup-rollback-${Date.now().toString(36)}`;
+      macUpdate.swapAppBundle({
+        appPath: macBundle.appPath,
+        stagedApp: verified.appPath,
+        backupPath,
+        fsImpl: rollbackFs,
+        runCommand: rollbackRunCommand,
+        atomicReplace: macUpdateDeps.atomicReplace,
+        platform,
+        verifySwapped: macUpdateDeps.verifySwapped,
+      });
+      swapped = true;
+      try {
+        updateRollback.clearPendingRollback({
+          rollbackDir,
+          fsImpl: rollbackFs,
+        });
+      } catch (error) {
+        logger?.warn?.(`清理已消费的回退记录失败：${error?.message || error}`);
+      }
+      cleanupMacStaging(stagingRoot);
+      if (macStaged) {
+        cleanupMacStaging(macStaged.stagingRoot);
+        macStaged = null;
+      }
+      if (relaunch) {
+        if (typeof macUpdateDeps.relaunch === "function") {
+          macUpdateDeps.relaunch(macBundle.appPath);
+        } else {
+          spawn("/usr/bin/open", ["-n", macBundle.appPath]);
+        }
+        quitApp();
+      }
+      return { ok: true, version: target.version };
+    } catch (error) {
+      if (!swapped) cleanupMacStaging(stagingRoot);
+      return failRollback(error, "ERR_ROLLBACK");
     }
   }
 
@@ -2119,6 +2419,7 @@ function createUpdater({
    * 撑到抓完；没撑住就只是一次没装成的普通退出，下次启动会再提示已下载。
    */
   function installOnQuit() {
+    // 普通退出只安装已下载并通过校验的新版本；回退载荷永远不会在这里被交换，只能由 rollback({ confirmed: true }) 触发。
     if (macInPlaceActive) return installMacInPlace({ relaunch: false });
     if (!supported || state.status !== "downloaded" || installing) return false;
     if (platform === "darwin") {
@@ -2158,6 +2459,8 @@ function createUpdater({
     stop,
     install,
     installOnQuit,
+    rollbackStatus,
+    rollback,
     settled: () => verifying,
   };
 }

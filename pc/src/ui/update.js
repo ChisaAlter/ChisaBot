@@ -352,11 +352,15 @@ if (typeof document !== "undefined") {
 
       const actionsWrapEl = $("actions-wrap");
       const laterEl = $("later");
+      const rollbackEl = $("rollback");
       const restartEl = $("restart");
       const retryEl = $("retry");
       const closeOkEl = $("close-ok");
 
-      const showActions = view.actionKind !== "none";
+      const rollbackInfo =
+        info?.rollback?.available === true ? info.rollback : null;
+      const showRollback = Boolean(rollbackInfo);
+      const showActions = view.actionKind !== "none" || showRollback;
       const showReady = view.actionKind === "ready";
       const showManual = view.actionKind === "manual";
       const showPrimary = showReady || showManual;
@@ -368,6 +372,13 @@ if (typeof document !== "undefined") {
         actionsWrapEl.setAttribute("aria-hidden", String(!showActions));
       }
       laterEl.classList.toggle("hidden", !showPrimary);
+      if (rollbackEl) {
+        rollbackEl.classList.toggle("hidden", !showRollback);
+        if (showRollback && !rollbackEl.dataset.busy) {
+          rollbackEl.textContent =
+            rollbackInfo.compatible === false ? "查看回退提示" : "重启回退";
+        }
+      }
       restartEl.classList.toggle("hidden", !showPrimary);
       retryEl.classList.toggle("hidden", !showError);
       closeOkEl.classList.toggle("hidden", !showIdle);
@@ -402,6 +413,40 @@ if (typeof document !== "undefined") {
       runner(() => window.chisa.invoke("update:answer", payload), {
         keepSuccess: mode !== "manual",
       }).catch(() => {});
+    });
+    $("rollback").addEventListener("click", async () => {
+      const button = $("rollback");
+      if (!button || button.dataset.busy) return;
+      const idleLabel = button.textContent;
+      button.dataset.busy = "true";
+      button.disabled = true;
+      button.textContent = "正在核验…";
+      const resetAfter = (label) => {
+        button.textContent = label;
+        button.dataset.busy = "resetting";
+        setTimeout(() => {
+          if (button.dataset.busy !== "resetting") return;
+          button.textContent = idleLabel;
+          button.disabled = false;
+          delete button.dataset.busy;
+        }, 1800);
+      };
+      try {
+        const result = await window.chisa.invoke("update:rollback");
+        if (result?.ok) {
+          button.textContent = "正在回退";
+          return;
+        }
+        if (result?.cancelled) {
+          button.textContent = idleLabel;
+          button.disabled = false;
+          delete button.dataset.busy;
+          return;
+        }
+        resetAfter("回退未执行");
+      } catch {
+        resetAfter("回退失败");
+      }
     });
     $("later").addEventListener("click", () => window.chisa.invoke("update:answer", { restart: false }));
     $("retry").addEventListener("click", () => {
