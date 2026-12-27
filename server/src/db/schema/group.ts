@@ -63,6 +63,9 @@ export const groupMessages = pgTable(
       table.createdAt,
       table.id,
     ),
+    index("group_messages_waiting_approval_idx")
+      .on(sql`(${table.details}->>'approvalId')`)
+      .where(sql`${table.status} = 'waiting'`),
     check(
       "group_messages_status_check",
       sql`${table.status} IN ('queued', 'running', 'waiting', 'completed', 'failed')`,

@@ -38,12 +38,35 @@ function decodePart(value: string, part: string): string {
   }
 }
 
-/** Whether `version` is at least `major.minor`. Pre-release suffixes are ignored. */
-function atLeast(version: string, major: number, minor: number): boolean {
-  const [have = 0, haveMinor = 0] = version
+/** Whether `version` is at least `major.minor.patch`. Pre-release suffixes are ignored. */
+function atLeast(
+  version: string,
+  major: number,
+  minor: number,
+  patch = 0,
+): boolean {
+  const [have = 0, haveMinor = 0, havePatch = 0] = version
     .split(".")
     .map((part) => Number.parseInt(part, 10));
-  return have > major || (have === major && haveMinor >= minor);
+  if (have !== major) return have > major;
+  if (haveMinor !== minor) return haveMinor > minor;
+  return havePatch >= patch;
+}
+
+/**
+ * Whether Bun's named prepared-statement cache is safe to enable on this runtime.
+ *
+ * Bun 1.3.14's simple BEGIN sends Query+Sync, producing two ReadyForQuery replies. When split
+ * across reads, the second reply can advance named preparation before its metadata arrives and
+ * assign a concurrent query's types to the wrong statement (the regression that forced
+ * `prepare: false`). Bun 1.4.4 carries the split-prepare reorder fix and re-prepares cached
+ * statements after ALTER TABLE / DEALLOCATE ALL / DISCARD ALL instead of failing with
+ * 26000/0A000. Older runtimes keep the unnamed extended-query mode.
+ */
+export function preparedStatementsEnabled(
+  bunVersion: string = Bun.version,
+): boolean {
+  return atLeast(bunVersion, 1, 4, 4);
 }
 
 /**
@@ -273,12 +296,10 @@ export function createDatabase(
     () =>
       new SQL({
         ...address,
-        // Bun 1.3.14's simple BEGIN sends Query+Sync, producing two ReadyForQuery replies.
-        // When split across reads, the second reply can advance named preparation before its
-        // metadata arrives and assign a concurrent query's types to the wrong statement. Use Bun's
-        // existing unnamed extended-query mode: Parse+Bind stay together, with no named cache or
-        // automatic pipeline. Keep this explicit until the split-reply regression passes upstream.
-        prepare: false,
+        // Named prepared statements only on Bun versions that fixed split-prepare reply ordering
+        // and cached-plan invalidation; Bun 1.3.14 keeps unnamed extended-query mode (Parse+Bind
+        // together, no named cache) because of that regression. See preparedStatementsEnabled().
+        prepare: preparedStatementsEnabled(),
         // Bound the work on PostgreSQL itself, so a browser deadline does not leave a locked or
         // expensive query occupying the pool forever. Operators can override these per deployment
         // with connection parameters in DATABASE_URL; transactions may still set a local budget.

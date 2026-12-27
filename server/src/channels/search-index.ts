@@ -987,6 +987,66 @@ export async function syncGroupMessageSearchRow(
   }
 }
 
+export const GROUP_PROGRESS_SEARCH_SYNC_MS = 1_000;
+
+type GroupProgressSearchState = {
+  bodyText: string;
+  fresh: boolean;
+};
+
+async function readGroupProgressSearchState(
+  tx: DrizzleExecutor,
+  row: GroupMessageSearchRowInput,
+): Promise<GroupProgressSearchState | null> {
+  if (typeof tx.execute !== "function") return null;
+  const result = (await tx.execute<{ body_text?: unknown; fresh?: unknown }>(
+    drizzleSql`SELECT body_text,
+        (now() - updated_at) < (${GROUP_PROGRESS_SEARCH_SYNC_MS} * interval '1 millisecond') AS fresh
+      FROM channel_search_messages
+      WHERE source_kind = 'group'
+        AND channel_id = ${row.channelId}
+        AND thread_id = ${row.threadId ?? ""}
+        AND message_id = ${row.id}
+      LIMIT 1`,
+  )) as unknown;
+  const first = Array.isArray(result)
+    ? result[0]
+    : (result as { rows?: unknown[] } | null | undefined)?.rows?.[0];
+  if (!first || typeof first !== "object") return null;
+  const value = first as { body_text?: unknown; fresh?: unknown };
+  if (typeof value.body_text !== "string") return null;
+  return { bodyText: value.body_text, fresh: value.fresh === true };
+}
+
+/**
+ * Streaming progress sync for one group message: the visible `group_messages.text` is always
+ * fresh, while the search row (full grams array on a GIN index with fastupdate=off) is coalesced
+ * to one write per window while the reply only grows. First progress, rewrites, and `finish` sync
+ * immediately, so search stays live and the settled reply is always exact.
+ */
+export async function syncGroupMessageProgressRow(
+  tx: DrizzleExecutor,
+  row: GroupMessageSearchRowInput,
+  cacheKey?: object,
+): Promise<void> {
+  const tableCheck = await hasGroupSearchTable(tx, cacheKey);
+  if (!tableCheck.knownPresent) return;
+  const bodyText = stripChisabotPrefix(row.text);
+  if (
+    tableCheck.checkedViaSql &&
+    bodyText.trim() &&
+    typeof tx.execute === "function"
+  ) {
+    try {
+      const existing = await readGroupProgressSearchState(tx, row);
+      if (existing?.fresh && bodyText.startsWith(existing.bodyText)) return;
+    } catch (error) {
+      if (isUndefinedTableError(error)) return;
+    }
+  }
+  await syncGroupMessageSearchRow(tx, row, cacheKey);
+}
+
 export type BackfillChannelSearchOptions = {
   batchSize?: number;
   yieldMs?: number;
