@@ -8,7 +8,10 @@ import {
 } from "../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../shared/net/ssrf";
 import { isRecordObject as isObject } from "../../shared/record-guards";
-import { hasControlChar as hasControlCharacters } from "../../shared/user-content";
+import {
+  describeHiddenCharacters,
+  hasControlChar as hasControlCharacters,
+} from "../../shared/user-content";
 import type { ModelKeyPool, ModelPoolKey } from "./conversations/key-pool";
 import {
   type CredentialExecutor,
@@ -114,6 +117,27 @@ export type ModelSettingsService = {
   discover: (input: unknown) => Promise<ModelDiscoveryResult>;
   resolve: () => Promise<ModelConnectionRuntime>;
 };
+function apiKeyFormatErrorMessage(raw: string | undefined): string {
+  if (raw !== undefined && raw.length > 16_384) {
+    return "API Key 过长（超过 16384 字符），请确认没有重复粘贴。";
+  }
+  if (raw !== undefined) {
+    const hidden = describeHiddenCharacters(raw);
+    if (hidden) {
+      return `API Key 含有隐藏字符：${hidden}。粘贴时容易带入换行或不可见空格，请手动输入或清理后重试。`;
+    }
+  }
+  return "API Key 格式无效，请重新填写。";
+}
+
+function pooledApiKeyFormatErrorMessage(raw: string | undefined): string {
+  const base = apiKeyFormatErrorMessage(raw);
+  if (base.startsWith("API Key")) {
+    return `备选 ${base}`;
+  }
+  return base;
+}
+
 export class ModelSettingsValidationError extends Error {
   readonly status = 400;
   constructor(message: string) {
@@ -247,9 +271,21 @@ function parseModelEndpointAndAuth(
       input.apiKey.length > 16_384 ||
       hasControlCharacters(input.apiKey))
   ) {
-    throw new ModelSettingsValidationError("API Key 格式无效，请重新填写。");
+    throw new ModelSettingsValidationError(
+      apiKeyFormatErrorMessage(
+        typeof input.apiKey === "string" ? input.apiKey : undefined,
+      ),
+    );
   }
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  if (apiKey) {
+    const hidden = describeHiddenCharacters(apiKey);
+    if (hidden) {
+      throw new ModelSettingsValidationError(
+        `API Key 含有隐藏字符：${hidden}。粘贴时容易带入换行或不可见空格，请手动输入或清理后重试。`,
+      );
+    }
+  }
   const useApiKey = input.useApiKey !== false;
   if (!useApiKey && apiKey)
     throw new ModelSettingsValidationError(
@@ -361,9 +397,21 @@ function parsePooledKeysInput(
         item.apiKey.length > 16_384 ||
         hasControlCharacters(item.apiKey))
     ) {
-      throw new ModelSettingsValidationError("API Key 格式无效，请重新填写。");
+      throw new ModelSettingsValidationError(
+        pooledApiKeyFormatErrorMessage(
+          typeof item.apiKey === "string" ? item.apiKey : undefined,
+        ),
+      );
     }
     const apiKey = typeof item.apiKey === "string" ? item.apiKey.trim() : "";
+    if (apiKey) {
+      const hidden = describeHiddenCharacters(apiKey);
+      if (hidden) {
+        throw new ModelSettingsValidationError(
+          `备选 API Key 含有隐藏字符：${hidden}。粘贴时容易带入换行或不可见空格，请手动输入或清理后重试。`,
+        );
+      }
+    }
     if (!useApiKey && (!remove || apiKey)) {
       throw new ModelSettingsValidationError(
         "已选择不使用 API Key，请清空备选 API Key 配置。",
