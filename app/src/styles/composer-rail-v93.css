@@ -2940,6 +2940,13 @@ html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
   margin-left: calc(var(--roster-control-left) + 39px);
 }
 
+/* Windows/Linux 顶栏窗控浮在内容之上：顶部提示条整块让出右上角按钮组，不再压成一堆胶囊。 */
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench="true"]:not([data-mobile="true"])
+  [data-testid="workspace-setup-banner"] {
+  margin-right: calc(var(--win-ctrls-w) + 48px);
+}
+
 /* 灵动岛浮于桌面聊天舞台顶部居中，存在活跃胶囊时为配置提示条留出垂直净空，避免被岛体遮挡。 */
 .a-monolith[data-has-workbench="true"][data-island-active="true"]
   [data-testid="workspace-setup-banner"] {
@@ -4273,12 +4280,18 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-
  * 工作区内容顶到窗边，窗口圆角与阴影交给系统（DWM thickFrame + roundedCorners）。
  * ========================================================================================== */
 html[data-desktop]:not([data-desktop="darwin"]) {
-  --win-ctrls-w: 126px;
+  --win-ctrls-w: 132px;
 }
 
 html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
-  gap: 2px;
+  gap: 4px;
   padding-right: 4px;
+}
+
+/* 顶栏右侧按钮组（工作台开关 + 小窗/最小化/最大化/关闭）成组对齐：
+   app 按钮与窗控之间多留 8px，五个键同 30×30 / r8 / 4px 间距，不再散成一排胶囊。 */
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith .glass-topbar.chat-window-controls .a-top-right {
+  margin-left: 8px;
 }
 
 /* 主窗口聊天页 / 设置窗口：窗控层只占右上角真实按钮区域，不挡住下方工作区。 */
@@ -4292,7 +4305,7 @@ html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
   width: auto;
   height: var(--topbar-h, 44px);
   padding: 0;
-  gap: 2px;
+  gap: 4px;
   display: flex;
   align-items: center;
   justify-content: flex-end;

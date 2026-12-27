@@ -104,7 +104,7 @@ describe("桌面窗框 · 右栏头部不吞掉窗口按钮的点击", () => {
     expect(guard.getPropertyValue("app-region")).toBe("no-drag");
     // guard 不挡命中测试（按钮本身才接事件），宽度与顶栏窗控预留宽度同源。
     expect(guard.pointerEvents).toBe("none");
-    expect(guard.width).toBe("126px");
+    expect(guard.width).toBe("132px");
   });
 
   test("guard 在右栏头部里排最后，绘制顺序落在头部拖动矩形之后", () => {
