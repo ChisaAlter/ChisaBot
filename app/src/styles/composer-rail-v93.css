@@ -2831,7 +2831,7 @@ html.dark
   --side-w: clamp(190px, 23vw, 230px);
   --chat-composer-bottom-gap: 10px;
   --roster-control-left: 8px;
-  padding: 8px;
+  padding: 0 8px 8px 0;
   background: var(--stage-bg);
 }
 
@@ -2878,6 +2878,23 @@ html[data-desktop] .a-monolith[data-has-workbench] :is(button, a, .rail-tabs, .g
   app-region: no-drag;
 }
 
+/* 右栏头部在顶栏之后渲染，它的整宽拖动矩形会盖住先渲染的窗口按钮挖孔，
+ * 点击被当成拖窗。头部末尾的 guard 把窗控所在区域再标回 no-drag。 */
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head {
+  position: relative;
+}
+
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head-drag-guard {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--win-ctrls-w, 126px);
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 /* 让展开键紧挨原生窗控，整列隐藏时也可从任何聊天状态恢复。 */
 html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
   --roster-control-left: 95px;
@@ -2913,6 +2930,13 @@ html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
 
 .a-monolith[data-has-workbench].side-collapsed [data-testid="workspace-setup-banner"] {
   margin-left: calc(var(--roster-control-left) + 39px);
+}
+
+/* Windows/Linux 顶栏窗控浮在内容之上：顶部提示条整块让出右上角按钮组，不再压成一堆胶囊。 */
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench="true"]:not([data-mobile="true"])
+  [data-testid="workspace-setup-banner"] {
+  margin-right: calc(var(--win-ctrls-w) + 48px);
 }
 
 /* 灵动岛浮于桌面聊天舞台顶部居中，存在活跃胶囊时为配置提示条留出垂直净空，避免被岛体遮挡。 */
@@ -3658,7 +3682,8 @@ html .glass-shell .a-monolith[data-preferences] {
   }
 
   .a-monolith[data-settings-window][data-preferences].side-collapsed .page > .ph { padding-left: 32px; }
-  html[data-desktop="darwin"] .a-monolith[data-settings-window][data-preferences].side-collapsed .page > .ph { padding-left: 108px; }
+  /* macOS 红绿灯（hiddenInset）在窗口左上角：左栏收起后页头贴到窗边，标题与返回面包屑要让出红绿灯安全区。 */
+  html[data-desktop="darwin"] .a-monolith[data-preferences].side-collapsed .page > .ph { padding-left: 108px; }
 
   .a-monolith[data-preferences] .page .ph-title {
     font-size: 16px;
@@ -4237,12 +4262,18 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-
  * 工作区内容顶到窗边，窗口圆角与阴影交给系统（DWM thickFrame + roundedCorners）。
  * ========================================================================================== */
 html[data-desktop]:not([data-desktop="darwin"]) {
-  --win-ctrls-w: 126px;
+  --win-ctrls-w: 132px;
 }
 
 html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
-  gap: 2px;
+  gap: 4px;
   padding-right: 4px;
+}
+
+/* 顶栏右侧按钮组（工作台开关 + 小窗/最小化/最大化/关闭）成组对齐：
+   app 按钮与窗控之间多留 8px，五个键同 30×30 / r8 / 4px 间距，不再散成一排胶囊。 */
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith .glass-topbar.chat-window-controls .a-top-right {
+  margin-left: 8px;
 }
 
 /* 主窗口聊天页 / 设置窗口：窗控层只占右上角真实按钮区域，不挡住下方工作区。 */
@@ -4256,7 +4287,7 @@ html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
   width: auto;
   height: var(--topbar-h, 44px);
   padding: 0;
-  gap: 2px;
+  gap: 4px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
