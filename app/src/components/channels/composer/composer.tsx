@@ -44,6 +44,7 @@ import {
 import { ComposerShell } from "./composer-shell";
 import { DictationButton } from "./dictation-controls";
 import { appendDictation } from "./dictation-draft";
+import { DictationNotice } from "./dictation-notice";
 import { retractRestoredDraft, toDraft } from "./draft";
 import { InlineCompletionGhost } from "./inline-completion";
 import { PortalPromptArea } from "./portal-prompt-area";
@@ -994,6 +995,7 @@ function ComposerImpl({
       }
       rejectedNotice={
         <>
+          <DictationNotice dictation={dictation} />
           <RejectedFiles onDismiss={dismissRejections} rejected={rejected} />
           {tooManyStagedNotice}
         </>

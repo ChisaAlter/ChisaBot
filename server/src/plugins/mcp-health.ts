@@ -300,6 +300,14 @@ export type McpHealthSweepServer = {
   title: string;
   provenance: string;
   lastError: string | null;
+  /**
+   * 最近一次工具列表刷新成功的时间（ISO）。
+   *
+   * 手动 `/servers/:id/refresh` 与自动探测共用同一个 `refreshTools`：管理员修好服务器后手动刷新成功时，
+   * 该行 `lastError` 清空、`toolsRefreshedAt` 晚于健康状态的 `lastCheckAt`——这就是「人工已成功介入」的信号，
+   * sweep 据此把 failed/degraded 状态恢复成 healthy，否则 failed 服务器永远不会再被自动探测（死信）。
+   */
+  toolsRefreshedAt?: string | null;
 };
 
 export type McpHealthProbeResult = {
@@ -389,6 +397,32 @@ export function createMcpHealthSweep(options: McpHealthSweepOptions) {
 
     for (const server of eligible) {
       let state = await options.store.get(server.id);
+      /*
+       * 手动刷新成功是一条恢复通道：管理员修好后在设置里点「刷新」，`refreshTools` 成功会清空
+       * 服务器行的 `lastError` 并推进 `toolsRefreshedAt`，但它不经过健康账本——没有这一步，
+       * failed 服务器永远停在 failed（`isMcpHealthCheckDue` 对 failed 恒 false），自动探测再也不碰它，
+       * 与文件头承诺的「手动刷新成功会恢复 healthy」相反。判定口径：刷新时间晚于上次探测、
+       * 且服务器行已无错误——两个条件同框才说明那次刷新确实成功了。
+       */
+      if (state.status !== "healthy") {
+        const refreshedAtMs = server.toolsRefreshedAt
+          ? Date.parse(server.toolsRefreshedAt)
+          : Number.NaN;
+        const lastCheckAtMs = state.lastCheckAt
+          ? Date.parse(state.lastCheckAt)
+          : 0;
+        if (
+          !server.lastError &&
+          Number.isFinite(refreshedAtMs) &&
+          refreshedAtMs > lastCheckAtMs
+        ) {
+          const recovered = await options.store.recordProbe(server.id, {
+            ok: true,
+            at: now(),
+          });
+          state = recovered.state;
+        }
+      }
       if (state.status === "failed") {
         const handled = await handleFailed(server, state);
         if (handled.quarantined) report.quarantined.push(server.id);

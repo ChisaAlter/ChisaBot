@@ -398,4 +398,110 @@ describe("MCP health store and sweep", () => {
     const report = await sweep.runOnce();
     expect(report.checked).toEqual(["srv-a"]);
   });
+
+  test("a failed server recovers when an admin refresh succeeds after the failure (OpenBot #35126/#33787 family)", async () => {
+    const { store } = await setup();
+    let now = T0;
+    let toolsRefreshedAt: string | null = null;
+    let lastError: string | null = "timed out";
+    const probed: string[] = [];
+    const sweep = createMcpHealthSweep({
+      store,
+      now: () => now,
+      listServers: async () => [
+        {
+          id: "srv-a",
+          title: "Docs MCP",
+          provenance: "custom",
+          lastError,
+          toolsRefreshedAt,
+        },
+      ],
+      probeServer: async (serverId) => {
+        probed.push(serverId);
+        return { ok: true };
+      },
+    });
+
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    expect((await store.get("srv-a")).status).toBe("failed");
+
+    // 管理员修好服务器、手动刷新成功之前的 sweep 仍然不碰它。
+    now += 60_000;
+    await sweep.runOnce();
+    expect((await store.get("srv-a")).status).toBe("failed");
+    expect(probed).toEqual([]);
+
+    // 手动刷新成功：refreshTools 清空 lastError 并推进 toolsRefreshedAt。
+    now += 60_000;
+    lastError = null;
+    toolsRefreshedAt = new Date(now).toISOString();
+    await sweep.runOnce();
+
+    const recovered = await store.get("srv-a");
+    expect(recovered.status).toBe("healthy");
+    expect(recovered.lastError).toBeNull();
+    expect(recovered.nextCheckAt).toBe(
+      new Date(now + MCP_HEALTH_RECHECK_MS).toISOString(),
+    );
+    // 恢复后回到 6 小时复查节奏。
+    now += MCP_HEALTH_RECHECK_MS;
+    const report = await sweep.runOnce();
+    expect(report.checked).toEqual(["srv-a"]);
+    expect(probed).toEqual(["srv-a"]);
+  });
+
+  test("a manual refresh that left an error behind does not fake a recovery", async () => {
+    const { store } = await setup();
+    const now = T0;
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    expect((await store.get("srv-a")).status).toBe("failed");
+
+    const sweep = createMcpHealthSweep({
+      store,
+      now: () => now + 60_000,
+      listServers: async () => [
+        {
+          id: "srv-a",
+          title: "Docs MCP",
+          provenance: "custom",
+          lastError: "still failing",
+          toolsRefreshedAt: new Date(now + 60_000).toISOString(),
+        },
+      ],
+      probeServer: async () => ({ ok: true }),
+    });
+    await sweep.runOnce();
+    expect((await store.get("srv-a")).status).toBe("failed");
+  });
+
+  test("a refresh older than the last probe does not revive a degraded server", async () => {
+    const { store } = await setup();
+    const now = T0;
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    await store.recordProbe("srv-a", timeoutFailure(now));
+    const degraded = await store.get("srv-a");
+    expect(degraded.status).toBe("degraded");
+
+    const sweep = createMcpHealthSweep({
+      store,
+      now: () => now + 60_000,
+      listServers: async () => [
+        {
+          id: "srv-a",
+          title: "Docs MCP",
+          provenance: "custom",
+          lastError: null,
+          toolsRefreshedAt: new Date(now - 10_000).toISOString(),
+        },
+      ],
+      probeServer: async () => ({ ok: true }),
+    });
+    await sweep.runOnce();
+    expect((await store.get("srv-a")).status).toBe("degraded");
+  });
 });
