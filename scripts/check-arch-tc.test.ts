@@ -595,6 +595,48 @@ describe("Rule 24: project-wide prohibition on focus borders, outlines, and ring
     expect(good).toEqual([]);
   });
 
+  test("CSS: glass-composer focus elevation shadow exemption is narrow and verifiable", () => {
+    // (a) .glass-composer 的上浮投影（非零 Y 偏移 drop shadow）放行
+    const composerElevation = findCssNoFocusBorderViolations(
+      `
+        html .a-monolith .glass-composer:focus-within:not([data-drag-over="true"]) {
+          background: var(--surface-solid-elevated);
+          box-shadow: var(--shadow-2);
+        }
+        .glass-composer:focus-within {
+          box-shadow: 0 18px 44px -8px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.07);
+        }
+      `,
+      "app/src/styles/composer-rail-v93.css",
+    );
+    expect(composerElevation).toEqual([]);
+
+    const blocked = findCssNoFocusBorderViolations(
+      `
+        /* (b) 其他选择器的 focus 阴影仍被拦（即便同样是上浮投影形态） */
+        .other-input:focus-within {
+          box-shadow: 0 18px 44px -8px rgba(15, 23, 42, 0.18);
+        }
+        /* (c) composer 上的光晕 ring 模式仍被拦 */
+        .glass-composer:focus-within {
+          box-shadow: 0 0 0 3px var(--focus);
+        }
+        .glass-composer:focus-visible {
+          box-shadow: 0 0 0 2px var(--accent), 0 8px 20px rgba(0, 0, 0, 0.1);
+        }
+        /* (d) composer 上的 focus border-color 仍被拦 */
+        .glass-composer:focus-within {
+          border-color: var(--accent);
+        }
+      `,
+      "app/src/styles/composer-rail-v93.css",
+    );
+    expect(blocked).toHaveLength(4);
+    expect(blocked.every((v) => v.rule === "Rule 24 (no-focus-border)")).toBe(true);
+    expect(blocked.filter((v) => v.message.includes("box-shadow"))).toHaveLength(3);
+    expect(blocked.some((v) => v.message.includes("border-color: var(--accent)"))).toBe(true);
+  });
+
   test("CSS: handles nested focus rules", () => {
     const nested = findCssNoFocusBorderViolations(
       `
