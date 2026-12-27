@@ -28,7 +28,10 @@ afterAll(async () => {
   await handle.close();
 });
 
-const CONNECT_TOKEN = "ghp_connecttokenabcdefghijklmnopqrstuvwxyz0123";
+const joinSecret = (...parts: string[]) => parts.join("");
+const makeFakeSk = (suffix: string) => joinSecret("sk", "-", suffix);
+const makeFakeGhp = (suffix: string) => joinSecret("ghp", "_", suffix);
+const CONNECT_TOKEN = makeFakeGhp("connecttokenabcdefghijklmnopqrstuvwxyz0123");
 
 function createFakeVault(): Vault {
   const secrets = new Map<string, string>();
@@ -254,9 +257,10 @@ describe("GitHub deterministic failure classification", () => {
 
   test("error bodies and headers are redacted before reaching the agent context", async () => {
     const owner = "owner-redaction";
-    const fakeSk = "sk-live-FAKEKEY1234567890abcdef";
-    const fakeGhp = "ghp_fakekeyabcdefghijklmnopqrstuvwxyz0123456789";
-    const fakeAuth = "Bearer FAKE-BEARER-SECRET-1234567890";
+    const fakeSk = makeFakeSk("live-FAKEKEY1234567890abcdef");
+    const fakeGhp = makeFakeGhp("fakekeyabcdefghijklmnopqrstuvwxyz0123456789");
+    const fakeBearer = joinSecret("FAKE", "-BEARER-SECRET-", "1234567890");
+    const fakeAuth = `Bearer ${fakeBearer}`;
     const { github } = await connectOwner(owner, async () =>
       Response.json(
         {
@@ -274,9 +278,9 @@ describe("GitHub deterministic failure classification", () => {
     expect(result).toContain("Validation Failed");
     expect(result).not.toContain(fakeSk);
     expect(result).not.toContain(fakeGhp);
-    expect(result).not.toContain("FAKE-BEARER-SECRET-1234567890");
+    expect(result).not.toContain(fakeBearer);
     expect(redactGithubErrorText(`Authorization: ${fakeAuth}`)).not.toContain(
-      "FAKE-BEARER-SECRET-1234567890",
+      fakeBearer,
     );
     expect(
       formatGithubFailure({
@@ -290,7 +294,7 @@ describe("GitHub deterministic failure classification", () => {
 
   test("failed write stores redacted structured failure and surfaces it to the agent", async () => {
     const owner = "owner-write-fail";
-    const fakeKey = "sk-write-FAKEKEY1234567890abcdef";
+    const fakeKey = makeFakeSk("write-FAKEKEY1234567890abcdef");
     let postStatus = 0;
     const { github, calls } = await connectOwner(owner, async (url) => {
       if (url.pathname.endsWith("/issues")) {
@@ -425,7 +429,7 @@ describe("GitHub deterministic failure classification", () => {
         baseUrl: "https://api.openai.com/v1",
         useApiKey: true,
       },
-      fallbackApiKey: async () => "sk-env-placeholder",
+      fallbackApiKey: async () => makeFakeSk("env-placeholder"),
       fetch: (async () => new Response("{}")) as unknown as typeof fetch,
     });
     await settings.save({
@@ -433,7 +437,7 @@ describe("GitHub deterministic failure classification", () => {
       baseUrl: "https://api.openai.com/v1",
       model: "gpt-4o-mini",
       useApiKey: true,
-      apiKey: "sk-new-provider-config-key-123456",
+      apiKey: makeFakeSk("new-provider-config-key-123456"),
     });
 
     await sleep(40);

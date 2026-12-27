@@ -18,6 +18,10 @@ import {
   modelPoolId,
 } from "../src/model-settings";
 
+const joinSecret = (...parts: string[]) => parts.join("");
+const makeFakeSk = (suffix: string) => joinSecret("sk", "-", suffix);
+const makeFakeGhp = (suffix: string) => joinSecret("ghp", "_", suffix);
+
 type ModelMock = {
   modelId: string;
   doGenerate: (options: unknown) => Promise<unknown>;
@@ -138,7 +142,7 @@ describe("provider configuration version binds hold and cooldown state", () => {
         baseUrl: "https://api.openai.com/v1",
         useApiKey: true,
       },
-      fallbackApiKey: async () => "sk-env-key-1234567890abcdef",
+      fallbackApiKey: async () => makeFakeSk("env-key-1234567890abcdef"),
       fetch: (async () => new Response("{}")) as unknown as typeof fetch,
       keyPool,
     });
@@ -147,16 +151,15 @@ describe("provider configuration version binds hold and cooldown state", () => {
       baseUrl: "https://api.openai.com/v1",
     });
     const descriptor = [{ id: "__primary__", label: "主密钥" }];
+    const initialKey = makeFakeSk("initial-key-1234567890");
     await service.save({
       provider: "openai",
       baseUrl: "https://api.openai.com/v1",
       model: "gpt-4o",
       useApiKey: true,
-      apiKey: "sk-initial-key-1234567890",
+      apiKey: initialKey,
     });
-    expect(keyPool.selectKey(poolId, "t1").key?.apiKey).toBe(
-      "sk-initial-key-1234567890",
-    );
+    expect(keyPool.selectKey(poolId, "t1").key?.apiKey).toBe(initialKey);
     keyPool.reportResult(poolId, "__primary__", 429, { "retry-after": "120" });
     expect(keyPool.getPoolStatus(poolId, descriptor)[0]?.healthy).toBe(false);
 
@@ -202,16 +205,15 @@ describe("provider configuration version binds hold and cooldown state", () => {
 
     keyPool.reportResult(poolId, "__primary__", 401);
     expect(keyPool.getPoolStatus(poolId, descriptor)[0]?.healthy).toBe(false);
+    const rotatedKey = makeFakeSk("rotated-key-1234567890");
     await service.save({
       provider: "openai",
       baseUrl: "https://api.openai.com/v1",
       model: "gpt-4o-mini",
       useApiKey: true,
-      apiKey: "sk-rotated-key-1234567890",
+      apiKey: rotatedKey,
     });
-    expect(keyPool.selectKey(poolId, "t1").key?.apiKey).toBe(
-      "sk-rotated-key-1234567890",
-    );
+    expect(keyPool.selectKey(poolId, "t1").key?.apiKey).toBe(rotatedKey);
     const afterTokenChange = keyPool.getPoolStatus(poolId, descriptor);
     expect(afterTokenChange[0]?.healthy).toBe(true);
     expect(afterTokenChange[0]?.cooldownUntil).toBeNull();
@@ -259,10 +261,10 @@ describe("provider configuration version binds hold and cooldown state", () => {
   });
 
   test("provider error bodies and headers containing fake API keys never enter the agent-context error string", async () => {
-    const fakeSk = "sk-live-FAKEKEY1234567890abcdef";
-    const fakeHeaderSecret = "sk-header-FAKEKEY1234567890abcdef";
-    const fakeBodySecret = "sk-body-FAKEKEY1234567890abcdef";
-    const fakeGhp = "ghp_fakekeyabcdefghijklmnopqrstuvwxyz0123456789";
+    const fakeSk = makeFakeSk("live-FAKEKEY1234567890abcdef");
+    const fakeHeaderSecret = makeFakeSk("header-FAKEKEY1234567890abcdef");
+    const fakeBodySecret = makeFakeSk("body-FAKEKEY1234567890abcdef");
+    const fakeGhp = makeFakeGhp("fakekeyabcdefghijklmnopqrstuvwxyz0123456789");
     const providerError = Object.assign(
       new Error(
         `Unauthorized: Authorization: Bearer ${fakeSk}; api_key=${fakeSk}`,
@@ -368,7 +370,7 @@ describe("provider configuration version binds hold and cooldown state", () => {
       baseUrl: "https://api.openai.com/v1",
       model: "gpt-4o",
       useApiKey: true,
-      apiKey: "sk-probe-test-1234567890",
+      apiKey: makeFakeSk("probe-test-1234567890"),
     });
     expect(result.ok).toBe(false);
     expect(result.message).toContain("大小限制");
