@@ -1,20 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   type BudgetCheckResult,
-  buildBudgetStatus,
-  DEFAULT_PROACTIVE_BUDGET_POLICY,
   evaluateProactiveBudget,
   isSuppressionActive,
   matchActiveSuppression,
   normalizeFingerprintKey,
   normalizeTopicKey,
-  proactiveBudgetPolicyPatchSchema,
-  proactiveBudgetPolicySchema,
   proactiveDayKey,
-  type TaskProactiveBudgetPolicy,
-  type TaskProactiveBudgetPolicyPatch,
-  type TaskProactiveBudgetStatus,
-  type TaskProactiveBudgetUsage,
   type TaskSuppression,
   type TaskSuppressionAction,
   type TaskSuppressionCreateInput,
@@ -32,6 +24,7 @@ import {
 import type { Database } from "../db/client";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { TaskCenterError } from "./errors";
+import { createProactiveBudgetLedger } from "./proactive-budget";
 
 type Sql = Pick<Database["$client"], "unsafe">;
 
@@ -49,12 +42,6 @@ type SuppressionRow = {
   until_at: Date | string | null;
   hit_count: number;
   created_at: Date | string;
-  updated_at: Date | string;
-};
-
-type BudgetPolicyRow = {
-  owner_user_id: string;
-  policy: TaskProactiveBudgetPolicy | string;
   updated_at: Date | string;
 };
 
@@ -101,9 +88,6 @@ type WatchItemRow = {
   updated_at: Date | string;
 };
 
-const json = <T>(value: T | string): T =>
-  typeof value === "string" ? JSON.parse(value) : value;
-
 function suppressionView(row: SuppressionRow): TaskSuppression {
   return {
     id: row.id,
@@ -117,30 +101,6 @@ function suppressionView(row: SuppressionRow): TaskSuppression {
     hitCount: Number(row.hit_count ?? 0),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
-  };
-}
-
-function usageView(
-  dayKey: string,
-  row?: BudgetUsageRow,
-): TaskProactiveBudgetUsage {
-  if (!row) {
-    return {
-      dayKey,
-      triageCalls: 0,
-      tokensUsed: 0,
-      surfacedCount: 0,
-      silentDrops: 0,
-      suppressedHits: 0,
-    };
-  }
-  return {
-    dayKey: row.day_key,
-    triageCalls: Number(row.triage_calls ?? 0),
-    tokensUsed: Number(row.tokens_used ?? 0),
-    surfacedCount: Number(row.surfaced_count ?? 0),
-    silentDrops: Number(row.silent_drops ?? 0),
-    suppressedHits: Number(row.suppressed_hits ?? 0),
   };
 }
 
@@ -451,78 +411,14 @@ export function createTaskCenterProactiveGate(
     return false;
   }
 
-  async function getBudgetPolicy(
-    owner: string,
-    tx: Sql = sql,
-  ): Promise<TaskProactiveBudgetPolicy> {
-    const [row] = await tx.unsafe<BudgetPolicyRow[]>(
-      "SELECT * FROM chisabot_task_center_budget_policies WHERE owner_user_id=$1",
-      [owner],
-    );
-    if (!row) return { ...DEFAULT_PROACTIVE_BUDGET_POLICY };
-    const parsed = proactiveBudgetPolicySchema.safeParse(json(row.policy));
-    return parsed.success
-      ? parsed.data
-      : { ...DEFAULT_PROACTIVE_BUDGET_POLICY };
-  }
+  const ledger = createProactiveBudgetLedger(database, { now });
 
-  async function getTodayUsage(
-    owner: string,
-    tx: Sql = sql,
-  ): Promise<TaskProactiveBudgetUsage> {
-    const dayKey = proactiveDayKey(now());
-    const [row] = await tx.unsafe<BudgetUsageRow[]>(
-      "SELECT * FROM chisabot_task_center_budget_usage WHERE owner_user_id=$1 AND day_key=$2",
-      [owner, dayKey],
-    );
-    return usageView(dayKey, row);
-  }
-
-  async function getBudgetStatus(
-    owner: string,
-  ): Promise<TaskProactiveBudgetStatus> {
-    const [policy, usage] = await Promise.all([
-      getBudgetPolicy(owner),
-      getTodayUsage(owner),
-    ]);
-    return buildBudgetStatus(policy, usage);
-  }
-
-  async function setBudgetPolicy(
-    owner: string,
-    rawPatch: TaskProactiveBudgetPolicyPatch,
-  ): Promise<TaskProactiveBudgetStatus> {
-    const patch = proactiveBudgetPolicyPatchSchema.parse(rawPatch);
-    const savedPolicy = await sql.begin(async (tx) => {
-      await tx.unsafe(
-        "INSERT INTO chisabot_task_center_budget_policies(owner_user_id,policy,updated_at) VALUES($1,$2::text::jsonb,now()) ON CONFLICT (owner_user_id) DO NOTHING",
-        [owner, JSON.stringify(DEFAULT_PROACTIVE_BUDGET_POLICY)],
-      );
-      const [row] = await tx.unsafe<BudgetPolicyRow[]>(
-        "SELECT * FROM chisabot_task_center_budget_policies WHERE owner_user_id=$1 FOR UPDATE",
-        [owner],
-      );
-      const parsed = row
-        ? proactiveBudgetPolicySchema.safeParse(json(row.policy))
-        : null;
-      const current = parsed?.success
-        ? parsed.data
-        : { ...DEFAULT_PROACTIVE_BUDGET_POLICY };
-      const next = proactiveBudgetPolicySchema.parse({ ...current, ...patch });
-      await tx.unsafe(
-        `INSERT INTO chisabot_task_center_budget_policies(owner_user_id,policy,updated_at)
-         VALUES($1,$2::text::jsonb,now())
-         ON CONFLICT (owner_user_id) DO UPDATE SET
-           policy=EXCLUDED.policy,
-           updated_at=now()
-         RETURNING *`,
-        [owner, JSON.stringify(next)],
-      );
-      return next;
-    });
-    const usage = await getTodayUsage(owner);
-    return buildBudgetStatus(savedPolicy, usage);
-  }
+  const getBudgetPolicy = ledger.getBudgetPolicy;
+  const getTodayUsage = ledger.getTodayUsage;
+  const countWakeUps = ledger.countWakeUps;
+  const getBudgetStatus = ledger.getBudgetStatus;
+  const setBudgetPolicy = ledger.setBudgetPolicy;
+  const reserveWakeUpBudget = ledger.reserveWakeUpBudget;
 
   async function reserveTriageBudget(
     owner: string,
@@ -1039,6 +935,8 @@ export function createTaskCenterProactiveGate(
     getBudgetPolicy,
     setBudgetPolicy,
     getBudgetStatus,
+    countWakeUps,
+    reserveWakeUpBudget,
     reserveTriageBudget,
     recordTriageTokens,
     reserveSurfaceBudget,

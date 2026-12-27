@@ -134,6 +134,10 @@ flowchart TD
 
 ---
 
+### 3.6 队列、调度与主动行为额度
+
+`work_items` 是唯一通用持久队列与租约原语；定时任务、任务中心、工作流各自持有领域状态机并复用同一扫描/租约时钟约定；主动行为（任务中心 surface/triage 与机器人延时唤醒）共用一本额度账本。详见 [队列与调度的职责边界](queue-and-scheduling.md)。
+
 ## 4. 跨端共享契约（`shared/`）
 
 - **协议与领域契约**：`agent-core.ts`、`conversations.ts`、`local-agents.ts`、`system-update.ts`、`interaction-protocol.ts`、`confirmations.ts` 等统一约束前后端数据形态与状态枚举。

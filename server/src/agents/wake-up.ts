@@ -6,6 +6,11 @@
  * only so many a day. A Bot that schedules a follow-up from inside a follow-up is still inside the
  * same caps, so it cannot build itself a loop.
  *
+ * THE CAPS LIVE IN THE PROACTIVE BUDGET LEDGER, not here: maxWakeUpsPerDay / maxWakeUpsPending
+ * come from the same policy that bounds task-center surface and triage, so the two proactive
+ * paths are visible to each other. The ledger is the work_items rows themselves — scheduling is a
+ * single locked transaction that counts and inserts, so concurrent asks cannot both pass a cap.
+ *
  * THE SAME QUEUE AND THE SAME TURN AS A ROUTINE. The follow-up is a `work_items` row of kind
  * `bot.wakeup`, claimed with a lease like every other durable job here, and it runs through the
  * headless turn runner, which is the normal AG-UI path: the Bot's own tools, its governance, its
@@ -28,6 +33,7 @@ import { workItems } from "../db/schema/work";
 import { logger } from "../lib/logger";
 import type { GrantedTool } from "../plugins/tools";
 import { REFUSAL_MARKER } from "../plugins/tools";
+import { createProactiveBudgetLedger, type ProactiveBudgetLedger } from "../task-center/proactive-budget";
 import type { WorkQueue } from "../work/queue";
 import { BotPausedError } from "./lifecycle";
 import type { AgentActor } from "./profile-types";
@@ -39,9 +45,8 @@ import {
 export const WAKE_UP_KIND = "bot.wakeup";
 export const WAKE_UP_MIN_DELAY_MS = 60_000;
 export const WAKE_UP_MAX_DELAY_MS = 7 * 24 * 60 * 60_000;
-/** Follow-ups one Bot may have waiting for one person at once. */
+/** Defaults, mirrored in DEFAULT_PROACTIVE_BUDGET_POLICY; read the policy for the live cap. */
 export const WAKE_UP_MAX_PENDING = 5;
-/** Follow-ups one Bot may schedule for one person in a day, fired or not. */
 export const WAKE_UP_MAX_PER_DAY = 20;
 
 export type WakeUpPayload = {
@@ -117,9 +122,16 @@ export type WakeUpStore = ReturnType<typeof createWakeUpStore>;
 
 export function createWakeUpStore(
   database: Database,
-  options: { auditStore?: AuditStore; now?: () => Date } = {},
+  options: {
+    auditStore?: AuditStore;
+    now?: () => Date;
+    /** 共用任务中心的主动行为账本；缺省时按同一实现现建一个（同一张 policy 表、同一份默认额度）。 */
+    budget?: Pick<ProactiveBudgetLedger, "reserveWakeUpBudget" | "getBudgetPolicy">;
+  } = {},
 ) {
   const now = options.now ?? (() => new Date());
+  const budget =
+    options.budget ?? createProactiveBudgetLedger(database, { now });
 
   async function audit(
     eventType: "bot.follow_up_scheduled" | "bot.follow_up_cancelled",
@@ -185,32 +197,29 @@ export function createWakeUpStore(
         dueAt: input.dueAt.toISOString(),
         scheduledAt: now().toISOString(),
       };
-      await database.transaction(async (transaction) => {
-        await transaction.execute(
-          sql`select pg_advisory_xact_lock(hashtext(${`${WAKE_UP_KIND}:${input.ownerUserId}:${input.agentId}`}))`,
+      /*
+       * 额度与入队同属一本账：由主动行为账本在同一个事务里持 (owner, agent) 锁、数 pending/today、
+       * 判定后写入 work_items。上限来自 task-center 的 proactive budget policy，不再有第二套互不可见的
+       * 硬编码常量（默认值 20/5 与旧行为一致）。
+       */
+      const reserved = await budget.reserveWakeUpBudget(
+        input.ownerUserId,
+        input.agentId,
+        async (tx) => {
+          await tx.unsafe(
+            "INSERT INTO work_items(kind,key,run_at,payload) VALUES($1,$2,$3,$4::text::jsonb)",
+            [WAKE_UP_KIND, id, input.dueAt.toISOString(), JSON.stringify(payload)],
+          );
+        },
+      );
+      if (!reserved.allowed) {
+        const policy = await budget.getBudgetPolicy(input.ownerUserId);
+        throw new WakeUpRefusedError(
+          reserved.reason === "wakeups_pending_exhausted"
+            ? `This Bot already has ${policy.maxWakeUpsPending} follow-ups waiting. Cancel one first.`
+            : `This Bot has scheduled ${policy.maxWakeUpsPerDay} follow-ups today, which is the most it may.`,
         );
-        const [counts] = await transaction
-          .select({
-            pending: sql<number>`count(*) filter (where ${workItems.finishedAt} is null)::int`,
-            today: sql<number>`count(*) filter (where ${workItems.createdAt} > now() - interval '1 day')::int`,
-          })
-          .from(workItems)
-          .where(owned(input.ownerUserId, input.agentId));
-        if ((counts?.pending ?? 0) >= WAKE_UP_MAX_PENDING)
-          throw new WakeUpRefusedError(
-            `This Bot already has ${WAKE_UP_MAX_PENDING} follow-ups waiting. Cancel one first.`,
-          );
-        if ((counts?.today ?? 0) >= WAKE_UP_MAX_PER_DAY)
-          throw new WakeUpRefusedError(
-            `This Bot has scheduled ${WAKE_UP_MAX_PER_DAY} follow-ups today, which is the most it may.`,
-          );
-        await transaction.insert(workItems).values({
-          kind: WAKE_UP_KIND,
-          key: id,
-          runAt: input.dueAt,
-          payload,
-        });
-      });
+      }
       await audit(
         "bot.follow_up_scheduled",
         { ...payload, id },
