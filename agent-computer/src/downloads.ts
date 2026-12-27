@@ -7,6 +7,7 @@
  */
 import { lstat, mkdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, extname, posix, relative, resolve } from "node:path";
+import { redactDiagnosticText } from "./redaction";
 import { DEFAULT_WORKSPACE_LIMITS, type Workspace } from "./workspace";
 
 export const DOWNLOAD_BUFFER_MAX_ENTRIES = 30;
@@ -448,7 +449,8 @@ export function capturePlaywrightDownload(
           type: "computer-download-failed",
           ...(options.botId ? { botId: options.botId } : {}),
           path: reservedPath ?? initialPath,
-          error: message,
+          // Playwright 的失败消息常内嵌源 URL（带签名 query），日志里只留打码后的文本。
+          error: redactDiagnosticText(message),
         }),
       );
       return {

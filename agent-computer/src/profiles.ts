@@ -58,6 +58,7 @@ import { egressFor, egressLabel } from "./egress";
 import { numberFromEnv, settleWithin, withDeadline } from "./env";
 import { chooseLivePage } from "./live-page";
 import { botIdsIn } from "./profile-listing";
+import { redactUrlForLog } from "./redaction";
 import {
   type SessionCookieKeeper,
   sessionCookieKeeper,
@@ -395,6 +396,13 @@ export function createProfiles(
     riskBuffer: ApiRiskBuffer;
     /** Bounded buffer of recent Playwright downloads captured into `/workspace/downloads/`. */
     downloadBuffer: DownloadBuffer;
+    /**
+     * 渲染进程已崩溃的页面。崩溃不等于关闭：`isClosed()` 仍是 false，但之后每个调用都抛
+     * "Page crashed"——包括 `close()` 在 CDP 会话半死时永远不应答。这些页面按「已死」对待：
+     * 不再作为操作目标、不出现在可切换标签里，close 只作有界后台尝试，绝不让一个死标签
+     * 卡住整台浏览器（OpenBot #42037 同类事故的隔离域）。
+     */
+    crashedPages: WeakSet<Page>;
   };
 
   /**
@@ -691,13 +699,36 @@ export function createProfiles(
       // Asked before the page is judged, so a close that has not been delivered yet does not read as
       // a browser that has gone.
       existing?.retarget();
-      if (
-        existing?.context.browser()?.isConnected() &&
-        !existing.page.isClosed()
-      ) {
-        // Touched on every use, which is what makes "least recently used" mean anything.
-        existing.usedAt = Date.now();
-        return existing.page;
+      if (existing?.context.browser()?.isConnected()) {
+        const crashed = existing.crashedPages.has(existing.page);
+        if (!existing.page.isClosed() && !crashed) {
+          // Touched on every use, which is what makes "least recently used" mean anything.
+          existing.usedAt = Date.now();
+          return existing.page;
+        }
+        /*
+         * 当前页死了（崩溃或被关）但浏览器还活着：失败域只在这一页。
+         * 同一个上下文里换一张活页或新开一张空白页，而不是整台浏览器推倒重来——
+         * 其他标签里的登录与进行中的会话都还在，一台浏览器重启的代价不该由一个死标签支付
+         * （OpenBot #42037 的教训：tab 级故障传导成 app 级退出）。
+         */
+        const replacement = existing.context
+          .pages()
+          .find(
+            (candidate) =>
+              !candidate.isClosed() && !existing.crashedPages.has(candidate),
+          );
+        const fresh =
+          replacement ??
+          (await existing.context.newPage().catch(() => undefined));
+        if (fresh) {
+          existing.pinned = fresh;
+          existing.retarget();
+          if (!existing.crashedPages.has(fresh) && !fresh.isClosed()) {
+            existing.usedAt = Date.now();
+            return fresh;
+          }
+        }
       }
       // 半死的旧浏览器在 launch 里清理：先登记 starting，再等待关闭，避免并发请求各自拉起一个 Chromium
       // 抢同一个配置目录（审查发现：崩溃恢复时可能同时开两个浏览器、损坏配置）。
@@ -802,6 +833,7 @@ export function createProfiles(
           tabsChanged: () => {},
           riskBuffer: createApiRiskBuffer(),
           downloadBuffer: createDownloadBuffer(),
+          crashedPages: new WeakSet<Page>(),
           ...(sessionCookies ? { sessionCookies } : {}),
         };
         record.bumpTabs = () => {
@@ -816,7 +848,10 @@ export function createProfiles(
           saveTimer = setTimeout(() => {
             saveTimer = undefined;
             if (live.get(botId) !== record) return;
-            const pages = openTabs(context.pages());
+            // 崩溃页不写入恢复清单：重启后把它拉回来只是一张什么都不能做的死页面。
+            const pages = openTabs(context.pages()).filter(
+              (candidate) => !record.crashedPages.has(candidate),
+            );
             const saved = savedTabsFrom(
               pages.map((p) => ({
                 url: p.url(),
@@ -841,6 +876,28 @@ export function createProfiles(
           responseContentLengths.set(url, bytes);
         };
         const watchPage = (watched: Page) => {
+          watched.on("crash", () => {
+            /*
+             * 渲染进程崩溃的隔离域：这一页死了，浏览器和其他标签还活着。
+             * 崩溃页不再作为操作目标（之后每个 Playwright 调用都抛 "Page crashed"），
+             * retarget 立即落到还活着的页面上；close 只在后台做有界尝试——半死的 CDP 会话
+             * 可能永不应答，一个死标签绝不能卡住整台浏览器（OpenBot #42037 的形态：
+             * close 阻塞队列，队列后的 loadURL 把整个应用拖死）。
+             */
+            record.crashedPages.add(watched);
+            tabMetaCache.delete(watched);
+            if (record.pinned === watched) record.pinned = undefined;
+            console.info(
+              JSON.stringify({
+                type: "computer-tab-crashed",
+                botId,
+                url: redactUrlForLog(watched.url()),
+              }),
+            );
+            record.retarget();
+            record.tabsChanged();
+            void settleWithin(watched.close(), CLOSE_BUDGET_MS);
+          });
           watched.on("framenavigated", (frame) => {
             if (frame === watched.mainFrame()) {
               tabMetaCache.invalidate(watched);
@@ -900,12 +957,19 @@ export function createProfiles(
         };
         watchPage(page);
         record.retarget = () => {
-          const pinned =
-            record.pinned && !record.pinned.isClosed()
-              ? record.pinned
-              : undefined;
+          const usable = (candidate: Page | undefined): candidate is Page =>
+            Boolean(
+              candidate &&
+                !candidate.isClosed() &&
+                !record.crashedPages.has(candidate),
+            );
+          const pinned = usable(record.pinned) ? record.pinned : undefined;
           if (!pinned) record.pinned = undefined;
-          const next = pinned ?? chooseLivePage(context.pages());
+          const next =
+            pinned ??
+            chooseLivePage(
+              context.pages().filter((candidate) => usable(candidate)),
+            );
           if (!next || next === record.page) return;
           record.page = next;
           record.bumpTabs();
@@ -913,7 +977,8 @@ export function createProfiles(
             JSON.stringify({
               type: "computer-page-changed",
               botId,
-              url: next.url(),
+              // 页面地址可能带 token/code 与用户凭据，容器日志不是凭据的容身之处（redaction.ts）。
+              url: redactUrlForLog(next.url()),
             }),
           );
         };
@@ -1160,7 +1225,10 @@ export function createProfiles(
         };
       }
       record.retarget();
-      const pages = openTabs(record.context.pages());
+      // 崩溃页不再出现在标签列表里：它已经死了，列出来只会让人切到一张什么操作都抛错的页面。
+      const pages = openTabs(record.context.pages()).filter(
+        (candidate) => !record.crashedPages.has(candidate),
+      );
       const tabs = await Promise.all(
         pages.map((p) =>
           describeTab(botId, p, p === record.page, options?.refresh),
@@ -1169,21 +1237,33 @@ export function createProfiles(
       return {
         running: true,
         max: MAX_TABS,
-        activeId: record.page.isClosed() ? null : tabIdOf(record.page),
+        activeId:
+          record.page.isClosed() || record.crashedPages.has(record.page)
+            ? null
+            : tabIdOf(record.page),
         tabs,
       };
     },
 
-    /** 正在运行的浏览器里所有打开着的页面（不拉起浏览器）。 */
+    /** 正在运行的浏览器里所有打开着的可用页面（不拉起浏览器；崩溃页已死，不算可用）。 */
     async pagesOf(botId: string): Promise<Page[]> {
       const record = live.get(botId);
-      return record ? openTabs(record.context.pages()) : [];
+      return record
+        ? openTabs(record.context.pages()).filter(
+            (candidate) => !record.crashedPages.has(candidate),
+          )
+        : [];
     },
 
     /** 新开一个标签并切过去（空白页，起始页由 ensureStartPage 画上）。 */
     async openTab(botId: string): Promise<Page> {
       const record = await running(botId);
-      if (openTabs(record.context.pages()).length >= MAX_TABS)
+      // 崩溃的页面不占名额：它已经死了，留着它计数只会让活人开不了新标签。
+      if (
+        openTabs(record.context.pages()).filter(
+          (candidate) => !record.crashedPages.has(candidate),
+        ).length >= MAX_TABS
+      )
         throw new TabError(TAB_LIMIT_MESSAGE, 409);
       const created = await record.context.newPage();
       record.pinned = created;
@@ -1203,7 +1283,8 @@ export function createProfiles(
     async activateTab(botId: string, id: string): Promise<Page> {
       const record = await running(botId);
       const target = findTab(record.context.pages(), id);
-      if (!target) throw new TabError("这个标签页已经关掉了。", 404);
+      if (!target || record.crashedPages.has(target))
+        throw new TabError("这个标签页已经关掉了。", 404);
       record.pinned = target;
       record.retarget();
       record.usedAt = Date.now();
@@ -1212,23 +1293,47 @@ export function createProfiles(
       return target;
     },
 
-    /** 关掉一个标签。只剩这一个时换成一张新的空白页，浏览器本身不关。 */
+    /**
+     * 关掉一个标签。只剩这一个时换成一张新的空白页，浏览器本身不关。
+     *
+     * close 是有界等待（{@link CLOSE_BUDGET_MS}）：崩溃页面的渲染进程已死，CDP 会话半死时
+     * `close()` 可能永远不应答。无界等待会把这一个标签的失败传导成整台浏览器的停顿——排在
+     * 后面的每个动作都在屏障租约里等这扇门关上，直到租约到期、浏览器被整个丢弃
+     * （OpenBot #42037 的同一形态：tab close 阻塞队列，最终拖死整个应用）。
+     * 这里的选择是把失败域留在这一页里：门没关上就走开，浏览器和其他标签照常工作，
+     * 死标签的余留由崩溃监听或下一次关闭清扫。
+     */
     async closeTab(botId: string, id: string): Promise<Page> {
       const record = await running(botId);
       const pages = record.context.pages();
       const target = findTab(pages, id);
       if (!target) throw new TabError("这个标签页已经关掉了。", 404);
-      if (openTabs(pages).length <= 1) {
+      const alive = (candidate: Page) =>
+        !candidate.isClosed() && !record.crashedPages.has(candidate);
+      if (pages.filter(alive).length <= 1) {
         const fresh = await record.context.newPage();
         record.pinned = fresh;
       } else {
-        record.pinned = neighbourAfterClose(pages, target, record.page);
+        const fallback = neighbourAfterClose(pages, target, record.page);
+        record.pinned =
+          fallback && !record.crashedPages.has(fallback)
+            ? fallback
+            : pages.find(
+                (candidate) => alive(candidate) && candidate !== target,
+              );
       }
-      await target.close().catch(() => undefined);
+      await settleWithin(target.close(), CLOSE_BUDGET_MS);
+      if (!target.isClosed()) {
+        /*
+         * 门没关上：渲染进程半死，CDP 不应答。这个页面从此按崩溃页对待——不再作为操作目标、
+         * 不再出现在标签列表里，它的失败域到此为止，绝不向浏览器其余部分传导。
+         */
+        record.crashedPages.add(target);
+      }
       record.retarget();
       record.usedAt = Date.now();
       record.tabsChanged();
-      if (!record.page.isClosed())
+      if (!record.page.isClosed() && !record.crashedPages.has(record.page))
         await record.page.bringToFront().catch(() => undefined);
       return record.page;
     },
