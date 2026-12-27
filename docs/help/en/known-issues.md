@@ -1,6 +1,6 @@
 # Known Issues and Limitations
 
-This page records known issues, product limitations, and workarounds for the current version (0.1.225 and subsequent patches). It will be updated as issues are fixed. [简体中文](../known-issues.md)
+This page records known issues, product limitations, and workarounds for the current version (0.1.226 and subsequent patches). It will be updated as issues are fixed. [简体中文](../known-issues.md)
 
 ## Platforms and distribution
 
@@ -11,8 +11,8 @@ This page records known issues, product limitations, and workarounds for the cur
 
 ## Accounts and authentication
 
-- **The local sign-in gateway has no TOTP/WebAuthn 2FA yet**: enterprise deployments should use OIDC to inherit IdP MFA; local 2FA is planned.
-- **Self-service password reset**: local accounts require an administrator to generate a reset link; OAuth accounts recover through the IdP.
+- **Local-account 2FA supports TOTP, but WebAuthn/Passkey is not available yet**: both the main server's local accounts (`CHISABOT_LOCAL_AUTH=1`) and the standalone sign-in gateway support TOTP plus backup codes; deployments that already have an IdP should still use OIDC to inherit IdP MFA.
+- **Password reset**: with SMTP and an account email configured (and self-service reset enabled on the gateway), the sign-in page sends a one-time reset link; otherwise an administrator generates the reset link. OAuth accounts recover through the IdP.
 - **Teams/organizations and SCIM/SAML**: roles are currently `admin` / `user`; team-level quotas, SCIM automation, and SAML are not yet available.
 
 ## Product features

@@ -10,6 +10,7 @@ import path from "node:path";
 import * as csstree from "css-tree";
 import ts from "typescript";
 import { IM_PLATFORMS } from "../shared/im";
+import { collectRepoViolations } from "./check-docs-config";
 import { LEGACY_TASK_CLASSES } from "./legacy-task-classes";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -585,6 +586,21 @@ export function guideHeadings(markdown: string): Set<string> {
     anchors.add(match[1].trim().toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, "").replaceAll(" ", "-"));
   }
   return anchors;
+}
+
+/**
+ * Rule 36: docs/configuration.md, .env.example and the environment keys the server reads
+ * (extracted with the TypeScript AST) must agree in both directions. Prevents the doc from
+ * re-acquiring phantom variables or missing keys as the code moves.
+ */
+function checkDocsConfigParity(): void {
+  for (const violation of collectRepoViolations()) {
+    violations.push({
+      rule: "Rule 36 (docs-config)",
+      file: violation.key.startsWith("env-example") ? ".env.example" : "docs/configuration.md",
+      message: `${violation.key} — ${violation.message}`,
+    });
+  }
 }
 
 function checkDocsLinks(): void {
@@ -7291,6 +7307,7 @@ if (import.meta.main) {
   checkDomainRedLines();
   checkNoSourceScanningTests();
   checkDocsLinks();
+  checkDocsConfigParity();
   checkNoRuntimeCapabilityDuckTyping();
   checkPureKernelZeroIo();
   checkRouteCodeSplittingGuards();
@@ -7327,5 +7344,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 35 rules clean).");
+  console.log("OK: AST architecture guard passed (all 36 rules clean).");
 }

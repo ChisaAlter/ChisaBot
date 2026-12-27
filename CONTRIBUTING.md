@@ -34,7 +34,7 @@ ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --prefix pc
 提交 PR 前在本地运行：
 
 ```sh
-bun run check          # typecheck + Biome lint + AST 架构门禁
+bun run check          # 7 步并行：typecheck、Biome lint、AST 架构门禁、i18n、版本一致性、泄漏扫描、数据格式（见 scripts/run-check.ts）
 bun run test:app       # 前端测试
 bun run test:server    # 服务端测试（或相关子集）
 bun run --filter app build

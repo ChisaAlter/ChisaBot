@@ -120,7 +120,7 @@ ChisaBot 是 server-centric 自托管工作台，主要运行形态：
 在仓库根目录运行（不依赖 GitHub Actions）：
 
 ```sh
-bun run check                 # typecheck + Biome lint + AST 架构门禁
+bun run check                 # 7 步并行：typecheck、Biome lint、AST 架构门禁、i18n、版本一致性、泄漏扫描、数据格式
 bun run audit                 # 依赖漏洞门禁（bun audit --audit-level=high）
 bun run check:leak            # 仓库泄漏/卫生扫描（scripts/scan.mjs）
 bun run check:containers      # Dockerfile/信任边界静态校验（含 check-trust-boundary.sh）
