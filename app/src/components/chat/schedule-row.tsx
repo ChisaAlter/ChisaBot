@@ -14,6 +14,7 @@ import {
   splitFiredHeadline,
 } from "@/lib/schedule-fired";
 import { scheduleRunsQueryOptions } from "@/lib/schedules";
+import { readMessageCreatedAt } from "../../../../shared/message-timestamp";
 import { parseScheduleMessage } from "../../../../shared/schedules";
 
 /** 运行记录默认只带最近 20 条；折叠了更多条时按条数要（CB-105b），服务端封顶 RUNS_MAX。 */
@@ -31,6 +32,19 @@ function useRunTimes(
     times.set(run.id, run.scheduledFor ?? run.startedAt);
   }
   return times;
+}
+
+/**
+ * 折叠组里的一次触发（跨任务组每条可能属于不同任务）：各自查自己任务的运行记录，
+ * 避免组级为每个任务挂一串数量不定的 QueryObserver。
+ */
+function FiredGroupMember({
+  run,
+}: {
+  run: NonNullable<ReturnType<typeof parseScheduleMessage>>;
+}) {
+  const times = useRunTimes(run.scheduleId, 1);
+  return <li>{firedHeadline(run.headline, times.get(run.runId))}</li>;
 }
 
 /**
@@ -60,8 +74,22 @@ export function ScheduleFiredRow({
     const known = runs
       .map((run) => times.get(run.runId))
       .filter((at): at is string => Boolean(at));
+    // 跨任务组：运行记录只查了 lead 任务，日期范围改用各条消息自己的创建时间补齐。
+    const messageTimes = group
+      .map((message) => readMessageCreatedAt(message))
+      .filter((at): at is string => Boolean(at));
+    const rangeTimes = [...new Set([...known, ...messageTimes])];
     const { title } = splitFiredHeadline(parsed.headline);
-    const summary = firedGroupParts(title, runs.length, known);
+    const distinctTitles = new Set(
+      runs.map((run) => splitFiredHeadline(run.headline).title),
+    ).size;
+    const singleTask = distinctTitles <= 1;
+    const summary = firedGroupParts(
+      title,
+      runs.length,
+      rangeTimes,
+      distinctTitles,
+    );
     return (
       <div
         className="worker-result schedule-fired"
@@ -97,12 +125,10 @@ export function ScheduleFiredRow({
                 data-testid="schedule-fired-group-list"
               >
                 {runs.map((run) => (
-                  <li key={run.runId}>
-                    {firedHeadline(run.headline, times.get(run.runId))}
-                  </li>
+                  <FiredGroupMember key={run.runId} run={run} />
                 ))}
               </ul>
-              {parsed.instruction ? (
+              {singleTask && parsed.instruction ? (
                 <p className="text-xs text-[var(--ink-3)]">
                   {parsed.instruction}
                 </p>

@@ -235,18 +235,44 @@ function stepText(line: string, state: WorkCallState): string {
       : past;
 }
 
-/** 每一步一句（相同的连着只记一次，说不出来的不列）。干活卡点开、收成的一行点开都用它。`live`：这一轮还在跑。 */
+/**
+ * 并行去重判定（对照 OpenBot #36462：并行工具调用按 callId 各占一行，不按文本去重）：
+ * 文本相同的相邻两步，只要上一个还在跑（running），说明它们是一批并行发出的不同调用——
+ * 两个都保留，让用户看到「正在搜索」确实有两路在跑；上一个已经结束（串行重试/复读）时
+ * 维持原有的连续去重降噪。
+ */
+function isParallelDuplicate(
+  previousState: WorkCallState | undefined,
+  previousText: string | undefined,
+  text: string,
+): boolean {
+  return previousState === "running" && previousText === text;
+}
+
+/** 每一步一句（串行重复的相同步骤连着只记一次；并行的相同调用各占一行，说不出来的不列）。干活卡点开、收成的一行点开都用它。`live`：这一轮还在跑。 */
 export function workStepLines(
   calls: readonly WorkCall[],
   live = false,
 ): string[] {
   const steps: string[] = [];
+  let previousState: WorkCallState | undefined;
+  let previousText: string | undefined;
   for (const call of calls) {
     if (NOT_WORK.has(call.name)) continue;
     const line = stepDescription(call.name, parseWorkArgs(call.arguments));
     if (!line || isGenericToolLine(line)) continue;
-    const marked = stepText(line, workCallState(call, live));
-    if (steps[steps.length - 1] !== marked) steps.push(marked);
+    const state = workCallState(call, live);
+    const marked = stepText(line, state);
+    const parallelDuplicate = isParallelDuplicate(
+      previousState,
+      previousText,
+      marked,
+    );
+    if (parallelDuplicate || steps[steps.length - 1] !== marked) {
+      steps.push(marked);
+      previousState = state;
+      previousText = marked;
+    }
   }
   return steps;
 }
@@ -314,6 +340,7 @@ export function workTimeline(
     }
   };
   let lastStep: string | undefined;
+  let lastStepState: WorkCallState | undefined;
   calls.forEach((call, index) => {
     flush(index);
     if (NOT_WORK.has(call.name)) return;
@@ -321,8 +348,20 @@ export function workTimeline(
     if (!line || isGenericToolLine(line)) return;
     const state = workCallState(call, live);
     const marked = stepText(line, state);
-    if (lines.at(-1)?.kind === "step" && lastStep === marked) return;
+    // 并行的相同调用各占一行（按 callId 区分）；串行重复的相同步骤维持连续去重。
+    const parallelDuplicate = isParallelDuplicate(
+      lastStepState,
+      lastStep,
+      marked,
+    );
+    if (
+      !parallelDuplicate &&
+      lines.at(-1)?.kind === "step" &&
+      lastStep === marked
+    )
+      return;
     lastStep = marked;
+    lastStepState = state;
     lines.push({
       kind: "step",
       text: marked,

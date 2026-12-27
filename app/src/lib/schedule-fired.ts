@@ -65,15 +65,18 @@ export function firedHeadlineParts(
   };
 }
 
-/** 折叠行：「「T」到点 16 次，10/16–10/18」。 */
+/** 折叠行：「「T」到点 16 次，10/16–10/18」；跨任务时「5 个定时任务到点，10/16–10/18」。 */
 /** CB-105 r2：折叠行拆成「任务名」（可省略）和「次数 + 日期范围」（始终完整可见）两段。 */
 export function firedGroupParts(
   title: string,
   count: number,
   times: readonly string[],
+  /** 组内不同任务的数量（>1 时摘要不单写某一个任务名）。 */
+  distinctTitles = 1,
 ): { name: string; tail: string } {
-  const name = `「${title}」`;
-  const head = `到点 ${count} 次`;
+  const singleTask = distinctTitles <= 1;
+  const name = singleTask ? `「${title}」` : "";
+  const head = singleTask ? `到点 ${count} 次` : `${count} 个定时任务到点`;
   if (!times.length) return { name, tail: head };
   const sorted = [...times].sort(
     (a, b) => new Date(a).getTime() - new Date(b).getTime(),
@@ -125,8 +128,10 @@ export function resetScheduleFiredState() {
 }
 
 /**
- * 同一个任务连续出现、中间没有别的消息隔开的提醒，只留第一条，其余记进它的组里。别的消息原样返回。
- * 没有可折叠的时候返回原数组（不新建），不打扰下游按引用的判断。
+ * 连续出现、中间没有别的消息隔开的定时任务提醒，只留第一条，其余记进它的组里（EventGroup 批量摘要，
+ * 对照 DS-Bot #4486 的长会话降噪：巡检类任务静默回合不落库，多个任务的触发行在长会话里会相邻连排）。
+ * 同任务连排摘要写「『T』到点 N 次」；不同任务混排摘要写「N 个定时任务到点」，展开后逐条列出任务名与时间。
+ * 别的消息原样返回。没有可折叠的时候返回原数组（不新建），不打扰下游按引用的判断。
  */
 export function collapseScheduleRuns<T extends Readonly<Message>>(
   messages: ReadonlyArray<T>,
@@ -134,7 +139,6 @@ export function collapseScheduleRuns<T extends Readonly<Message>>(
   const out: T[] = [];
   let collapsed = false;
   let lead: T | null = null;
-  let leadSchedule: string | null = null;
   let members: T[] = [];
   const flush = () => {
     if (lead && members.length > 1) {
@@ -152,14 +156,13 @@ export function collapseScheduleRuns<T extends Readonly<Message>>(
     const scheduleId = text.startsWith(SCHEDULE_MARKER)
       ? (parseScheduleMessage(text)?.scheduleId ?? null)
       : null;
-    if (scheduleId && lead && scheduleId === leadSchedule) {
+    if (scheduleId && lead) {
       members.push(message);
       collapsed = true;
       continue;
     }
     flush();
     lead = scheduleId ? message : null;
-    leadSchedule = scheduleId;
     members = scheduleId ? [message] : [];
     out.push(message);
   }
