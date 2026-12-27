@@ -4,7 +4,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REQUIRED_BUN_VERSION="1.3.14"
+REQUIRED_BUN_VERSION="1.4.4"
 
 BASHRC="$HOME/.bashrc"
 touch "$BASHRC"
@@ -22,7 +22,7 @@ node_meets_min() {
   [ -x "$bin" ] && "$bin" -e 'const [maj, min] = process.versions.node.split(".").map(Number); process.exit(maj > 24 || (maj === 24 && min >= 9) ? 0 : 1)' 2>/dev/null
 }
 
-# 1. Ensure Bun 1.3.14 (installed under $HOME so it persists across idle VM restarts).
+# 1. Ensure Bun 1.4.4 (installed under $HOME so it persists across idle VM restarts).
 if [ -x "$HOME/.bun/bin/bun" ] && [ "$("$HOME/.bun/bin/bun" --version 2>/dev/null || true)" = "$REQUIRED_BUN_VERSION" ]; then
   export BUN_INSTALL="$HOME/.bun"
   export PATH="$HOME/.bun/bin:$PATH"

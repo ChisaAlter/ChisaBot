@@ -10,7 +10,7 @@
 
 默认构建目标为 `chisabot`（`docker build .`），核心阶段如下：
 
-- **工具链与依赖层**：Node 使用 `node:24.18.1-bookworm-slim`，Bun 使用带摘要的 `oven/bun:1.3.14`。从 `agent-computer/package.json` 读取 Playwright 版本，安装匹配的 Chromium。根工作区使用 `--linker hoisted` 安装依赖。
+- **工具链与依赖层**：Node 使用 `node:24.18.1-bookworm-slim`，Bun 使用带摘要的 `oven/bun:1.4.4`。从 `agent-computer/package.json` 读取 Playwright 版本，安装匹配的 Chromium。根工作区使用 `--linker hoisted` 安装依赖。
 - **前端与扩展构建（`app-build`）**：构建 `browser-extension/dist`、`scripts/generate-app-config.ts` 与 `app/dist`（注入 `VITE_CHISABOT_BUILD_ID`），由 API 同源托管（`APP_DIST_DIR=/app/app/dist`）。
 - **运行时层（`runtime` → `chisabot`）**：集成 `s6-overlay`（v3.2.1.0，自动适配 `amd64`/`arm64`）、内嵌 PostgreSQL 16 + `pgvector`（默认关闭，`EMBEDDED_POSTGRES=off`）、PostgreSQL 17/18 服务端与客户端（用于外部高版本数据库的备份、恢复与恢复演练）、Python 3 + Office 套件（`openpyxl`、`python-docx`）及白名单受限包装器 `/usr/local/bin/chisabot-apt`。镜像尾部写入 `/app/build-info.json` 供 `GET /api/version` 上报。
 
