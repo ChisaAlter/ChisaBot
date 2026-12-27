@@ -10,6 +10,10 @@ import { isGroupChatProps } from "../memory/tools";
 import { executionClass } from "./capacity";
 import { ACTIVE_CORE_PIN_STATES } from "./dsh-settlement-kernel";
 import { conversationAdmissionClosedAsync } from "./maintenance";
+import {
+  createRecoveryPersistenceRetry,
+  type RecoveryPersistenceRetry,
+} from "./recovery-persistence-retry";
 import type { DshRunJournal } from "./run-journal";
 
 /**
@@ -49,8 +53,18 @@ export async function recoverConversations(options: {
     threadId?: string;
     pinnedTarget?: CanonicalTargetId;
   }): Promise<AbstractAgent>;
+  /** 测试注入：收尾保存动作的退避重试器；默认进程内建一个。 */
+  persistenceRetry?: RecoveryPersistenceRetry;
+  /** 测试注入：连续恢复失败多少次后按 interrupted 收尾；默认 20（15s sweep × 20 ≈ 5 分钟）。 */
+  recoveryFailureLimit?: number;
 }) {
   const { backend } = options;
+  // 恢复收尾保存（settle 消息 / 关对话快照 / 释放孤立锁 / journal 落库）失败必须重试到
+  // 保存成功为止（OpenBot #41967 同类），否则侧线程永远停在「Thinking」。
+  const persistenceRetry =
+    options.persistenceRetry ?? createRecoveryPersistenceRetry();
+  const recoveryFailureLimit =
+    options.recoveryFailureLimit ?? RECOVERY_FAILURE_LIMIT;
   if (options.journal) {
     await options.journal
       .reconcileCorruptedCompletedRuns()
@@ -90,35 +104,67 @@ export async function recoverConversations(options: {
       }),
     );
     const count = (recoveryFailures.get(record.run_id) ?? 0) + 1;
-    if (count < RECOVERY_FAILURE_LIMIT) {
+    if (count < recoveryFailureLimit) {
       recoveryFailures.set(record.run_id, count);
       return;
     }
     recoveryFailures.delete(record.run_id);
-    await options.journal
-      ?.status(record.thread_id, record.run_id, "interrupted")
-      .catch(() => {});
+    // 收尾保存链路不再「失败即吞掉」：每一步失败都排进 2s 起步、双倍退避到 60s 的
+    // 后台重试直到落库成功（OpenBot #41967）。首次失败不阻塞 sweep——重试在后台进行。
+    await persistenceRetry.persistUntilSaved({
+      key: `journal-interrupted:${record.run_id}`,
+      action: "journal-interrupted",
+      runId: record.run_id,
+      run: async () => {
+        await options.journal?.status(
+          record.thread_id,
+          record.run_id,
+          "interrupted",
+        );
+      },
+    });
     const failedPin = await options.coreStore
       ?.getRunBinding(record.run_id)
       .catch(() => null);
     if (failedPin) {
-      await options.coreStore
-        ?.transitionRunState({
-          runId: record.run_id,
-          attempt: failedPin.attempt,
-          fromStates: ACTIVE_CORE_PIN_STATES,
-          nextState: "failed",
-        })
-        .catch(() => {});
+      await persistenceRetry.persistUntilSaved({
+        key: `core-pin-failed:${record.run_id}`,
+        action: "core-pin-failed",
+        runId: record.run_id,
+        run: async () => {
+          await options.coreStore?.transitionRunState({
+            runId: record.run_id,
+            attempt: failedPin.attempt,
+            fromStates: ACTIVE_CORE_PIN_STATES,
+            nextState: "failed",
+          });
+        },
+      });
     }
-    await options.settleInterrupted?.(record).catch(() => {});
+    if (options.settleInterrupted) {
+      const settle = options.settleInterrupted;
+      await persistenceRetry.persistUntilSaved({
+        key: `settle-interrupted:${record.run_id}`,
+        action: "settle-interrupted",
+        runId: record.run_id,
+        run: () => settle(record),
+      });
+    }
     if (!backend.control.isActive(record.thread_id)) {
-      await backend.client
-        .releaseOrphanedLock(record.thread_id, record.run_id)
-        .catch(() => {});
-      await backend.client
-        .closeInterruptedRun(record.thread_id, record.run_id)
-        .catch(() => {});
+      await persistenceRetry.persistUntilSaved({
+        key: `release-orphaned-lock:${record.run_id}`,
+        action: "release-orphaned-lock",
+        runId: record.run_id,
+        run: () =>
+          backend.client.releaseOrphanedLock(record.thread_id, record.run_id),
+      });
+      await persistenceRetry.persistUntilSaved({
+        key: `close-interrupted-run:${record.run_id}`,
+        action: "close-interrupted-run",
+        runId: record.run_id,
+        run: () =>
+          backend.client.closeInterruptedRun(record.thread_id, record.run_id),
+      });
     }
   };
   const start = async (

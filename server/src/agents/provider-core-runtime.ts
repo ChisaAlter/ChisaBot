@@ -33,6 +33,7 @@ import type {
   LocalAgentQuestion,
   LocalAgentTaskStatus,
 } from "../../../shared/local-agents";
+import { isProviderFillerText } from "../../../shared/provider-filler-text";
 import { currentToolAbort } from "../confirmations/context";
 import {
   EXECUTION_SETTLEMENT_PROTOCOL,
@@ -914,7 +915,13 @@ export class ProviderCoreRuntimeAgent
           !active.stopRequested &&
           !active.abort.signal.aborted
         ) {
-          if (!emittedAnyText && result.summary?.trim()) {
+          // 终态摘要同样要过填充文本抑制：若整轮只有 provider 自作主张的填充行
+          // （OpenBot #41960 同类），done.summary 就是那句填充，不能当最终答复透出。
+          if (
+            !emittedAnyText &&
+            result.summary?.trim() &&
+            !isProviderFillerText(result.summary)
+          ) {
             emitTextDelta(result.summary.trim());
           }
           closeTextIfOpen();

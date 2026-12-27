@@ -29,6 +29,7 @@ import {
   PROFILE_INFO,
   profileAllows,
 } from "../../../shared/local-agents";
+import { isProviderFillerText } from "../../../shared/provider-filler-text";
 import { wrapSubagentOutputForParent } from "../agents/dsh-subagent-runner";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceRecord } from "../devices/store";
@@ -619,6 +620,29 @@ export function createLocalAgentNodeProtocol(deps: NodeProtocolDeps) {
         ? rawKind
         : "text"
     ) as LocalAgentLine["kind"];
+    // 第三方 CLI 的「自作主张」填充文本（OpenBot #41960 同类：Claude Code 在安静回合 resume
+    // 后自己补写 `No response requested.`）：不是 agent 对任务的真实回复，不能透出为助手正文，
+    // 也不能留进转录让用户看到一句莫名其妙的话。降级为 status 行进转录，不进文本流。
+    const filler = kind === "text" && isProviderFillerText(rawText);
+    if (filler) {
+      logger.info(
+        JSON.stringify({
+          type: "provider-filler-text-suppressed",
+          taskId,
+          text: clip(rawText, 200),
+        }),
+      );
+      pushLine(taskId, "status", rawText, step);
+      emitTaskStreamEvent(taskId, {
+        type: "status",
+        text: rawText,
+        step,
+      });
+      if (waiters.get(taskId)?.size) {
+        notifyTaskWaiters(row);
+      }
+      return;
+    }
     pushLine(taskId, kind, rawText, step);
     if (kind === "text") {
       emitTaskStreamEvent(taskId, {
