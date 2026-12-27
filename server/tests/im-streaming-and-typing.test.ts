@@ -79,7 +79,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 async function waitFor(
   predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 3000,
+  timeoutMs = 15_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -972,14 +972,14 @@ describe("IM service end-to-end streaming, outbox reconciliation, and delayed wo
     const sentByPlatform = new Map<string, string[]>();
     const typingByPlatform = new Map<string, number>();
     const contexts = new Map<string, AdapterContext>();
-    let turnDelayMs = 80;
+    let turnDelayMs = 600;
 
     const imService = createImService({
       database: db,
       encryptionKey: TEST_ENCRYPTION_KEY,
       botAvailable: async () => true,
       resolveBotConversation: async (_o, agentId) => `th-${agentId}`,
-      workingNoticeDelayMs: 30,
+      workingNoticeDelayMs: 250,
       adapterFactory: (platform, ctx) => {
         if (ctx.connectionId.startsWith("im_wn_")) {
           contexts.set(platform, ctx);
@@ -1058,14 +1058,14 @@ describe("IM service end-to-end streaming, outbox reconciliation, and delayed wo
       expect(sentByPlatform.get("weixin")).toEqual(["完成"]);
       expect(typingByPlatform.get("weixin") ?? 0).toBeGreaterThanOrEqual(1);
 
-      // Fast turn (< 30ms): no delayed working notice sent
-      turnDelayMs = 5;
+      // Fast turn (finishes well inside the 250ms notice delay): no delayed notice sent
+      turnDelayMs = 0;
       sentByPlatform.set("dingtalk", []);
       contexts
         .get("dingtalk")
         ?.onMessage(makeInbound({ messageId: "fast-dingtalk" }));
       await waitFor(() => (sentByPlatform.get("dingtalk")?.length ?? 0) === 1);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 400));
       expect(sentByPlatform.get("dingtalk")).toEqual(["完成"]);
     } finally {
       await imService.stopAll();

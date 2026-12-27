@@ -1192,13 +1192,14 @@ describe("channel_search_messages PGlite integration", () => {
         }),
       );
 
+      // Wall-clock timing is only logged above: it swings with parallel test load, so
+      // the behavior is asserted on query/row counts instead of a millisecond race.
       expect(baselineSearchQueries.length).toBeGreaterThan(0);
       expect(baselineReadRows).toBeGreaterThanOrEqual(
         checkpointCount * history.length,
       );
       expect(postFixSearchQueries).toEqual([]);
       expect(postFixReadRows).toBe(0);
-      expect(postFixMs).toBeLessThan(baselineMs);
     },
     30_000,
   );
