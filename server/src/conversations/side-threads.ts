@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { isRecordObject } from "../../../shared/record-guards";
+import { summarizeRunProgress } from "../agents/stop-summary";
 import type { AppVariables } from "../auth/guards";
 import { clipTitle } from "../bot-threads";
 import type { Database } from "../db/client";
@@ -346,16 +347,98 @@ function parseContextDigest(rawState: unknown): string {
   return typeof value.contextDigest === "string" ? value.contextDigest : "";
 }
 
+const MAX_PROGRESS_CHARS = 600;
+
+/**
+ * 主对话当前正在跑的那一轮的进展摘要（对照 OpenBot #40323：侧边问答带上当前回合进展，
+ * 用户在中途提问时不必重复解释「它现在在做什么」）。只做规则聚合（与停止摘要同一套统计，
+ * 见 agents/stop-summary 的 summarizeRunProgress），绝不调用模型。主对话没有正在运行的回合时返回空串。
+ */
+export async function readRunningTurnProgress(
+  database: Database,
+  parentThreadId: string,
+): Promise<string> {
+  try {
+    const sql = database.$client;
+    const running = await sql.unsafe<{ run_id: string }[]>(
+      `SELECT run_id FROM chisabot_local_threads
+       WHERE id = $1 AND run_id IS NOT NULL AND lock_expires_at > now()`,
+      [parentThreadId],
+    );
+    const runId = running[0]?.run_id;
+    if (!runId) return "";
+    const [eventRows, opRows] = await Promise.all([
+      sql.unsafe<{ event: unknown }[]>(
+        `SELECT event FROM chisabot_local_events
+         WHERE thread_id = $1 AND run_id = $2
+         ORDER BY sequence ASC`,
+        [parentThreadId, runId],
+      ),
+      sql.unsafe<
+        {
+          call_id: string | null;
+          tool_name: string;
+          args: unknown;
+          status: string;
+          result: unknown;
+        }[]
+      >(
+        `SELECT call_id, tool_name, args, status, result
+         FROM chisabot_tool_operations
+         WHERE run_id = $1
+         ORDER BY created_at ASC`,
+        [runId],
+      ),
+    ]);
+    const stats = summarizeRunProgress({
+      events: eventRows.map((row) => row.event),
+      operations: opRows.map((row) => ({
+        callId: row.call_id,
+        toolName: row.tool_name,
+        args: row.args,
+        status: row.status,
+        result: row.result,
+      })),
+    });
+    const parts: string[] = [];
+    if (stats.totalTools > 0) {
+      parts.push(
+        `已调用工具 ${stats.totalTools} 次（成功 ${stats.succeeded} · 失败 ${stats.failed} · 进行中或结果未知 ${stats.unknown}）`,
+      );
+      if (stats.highlights.length > 0) {
+        parts.push(`最近的步骤：${stats.highlights.join("；")}`);
+      }
+      if (stats.continuingHighlights.length > 0) {
+        parts.push(
+          `仍在等待结果的调用：${stats.continuingHighlights.join("；")}`,
+        );
+      }
+    }
+    if (stats.textPreview) parts.push(`助手已写出的片段：${stats.textPreview}`);
+    if (parts.length === 0) return "";
+    return clipWithEllipsis(parts.join("。"), MAX_PROGRESS_CHARS);
+  } catch {
+    return "";
+  }
+}
+
 function buildSideTurnInstruction(input: {
   contextDigest: string;
   history: readonly SideThreadMessage[];
   question: string;
+  /** 主对话当前正在运行的一轮的进展摘要（没有运行中的回合时为空）。 */
+  runningProgress?: string;
 }): string {
   const sections: string[] = [
     "你正在主对话之外的独立侧边问答（/side）中回答用户提问，回答不会写入主对话历史。",
   ];
   if (input.contextDigest) {
     sections.push(`【主对话只读背景摘要】\n${input.contextDigest}`);
+  }
+  if (input.runningProgress) {
+    sections.push(
+      `【主对话当前回合进展（只读，可能在你回答后继续变化）】\n${input.runningProgress}\n用户可能就是想知道主对话这一轮现在做到哪了；若问题与进展无关，忽略这一节即可。`,
+    );
   }
   if (input.history.length > 0) {
     const recentHistory = input.history
@@ -499,10 +582,18 @@ export function createSideThreadStore(
     const parentMessages = Array.isArray(rawParentMessages)
       ? trimToolBoundary(rawParentMessages)
       : [];
-    const contextDigest = buildSideContextDigest(
-      parentMessages,
-      anchorMessageId,
+    const runningProgress = await readRunningTurnProgress(
+      database,
+      parentThreadId,
     );
+    const contextDigest = [
+      buildSideContextDigest(parentMessages, anchorMessageId),
+      runningProgress
+        ? `【创建侧问时主对话正在跑的一轮（快照）】\n${runningProgress}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const sideThreadId = `side_${randomUUID()}`;
     const statePayload = JSON.stringify({ contextDigest });
 
@@ -584,10 +675,14 @@ export function createSideThreadStore(
 
     let replyMessage: SideThreadMessage | null = null;
     if (sideAnswerRunner) {
+      const runningProgress = parentThreadId
+        ? await readRunningTurnProgress(database, parentThreadId)
+        : "";
       const instruction = buildSideTurnInstruction({
         contextDigest,
         history,
         question,
+        ...(runningProgress ? { runningProgress } : {}),
       });
       const replyText = await sideAnswerRunner({
         ownerUserId,
