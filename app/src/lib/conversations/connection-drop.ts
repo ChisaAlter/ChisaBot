@@ -32,6 +32,67 @@ export class SendDeliveryUnknownError extends Error {
   }
 }
 
+/**
+ * The server answered the admission POST with a refusal it decided itself — a structured JSON
+ * error body. Unlike a connection drop this means the command was NOT accepted: there is no
+ * receipt to look up, so polling GET /commands/<id> would 404 and misreport the outcome as
+ * "delivery unknown". The message is the server's own sentence, prefixed so the person knows
+ * this message was not received.
+ *
+ * `retryable` carries when the server said so (503 maintenance/quiesce, 429 concurrency);
+ * the draft returns to the composer so the person can send it again when the service is back.
+ */
+export class SendRejectedError extends Error {
+  readonly status: number;
+  readonly retryable: boolean;
+  readonly serverCode?: string;
+  constructor(
+    message: string,
+    options: {
+      status: number;
+      retryable?: boolean;
+      serverCode?: string;
+      cause?: unknown;
+    },
+  ) {
+    super(
+      message,
+      options.cause !== undefined ? { cause: options.cause } : undefined,
+    );
+    this.name = "SendRejectedError";
+    this.status = options.status;
+    this.retryable = options.retryable === true;
+    if (options.serverCode !== undefined) this.serverCode = options.serverCode;
+  }
+}
+
+/**
+ * Read a refused admission response into a `SendRejectedError`, or return null when the body
+ * is not the server's structured JSON answer (an edge-served error page, a truncated body) —
+ * in that case delivery is genuinely unknown and the receipt lookup must still run.
+ */
+export async function readSendRejection(response: Response): Promise<SendRejectedError | null> {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) return null;
+  const body: unknown = await response.json().catch(() => null);
+  if (
+    !body ||
+    typeof body !== "object" ||
+    typeof (body as { error?: unknown }).error !== "string" ||
+    !(body as { error: string }).error.trim()
+  ) {
+    return null;
+  }
+  const record = body as { error: string; code?: unknown };
+  return new SendRejectedError(`消息没有被接收：${record.error}`, {
+    status: response.status,
+    retryable: response.status === 503 || response.status === 429,
+    ...(typeof record.code === "string" && record.code
+      ? { serverCode: record.code }
+      : {}),
+  });
+}
+
 /** 浏览器发起的请求 / 读流时连接断了（不是服务器发来的 RUN_ERROR，也不是用户按停止）。 */
 export function isConnectionDrop(error: unknown): boolean {
   if (!error) return false;

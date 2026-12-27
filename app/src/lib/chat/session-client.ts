@@ -30,6 +30,7 @@ import { conversationCommandId } from "../../../../shared/conversation-command";
 import type { TurnHandoffEventKind } from "../../../../shared/interaction-protocol";
 import {
   isConnectionDrop,
+  readSendRejection,
   SendDeliveryUnknownError,
 } from "../conversations/connection-drop";
 import {
@@ -2039,9 +2040,20 @@ export class ConversationSession extends HttpAgent {
           !responseContentType.includes("text/event-stream")
         ) {
           receipt = await readAdmissionReceipt(response, commandId);
-        } else if (response && !response.ok && response.status < 500) {
-          const error = await response.json().catch(() => ({}));
-          throw new Error(error?.error ?? "消息未被接纳，请重试。");
+        } else if (response && !response.ok) {
+          /*
+           * The server answers a refused admission with a structured JSON error — including
+           * the 503 of maintenance/quiesce and the 429 of the turn-concurrency limit. That is a
+           * definitive "not accepted": nothing was admitted, so looking the command up would 404
+           * and misreport this as unknown delivery. Only a non-JSON refusal (an edge-served error
+           * page, a truncated body) leaves delivery genuinely unknown and falls through to the
+           * receipt lookup below.
+           */
+          const rejection = await readSendRejection(response);
+          if (rejection) throw rejection;
+          if (response.status < 500) {
+            throw new Error("消息未被接纳，请重试。");
+          }
         }
         if (!receipt) {
           // An interrupted response or 5xx can follow durable admission. Only read the same ID;
