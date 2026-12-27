@@ -71,6 +71,8 @@ export type BotAttention = {
   unread: number;
   /** The most recently updated unread conversation the count includes; where its badge must open. */
   unreadChannelId: string | null;
+  /** Newest unresolved failure, or null when none failed or a later run succeeded. */
+  errorAt: string | null;
 };
 
 const COMPLETED_LIMIT = 25;
@@ -520,6 +522,7 @@ export function createActivityStore(database: Database) {
             handoffs: 0,
             unread: 0,
             unreadChannelId: null,
+            errorAt: null,
           };
           byBot.set(agentId, found);
         }
@@ -614,6 +617,104 @@ export function createActivityStore(database: Database) {
         const found = entry(row.agentId);
         found.unread += row.total;
         found.unreadChannelId = row.unreadChannelId;
+      }
+
+      /*
+       * A Bot is in error while its most recent finished run failed and nothing has succeeded
+       * since. The sources are the same durable ledgers Activity already reads — schedule runs,
+       * responsibility runs and self-scheduled follow-ups — so the sidebar cannot show a failure
+       * the Activity page does not. A later success is what resolves the error, which is why this
+       * compares the newest failure with the newest success instead of latching any old failure.
+       */
+      const failureAt = new Map<string, number>();
+      const successAt = new Map<string, number>();
+      const noteOutcome = (
+        agentId: string | null | undefined,
+        outcomeAt: Date | string | null | undefined,
+        ok: boolean,
+      ) => {
+        if (!agentId || !outcomeAt) return;
+        const ms = new Date(outcomeAt).getTime();
+        if (!Number.isFinite(ms)) return;
+        const map = ok ? successAt : failureAt;
+        if (ms > (map.get(agentId) ?? -Infinity)) map.set(agentId, ms);
+      };
+
+      // A schedule run fails the way Activity draws it: an explicit failure, or a stale running
+      // row older than the same deadline Activity uses.
+      const scheduleOutcomes = (await database.execute(
+        sql`select s.agent_id as agent_id,
+                   max(case when r.status in ('failed', 'error')
+                              or (r.status = 'running'
+                                  and r.started_at < now() - ${ACTIVITY_STALE_RUN_MS} * interval '1 millisecond')
+                            then coalesce(r.finished_at, r.started_at) end) as failure_at,
+                   max(case when r.status = 'ok'
+                            then coalesce(r.finished_at, r.started_at) end) as success_at
+              from chisabot_schedule_runs r
+              inner join chisabot_schedules s on s.id = r.schedule_id
+             where r.owner_user_id = ${ownerUserId}
+             group by s.agent_id`,
+      )) as unknown as {
+        agent_id: string | null;
+        failure_at: Date | string | null;
+        success_at: Date | string | null;
+      }[];
+      for (const row of scheduleOutcomes) {
+        noteOutcome(row.agent_id, row.failure_at, false);
+        noteOutcome(row.agent_id, row.success_at, true);
+      }
+
+      const responsibilityOutcomes = await database
+        .select({
+          agentId: responsibilities.agentId,
+          failureAt: sql<
+            Date | string | null
+          >`max(case when ${responsibilityRuns.status} = 'failed' then coalesce(${responsibilityRuns.finishedAt}, ${responsibilityRuns.startedAt}, ${responsibilityRuns.createdAt}) end)`,
+          successAt: sql<
+            Date | string | null
+          >`max(case when ${responsibilityRuns.status} = 'succeeded' then coalesce(${responsibilityRuns.finishedAt}, ${responsibilityRuns.startedAt}, ${responsibilityRuns.createdAt}) end)`,
+        })
+        .from(responsibilityRuns)
+        .innerJoin(
+          responsibilities,
+          eq(responsibilities.id, responsibilityRuns.responsibilityId),
+        )
+        .where(eq(responsibilities.ownerUserId, ownerUserId))
+        .groupBy(responsibilities.agentId);
+      for (const row of responsibilityOutcomes) {
+        noteOutcome(row.agentId, row.failureAt, false);
+        noteOutcome(row.agentId, row.successAt, true);
+      }
+
+      const followUpOutcomes = await database
+        .select({
+          agentId: sql<string | null>`${workItems.payload}->>'agentId'`,
+          failureAt: sql<
+            Date | string | null
+          >`max(case when ${workItems.payload}->'outcome'->>'status' in ('failed', 'error')
+                     then coalesce((${workItems.payload}->'outcome'->>'at')::timestamptz, ${workItems.finishedAt}, ${workItems.updatedAt}) end)`,
+          successAt: sql<
+            Date | string | null
+          >`max(case when ${workItems.payload}->'outcome'->>'status' in ('succeeded', 'done')
+                     then coalesce((${workItems.payload}->'outcome'->>'at')::timestamptz, ${workItems.finishedAt}, ${workItems.updatedAt}) end)`,
+        })
+        .from(workItems)
+        .where(
+          and(
+            eq(workItems.kind, WAKE_UP_KIND),
+            sql`${workItems.payload}->>'ownerUserId' = ${ownerUserId}`,
+          ),
+        )
+        .groupBy(sql`${workItems.payload}->>'agentId'`);
+      for (const row of followUpOutcomes) {
+        noteOutcome(row.agentId, row.failureAt, false);
+        noteOutcome(row.agentId, row.successAt, true);
+      }
+
+      for (const [agentId, failedMs] of failureAt) {
+        if (failedMs > (successAt.get(agentId) ?? -Infinity)) {
+          entry(agentId).errorAt = new Date(failedMs).toISOString();
+        }
       }
 
       return [...byBot.values()];

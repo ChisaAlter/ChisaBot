@@ -129,6 +129,7 @@ export function createBotLifecycleRoutes(
         handoffs: row?.handoffs ?? 0,
         unread: row?.unread ?? 0,
         unreadChannelId: row?.unreadChannelId ?? null,
+        errorAt: row?.errorAt ?? null,
         paused: paused.includes(agentId),
         notify: notify[agentId] ?? "all",
       });

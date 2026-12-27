@@ -3,6 +3,7 @@ import {
   mutationOptions,
   type QueryClient,
 } from "@tanstack/react-query";
+import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
 import { client, tryClient } from "@/lib/client";
 import { type AgentChannel, type ChannelPage, channelKeys } from "./queries";
 
@@ -183,6 +184,13 @@ export function markChannelReadMutationOptions(queryClient: QueryClient) {
       if (context?.previous) {
         queryClient.setQueryData(channelKeys.list(), context.previous);
       }
+    },
+    onSuccess: () => {
+      // The sidebar's Bot marker reads its own attention query; refresh it with the read receipt
+      // so the completed-unread dot clears on opening the conversation, not on the next poll.
+      void queryClient.invalidateQueries({
+        queryKey: botLifecycleKeys.attention,
+      });
     },
   });
 }

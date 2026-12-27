@@ -31,6 +31,7 @@ import {
   BotChatMenuItems,
   BotRowComputerChip,
 } from "@/components/agents/bot-chat-actions";
+import { BotStatusMarker } from "@/components/agents/bot-status-marker";
 import { LazyBotThreadHistoryDialog } from "@/components/agents/bot-thread-history-lazy";
 import { ChannelAvatar } from "@/components/channels/avatar";
 import { AccountDock } from "@/components/layout/account-menu";
@@ -71,6 +72,7 @@ import {
   type BotAttention,
   botAttentionQueryOptions,
 } from "@/lib/bot-lifecycle/queries";
+import { botSidebarStatus } from "@/lib/bot-lifecycle/status-marker";
 import {
   type BotConversationTarget,
   botConversationTargetsFor,
@@ -128,7 +130,6 @@ import { cn } from "@/lib/utils";
 import { queryClient } from "@/query-client";
 import {
   attentionSummary,
-  needsInput,
   useAttentionNotifications,
 } from "../bot-profile/attention";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
@@ -441,9 +442,26 @@ function SearchBotRow({
 }) {
   const t = useT();
   const closeDrawer = useCloseMobileDrawer();
-  const waiting = attention ? needsInput(attention) : 0;
-  const unread = !selected && attention ? attention.unread > 0 : false;
   const paused = attention?.paused ?? false;
+  const marker = botSidebarStatus({
+    attention,
+    busy: conversation?.channel?.busy ?? false,
+    selected,
+  });
+  const markerLabel =
+    marker === "error"
+      ? t("sidebar.statusError")
+      : marker === "input" || marker === "unread"
+        ? attention
+          ? attentionSummary(attention)
+          : t(
+              marker === "input"
+                ? "sidebar.statusInput"
+                : "sidebar.statusUnread",
+            )
+        : marker === "running"
+          ? t("sidebar.statusRunning")
+          : "";
   const status = paused
     ? t("sidebar.paused")
     : main
@@ -463,6 +481,7 @@ function SearchBotRow({
           size={32}
           working={conversation?.channel?.busy ?? false}
         />
+        <BotStatusMarker label={markerLabel} status={marker} />
         {main ? (
           <span aria-hidden className="glass-bot-star">
             <IconStarFilled className="size-2.5" />
@@ -490,19 +509,6 @@ function SearchBotRow({
           {subtitle}
         </span>
       </span>
-      {waiting > 0 ? (
-        <span
-          className="glass-bot-badge"
-          title={attention ? attentionSummary(attention) : undefined}
-        >
-          {waiting}
-        </span>
-      ) : unread ? (
-        <span
-          className="glass-bot-dot"
-          title={attention ? attentionSummary(attention) : undefined}
-        />
-      ) : null}
     </>
   );
   const linkClass =
@@ -589,10 +595,23 @@ const BotRow = memo(function BotRow({
   }, []);
   const resume = useMutation(setBotPausedMutationOptions(queryClient));
   const togglePinned = useMutation(setAgentPinnedMutationOptions(queryClient));
-  const waiting = attention ? needsInput(attention) : 0;
-  const unread = !selected && attention ? attention.unread > 0 : false;
   const paused = attention?.paused ?? false;
   const busy = conversation?.channel?.busy ?? false;
+  const marker = botSidebarStatus({ attention, busy, selected });
+  const markerLabel =
+    marker === "error"
+      ? t("sidebar.statusError")
+      : marker === "input" || marker === "unread"
+        ? attention
+          ? attentionSummary(attention)
+          : t(
+              marker === "input"
+                ? "sidebar.statusInput"
+                : "sidebar.statusUnread",
+            )
+        : marker === "running"
+          ? t("sidebar.statusRunning")
+          : "";
   // 对话页提供当前话题操作和浏览器接管请求。
   const chat = useBotChat(bot.id);
   // 正在切到别的机器人时，旧对话登记的控件不再让这一行亮着（FIX-PLAN F0）。
@@ -621,26 +640,6 @@ const BotRow = memo(function BotRow({
       void navigate({ to: "/channel/$channelId", params: { channelId } });
     });
   };
-  const statusBadge =
-    waiting > 0 ? (
-      <span
-        className="glass-bot-badge bot-wait-pill"
-        title={attention ? attentionSummary(attention) : undefined}
-      >
-        {waiting}
-      </span>
-    ) : busy ? (
-      <span aria-hidden className="working-bars">
-        <span />
-        <span />
-        <span />
-      </span>
-    ) : unread ? (
-      <span
-        className="glass-bot-dot"
-        title={attention ? attentionSummary(attention) : undefined}
-      />
-    ) : null;
   const content = (
     <>
       <span className="glass-bot-ava">
@@ -650,7 +649,7 @@ const BotRow = memo(function BotRow({
           size={main ? 40 : sidebar?.isMobile ? 32 : 22}
           working={busy}
         />
-        {main ? statusBadge : null}
+        <BotStatusMarker label={markerLabel} status={marker} />
       </span>
       <span className="glass-bot-text">
         <span className="glass-item-t" data-private="">
@@ -672,7 +671,6 @@ const BotRow = memo(function BotRow({
           <IconPin className="size-3.5" />
         </span>
       ) : null}
-      {main ? null : statusBadge}
     </>
   );
   return (
