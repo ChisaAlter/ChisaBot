@@ -691,13 +691,7 @@ export async function startBackgroundSweeps(deps: {
   const mcpHealthSweep = mcpHealthStore
     ? createMcpHealthSweep({
         store: mcpHealthStore,
-        listServers: async () =>
-          (await pluginStore.listServers()).map((server) => ({
-            id: server.id,
-            title: server.title,
-            provenance: server.provenance,
-            lastError: server.lastError,
-          })),
+        listServers: async () => await pluginStore.listServers(),
         probeServer: async (serverId) => {
           const result = await pluginStore.refreshTools(serverId, "mcp-health");
           return {

@@ -4,6 +4,7 @@
  * Split by owner so two people can add tables all day without touching the same lines. Add tables
  * here; never edit core.ts or computer.ts to do it.
  */
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -84,6 +85,14 @@ export const agentProfiles = pgTable(
     ),
     // "Which Bots did this Bot create" — the managed-bots listing and the per-user cap both read it.
     index("agent_profiles_created_by_idx").on(table.createdByAgentId),
+    /*
+     * `agentForCallbackToken` looks a Bot up by the hash of the token it presents on every
+     * `POST /api/agent-tools/call` (DS-Bot #4415 同族的高频 token 查找路径索引化). Without this
+     * the lookup is a sequential scan of every Bot profile in the deployment.
+     */
+    index("agent_profiles_callback_token_hash_idx")
+      .on(table.callbackTokenHash)
+      .where(sql`${table.callbackTokenHash} IS NOT NULL`),
   ],
 );
 

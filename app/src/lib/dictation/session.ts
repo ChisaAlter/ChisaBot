@@ -7,6 +7,13 @@ export type DictationState = {
   error?: string;
   canRetry: boolean;
   stream?: MediaStream;
+  /**
+   * 非用户主动的停止原因（OpenBot #41789 同族）：到达时长上限自动转写。
+   * 用户主动按「停止」不收 notice——他知道录音停了；自动停止必须持久告知，
+   * 否则用户基于「还在录」的假设继续讲，后面的词全丢而自己不知道。
+   * 存 kind 而不是文案：文案归 i18n，由 UI 层翻译。
+   */
+  notice?: "limit-reached";
 };
 
 export type DictationIntent = "draft" | "send";
@@ -14,6 +21,9 @@ export type DictationIntent = "draft" | "send";
 /** A transcription that failed without saying why; the audio is kept, so 「重试」 sends it again. */
 export const DICTATION_TRANSCRIBE_FAILED_MESSAGE =
   "没能把录音转成文字。请点「重试」。";
+
+/** 到达时长上限自动停止的 notice kind，UI 层据此翻译展示。 */
+export const DICTATION_NOTICE_LIMIT_REACHED = "limit-reached" as const;
 
 const idle: DictationState = { phase: "idle", seconds: 0, canRetry: false };
 
@@ -43,6 +53,8 @@ export class DictationSession {
       this.listeners.delete(listener);
     };
   };
+  private automaticStopNotice?: "limit-reached";
+
   private update(state: DictationState) {
     this.state = state;
     for (const listener of this.listeners) listener();
@@ -59,7 +71,14 @@ export class DictationSession {
     this.abort?.abort();
     this.audio = undefined;
     this.intent = "draft";
+    this.automaticStopNotice = undefined;
     this.update(idle);
+  };
+
+  /** 用户读到了提示（或开始下一次录音），清掉持久 notice。 */
+  dismissNotice = () => {
+    if (!this.state.notice) return;
+    this.update({ ...this.state, notice: undefined });
   };
 
   start = async () => {
@@ -83,7 +102,15 @@ export class DictationSession {
         const seconds = Math.floor((Date.now() - started) / 1000);
         if (seconds !== this.state.seconds)
           this.update({ ...this.state, seconds });
-        if (seconds >= MAX_DICTATION_SECONDS) void this.finish();
+        if (seconds >= MAX_DICTATION_SECONDS) {
+          /*
+           * 到达上限的停止不是用户的选择：他还在讲。把这次停止标记为自动停止，
+           * 转写完成后持久展示 notice——否则录音无声无息停了，他继续讲的内容全部丢失而他以为进了输入框。
+           * 仍按 draft 落输入框而不是 send：用户没决定发送，自动停止不能替他做决定。
+           */
+          this.automaticStopNotice = DICTATION_NOTICE_LIMIT_REACHED;
+          void this.finish("draft");
+        }
       }, 250);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -153,7 +180,9 @@ export class DictationSession {
       if (generation !== this.generation) return;
       this.audio = undefined;
       const intent = this.intent;
-      this.update(idle);
+      const notice = this.automaticStopNotice;
+      this.automaticStopNotice = undefined;
+      this.update(notice ? { ...idle, notice } : idle);
       this.deps.onTranscript(transcript, intent);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -163,6 +192,8 @@ export class DictationSession {
         "rerecord" in error &&
         error.rerecord === true;
       if (rerecord) this.audio = undefined;
+      const notice = this.automaticStopNotice;
+      this.automaticStopNotice = undefined;
       this.update({
         ...this.state,
         phase: "error",
@@ -171,6 +202,7 @@ export class DictationSession {
           error instanceof Error
             ? error.message
             : DICTATION_TRANSCRIBE_FAILED_MESSAGE,
+        ...(notice ? { notice } : {}),
       });
     }
   }

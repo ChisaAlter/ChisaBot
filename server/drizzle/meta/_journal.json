@@ -575,6 +575,13 @@
       "when": 1796825740000,
       "tag": "0081_organization_rbac",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796825750000,
+      "tag": "0082_agent_callback_token_index",
+      "breakpoints": true
     }
   ]
 }

@@ -734,9 +734,16 @@ export async function grantedTools(options: {
           ) {
             return `${REFUSAL_MARKER} ${error.message}`;
           }
-          if (isDeploymentFault(error)) return "That tool could not be called.";
-          // 超时或网络中断时给出明确「不要自动重试，请先核查外部状态」警示，避免重复副作用。
-          return `That tool could not be called: ${formatMcpCallFailure(error)}`;
+          if (isDeploymentFault(error))
+            return `That tool could not be called (connector \`${serverId}\`).`;
+          /*
+           * 点名连接器（OpenBot #33550 同族）：模型在一轮里可能调多个服务器的工具，
+           * 一句「That tool could not be called」不说清是谁失败，模型会把账记到错误的服务器上
+           * 或干脆重试同一个。serverId 本身就是人类可读的 slug（目录键或管理员命名），
+           * 不涉及任何机密。
+           * 超时或网络中断时给出明确「不要自动重试，请先核查外部状态」警示，避免重复副作用。
+           */
+          return `That tool could not be called (connector \`${serverId}\`): ${formatMcpCallFailure(error)}`;
         }
       },
     };

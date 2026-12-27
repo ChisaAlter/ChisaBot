@@ -569,6 +569,9 @@ export const zhCN = {
   "chat.composer.dictation.stopToText": "停止并转成文字",
   "chat.composer.dictation.stopToTextTitle": "停止，把文字放进输入框",
   "chat.composer.dictation.transcribeAndSend": "转成文字并发送",
+  "chat.composer.dictation.limitReachedNotice":
+    "已到最长录音时间，录音自动停止并转写为草稿——之后讲的话没有被录到。",
+  "chat.composer.dictation.dismissNotice": "知道了",
   "chat.composer.templateVariables": "填写模板变量 · /{slug}",
   "chat.composer.templateVariablePlaceholder": "输入 {name}",
   "chat.composer.insert": "插入输入框",

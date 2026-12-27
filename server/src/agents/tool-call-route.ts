@@ -140,11 +140,17 @@ export function createAgentToolCallRoute(options: {
           safeMessage = formatMcpCallFailure(candidate);
         }
       }
+      // 点名连接器（OpenBot #33550 同族）：与 grantedTools 的本地调用路径同一口径，
+      // 否则自定义循环的框架 Bot 只看到「That tool could not be called」而不知道是哪个 app。
+      const connector = parsedCall.value.ref.split("/")[0] ?? "";
+      const named = connector
+        ? ` (connector \`${connector}\`)`
+        : "";
       return context.json({
         text:
           safeMessage !== null
-            ? `That tool could not be called: ${safeMessage}`
-            : "That tool could not be called.",
+            ? `That tool could not be called${named}: ${safeMessage}`
+            : `That tool could not be called${named}.`,
         isError: true,
       });
     }

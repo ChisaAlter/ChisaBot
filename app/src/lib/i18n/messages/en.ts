@@ -610,6 +610,9 @@ export const en: MessageDictionary = {
   "chat.composer.dictation.stopToTextTitle":
     "Stop and put the text in the composer",
   "chat.composer.dictation.transcribeAndSend": "Transcribe and send",
+  "chat.composer.dictation.limitReachedNotice":
+    "Recording hit the time limit and stopped on its own — what you said afterwards was not captured. The transcript is in the composer as a draft.",
+  "chat.composer.dictation.dismissNotice": "Got it",
   "chat.composer.templateVariables": "Fill template variables · /{slug}",
   "chat.composer.templateVariablePlaceholder": "Enter {name}",
   "chat.composer.insert": "Insert into composer",
