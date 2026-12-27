@@ -490,6 +490,8 @@ export function createModelCatalogService(options: {
   onInvalidate?: () => void;
   /** 可选：上游目录拉取超时（毫秒，默认 15000）。 */
   timeoutMs?: number;
+  /** 可选：投影依赖（提供方状态 + 上下文覆写）的合并读缓存时长（毫秒，默认 5000）。 */
+  viewInputsTtlMs?: number;
 }): ModelCatalogService {
   const timeoutMs = options.timeoutMs ?? CATALOG_TIMEOUT_MS;
   const request =
@@ -499,20 +501,80 @@ export function createModelCatalogService(options: {
       maxBytes: MAX_BYTES,
       timeoutMs,
     });
+  type CatalogViewInputs = {
+    providers?: readonly ModelProviderHealth[];
+    overrides: readonly ModelContextPolicyOverride[];
+  };
+  /*
+   * 投影依赖（提供方状态 + 管理员上下文覆写）是两条各自独立的冷读。冷启动时窗口/视觉/文件/输出上限
+   * 四个解析器几乎同时走 list()，之前每次调用都串行各读一遍。这里把它们合并成一次并行读取，并在
+   * 短 TTL 内让并发/连续读共用同一结果（invalidate 与 refresh 立刻失效），重复冷读只打一次。
+   */
+  const viewInputsTtlMs = options.viewInputsTtlMs ?? 5_000;
+  let viewInputsMemo:
+    | {
+        key: string;
+        generation: number;
+        expiresAt: number;
+        withProviders: boolean;
+        pending: Promise<CatalogViewInputs>;
+      }
+    | undefined;
+  function loadViewInputs(
+    scope: { key: string; generation: number },
+    refresh: boolean,
+    needProviders: boolean,
+  ): Promise<CatalogViewInputs> {
+    const now = Date.now();
+    const memo = viewInputsMemo;
+    if (
+      memo &&
+      !refresh &&
+      memo.key === scope.key &&
+      memo.generation === scope.generation &&
+      memo.expiresAt > now &&
+      (!needProviders || memo.withProviders)
+    )
+      return memo.pending;
+    const providersPromise =
+      needProviders && options.resolveProviders
+        ? options.resolveProviders(refresh).catch(() => undefined)
+        : Promise.resolve(undefined);
+    const overridesPromise = options.resolveContextOverrides
+      ? options.resolveContextOverrides().catch(() => [])
+      : Promise.resolve([]);
+    const pending = Promise.all([providersPromise, overridesPromise]).then(
+      ([providers, overrides]): CatalogViewInputs => ({
+        ...(providers ? { providers: [...providers] } : {}),
+        overrides,
+      }),
+    );
+    viewInputsMemo = {
+      key: scope.key,
+      generation: scope.generation,
+      expiresAt: now + viewInputsTtlMs,
+      withProviders: needProviders,
+      pending,
+    };
+    return pending;
+  }
   async function projectCatalogView(
     catalog: ModelCatalog,
     refresh = false,
+    scope: { key: string; generation: number } = { key: "", generation: 0 },
   ): Promise<ModelCatalog> {
     let next = catalog;
-    if (
+    const needProviders = Boolean(
       options.resolveProviders &&
-      next.source === "magpie" &&
-      !next.providers
-    ) {
-      const providers = await options
-        .resolveProviders(refresh)
-        .catch(() => undefined);
-      if (providers) next = { ...next, providers: [...providers] };
+        next.source === "magpie" &&
+        !next.providers,
+    );
+    const inputs =
+      needProviders || options.resolveContextOverrides
+        ? await loadViewInputs(scope, refresh, needProviders)
+        : undefined;
+    if (needProviders && inputs?.providers) {
+      next = { ...next, providers: [...inputs.providers] };
     }
     const filteredModels = filterActiveCatalogModels(next).filter(
       (entry) => !options.isModelUnavailable?.(entry.id),
@@ -521,7 +583,7 @@ export function createModelCatalogService(options: {
       next = { ...next, models: filteredModels };
     }
     if (!options.resolveContextOverrides) return next;
-    const overrides = await options.resolveContextOverrides().catch(() => []);
+    const overrides = inputs?.overrides ?? [];
     if (!overrides.length) return next;
     const byId = new Map<string, ModelContextPolicyOverride>();
     const byTail = new Map<string, ModelContextPolicyOverride>();
@@ -551,18 +613,33 @@ export function createModelCatalogService(options: {
     generation: number;
     value?: ModelCatalog;
     pending?: Promise<ModelCatalog>;
+    pendingSeq?: number;
     expired?: boolean;
     preferredKey?: string | null;
   };
   let current: Cache | undefined;
+  /*
+   * 连发的失效通知（如 Magpie 状态 churn 一次推多条）会反复把刚起头的冷拉取作废并重启。
+   * 失效是状态迁移而不是事件：缓存已经失效且上次失效之后没有新拉取开始时，后续失效折叠成一次；
+   * 只有在缓存仍有效、或失效之后又起了一轮新拉取时，失效才再次生效。
+   */
+  let fetchSeq = 0;
+  let lastInvalidateSeq = 0;
   const state: ModelCatalogSyncState = {};
   const service: ModelCatalogService = {
     invalidate() {
       if (current) {
-        current.expired = true;
-        current.pending = undefined;
-        current.generation += 1;
+        const freshFetchStarted =
+          current.pending !== undefined &&
+          (current.pendingSeq ?? 0) > lastInvalidateSeq;
+        if (!current.expired || freshFetchStarted) {
+          current.expired = true;
+          current.pending = undefined;
+          current.generation += 1;
+          lastInvalidateSeq = fetchSeq;
+        }
       }
+      viewInputsMemo = undefined;
       options.onInvalidate?.();
     },
     sync() {
@@ -632,10 +709,15 @@ export function createModelCatalogService(options: {
           cache.value &&
           Date.now() - cache.value.fetchedAt < CACHE_MS
         )
-          return projectCatalogView(structuredClone(cache.value), false);
+          return projectCatalogView(structuredClone(cache.value), false, {
+            key: cache.key,
+            generation: cache.generation,
+          });
         if (!cache.pending) {
           const generation = cache.generation;
           state.lastAttemptAt = Date.now();
+          fetchSeq += 1;
+          cache.pendingSeq = fetchSeq;
           const pending: Promise<ModelCatalog> = (async () => {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -802,6 +884,7 @@ export function createModelCatalogService(options: {
         return projectCatalogView(
           structuredClone(await cache.pending),
           Boolean(input.refresh),
+          { key: cache.key, generation: cache.generation },
         );
       } catch (error) {
         // Fetch, parsing and storage exceptions can contain keys or arbitrary upstream prose.
@@ -820,6 +903,12 @@ export function createModelCatalogService(options: {
           return projectCatalogView(
             { ...structuredClone(stale), stale: true },
             false,
+            activeCache
+              ? {
+                  key: activeCache.key,
+                  generation: activeCache.generation,
+                }
+              : undefined,
           );
         throw safe;
       }

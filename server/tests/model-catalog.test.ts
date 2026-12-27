@@ -624,3 +624,97 @@ describe("createModelCatalogService", () => {
     expect(fetchCalls).toBe(1);
   });
 });
+
+describe("model catalog cold view read coalescing", () => {
+  test("merges provider status and context-override reads into one parallel pass shared by concurrent and warm readers", async () => {
+    let overrideReads = 0;
+    let providerReads = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const slow = async <T>(value: T): Promise<T> => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return value;
+    };
+    const catalog = createModelCatalogService({
+      resolveConnection: async () => ({
+        provider: "openai",
+        model: "m",
+        baseUrl: "https://gateway.example.com/v1",
+        useApiKey: true,
+        apiKey: "sk-live",
+      }),
+      fetch: mockFetch(async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ id: "m", magpie_label: "M · Provider" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+      resolveProviders: async () => {
+        providerReads += 1;
+        return slow([
+          { id: "p", name: "Provider", ready: true, enabled: true },
+        ]);
+      },
+      resolveContextOverrides: async () => {
+        overrideReads += 1;
+        return slow([]);
+      },
+    });
+
+    // Cold start: four resolvers read list() at once — one coalesced projection pass.
+    const burst = await Promise.all(
+      Array.from({ length: 4 }, () => catalog.list()),
+    );
+    expect(burst.every((entry) => entry.models.length === 1)).toBe(true);
+    expect(overrideReads).toBe(1);
+    expect(providerReads).toBe(1);
+    expect(maxInFlight).toBe(2);
+
+    // Warm reads reuse the memo instead of re-reading the projection dependencies.
+    for (let i = 0; i < 4; i += 1) await catalog.list();
+    expect(overrideReads).toBe(1);
+    expect(providerReads).toBe(1);
+
+    // Invalidation re-arms the read.
+    catalog.invalidate();
+    await catalog.list();
+    expect(overrideReads).toBe(2);
+    expect(providerReads).toBe(2);
+  });
+
+  test("coalescing keeps provider-driven filtering correct when providers arrive from the shared pass", async () => {
+    const catalog = createModelCatalogService({
+      resolveConnection: async () => ({
+        provider: "openai",
+        model: "m",
+        baseUrl: "https://gateway.example.com/v1",
+        useApiKey: true,
+        apiKey: "sk-live",
+      }),
+      fetch: mockFetch(async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              { id: "p1/model-a", magpie_label: "A · Provider One" },
+              { id: "p2/model-b", magpie_label: "B · Provider Two" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+      resolveProviders: async () => [
+        { id: "p1", name: "Provider One", ready: true, enabled: true },
+        { id: "p2", name: "Provider Two", ready: true, enabled: false },
+      ],
+      resolveContextOverrides: async () => [],
+    });
+    const result = await catalog.list();
+    expect(result.models.map((m) => m.id)).toEqual(["p1/model-a"]);
+    expect(result.providers?.map((p) => p.id)).toEqual(["p1", "p2"]);
+  });
+});

@@ -4,6 +4,7 @@ import type { AgentCoreStore } from "../agents/core-store";
 import type { AuditInitiator } from "../audit";
 import { isCoreRoutedAgent } from "../conversation-runtime";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { mapWithConcurrency } from "../lib/concurrency";
 import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import { isGroupChatProps } from "../memory/tools";
@@ -224,74 +225,116 @@ export async function recoverConversations(options: {
       await fail(record, "conversation-recovery-pending", error);
     }
   };
-  for (const record of pending) {
-    await start(record, record.initiator, false, "native:dsh");
-  }
-  if (await conversationAdmissionClosedAsync({ ttlMs: 0 })) return;
-  for (const record of await backend.capacity.queued()) {
-    if (occupied.has(record.thread_id)) continue;
-    const saved = record.execution;
-    try {
-      const pinned = await options.coreStore
-        ?.getRunBinding(record.run_id)
-        .catch(() => null);
-      const agent = await options.buildAgentFor({
-        ownerUserId: record.owner_user_id,
-        agentId: record.bot_id,
-        initiator: saved.initiator,
-        runId: record.run_id,
-        threadId: record.thread_id,
-        ...(pinned ? { pinnedTarget: pinned.canonicalTarget } : {}),
-        ...(isGroupChatProps(saved.input?.forwardedProps)
-          ? { isGroupChat: true }
-          : {}),
-      });
-      if (saved.initiator.kind === "person" && isCoreRoutedAgent(agent)) {
-        agent.enableChatSurfaceTools();
+  await mapWithConcurrency(
+    recentThreadGroups(pending),
+    RECOVERY_CONCURRENCY,
+    async (group) => {
+      for (const record of group) {
+        await start(record, record.initiator, false, "native:dsh");
       }
-      backend.runner
-        .run({
-          threadId: record.thread_id,
-          agent,
-          input: saved.input,
-          execution: saved,
-          persistedInputMessages: saved.persistedInputMessages,
-          continuationRunId: saved.continuationRunId,
-          join: false,
-        })
-        .subscribe({
-          error: (error) =>
-            logger.warn(
-              JSON.stringify({
-                type: "capacity-recovery-pending",
-                runId: record.run_id,
-                reason: reasonWithoutStatement(error),
-              }),
-            ),
-        });
-    } catch (error) {
-      logger.warn(
-        JSON.stringify({
-          type: "capacity-recovery-pending",
-          runId: record.run_id,
-          reason: reasonWithoutStatement(error),
-        }),
-      );
-    }
+    },
+  );
+  if (await conversationAdmissionClosedAsync({ ttlMs: 0 })) return;
+  const queued = (await backend.capacity.queued()).filter(
+    (record) => !occupied.has(record.thread_id),
+  );
+  await mapWithConcurrency(
+    recentThreadGroups(queued),
+    RECOVERY_CONCURRENCY,
+    async (group) => {
+      for (const record of group) {
+        const saved = record.execution;
+        try {
+          const pinned = await options.coreStore
+            ?.getRunBinding(record.run_id)
+            .catch(() => null);
+          const agent = await options.buildAgentFor({
+            ownerUserId: record.owner_user_id,
+            agentId: record.bot_id,
+            initiator: saved.initiator,
+            runId: record.run_id,
+            threadId: record.thread_id,
+            ...(pinned ? { pinnedTarget: pinned.canonicalTarget } : {}),
+            ...(isGroupChatProps(saved.input?.forwardedProps)
+              ? { isGroupChat: true }
+              : {}),
+          });
+          if (saved.initiator.kind === "person" && isCoreRoutedAgent(agent)) {
+            agent.enableChatSurfaceTools();
+          }
+          backend.runner
+            .run({
+              threadId: record.thread_id,
+              agent,
+              input: saved.input,
+              execution: saved,
+              persistedInputMessages: saved.persistedInputMessages,
+              continuationRunId: saved.continuationRunId,
+              join: false,
+            })
+            .subscribe({
+              error: (error) =>
+                logger.warn(
+                  JSON.stringify({
+                    type: "capacity-recovery-pending",
+                    runId: record.run_id,
+                    reason: reasonWithoutStatement(error),
+                  }),
+                ),
+            });
+        } catch (error) {
+          logger.warn(
+            JSON.stringify({
+              type: "capacity-recovery-pending",
+              runId: record.run_id,
+              reason: reasonWithoutStatement(error),
+            }),
+          );
+        }
+      }
+    },
+  );
+  const commands = (await backend.commands.pending()).filter(
+    (command) => !occupied.has(command.thread_id),
+  );
+  await mapWithConcurrency(
+    recentThreadGroups(commands),
+    RECOVERY_CONCURRENCY,
+    async (group) => {
+      for (const command of group) {
+        const hasUserInput =
+          Array.isArray(command.input?.messages) &&
+          command.input.messages.some(
+            (message) => message && message.role === "user",
+          );
+        if (!hasUserInput) {
+          await backend.commands
+            .status(command.thread_id, command.run_id, "failed")
+            .catch(() => {});
+          continue;
+        }
+        await start(command, { kind: "person" }, true);
+      }
+    },
+  );
+}
+
+/**
+ * Startup recovery must show the freshest room first: the SQL sources return oldest-first, so
+ * reverse them, keep one thread's records in order, and let the caller run groups with bounded
+ * concurrency — a backlog of N interrupted turns no longer costs N serial agent builds before the
+ * user's most recent conversation recovers.
+ */
+const RECOVERY_CONCURRENCY = 4;
+
+function recentThreadGroups<T extends { thread_id: string }>(
+  records: readonly T[],
+): T[][] {
+  const byThread = new Map<string, T[]>();
+  for (const record of [...records].reverse()) {
+    const group = byThread.get(record.thread_id);
+    if (group) group.push(record);
+    else byThread.set(record.thread_id, [record]);
   }
-  for (const command of await backend.commands.pending()) {
-    if (occupied.has(command.thread_id)) continue;
-    const hasUserInput =
-      Array.isArray(command.input?.messages) &&
-      command.input.messages.some(
-        (message) => message && message.role === "user",
-      );
-    if (!hasUserInput) {
-      await backend.commands
-        .status(command.thread_id, command.run_id, "failed")
-        .catch(() => {});
-      continue;
-    }
-    await start(command, { kind: "person" }, true);
-  }
+  return [...byThread.values()];
 }
