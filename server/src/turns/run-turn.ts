@@ -637,6 +637,7 @@ export function createTurnRunner(options: {
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let deadline: ReturnType<typeof executionDeadline> | undefined;
     let capacityState: "waiting" | "admitted" = "admitted";
+    let quotaWaiting = false;
     let backstop: ReturnType<typeof setTimeout> | undefined;
     let heartbeatError: unknown;
     let waiting: HeadlessToolSuspension | undefined;
@@ -741,7 +742,31 @@ export function createTurnRunner(options: {
                   event as BaseEvent & { value?: { status?: string } }
                 ).value?.status;
                 capacityState = status === "queued" ? "waiting" : "admitted";
-                deadline?.state(capacityState);
+                deadline?.state(
+                  quotaWaiting || capacityState === "waiting"
+                    ? "waiting"
+                    : "admitted",
+                );
+              }
+              if (
+                event.type === EventType.CUSTOM &&
+                "name" in event &&
+                event.name === "chisabot.quota-wait"
+              ) {
+                /*
+                 * 限额 / 冷却等待（R4-4.1）：等配额不是卡住——暂停倒计时（与 capacity_wait 同一
+                 * 语义），链式兜底落定（end）后恢复。否则一个 10 分钟的配额冷却会被 deadline
+                 * 半途杀掉，模型却本来能自己恢复。
+                 */
+                const wait = (
+                  event as BaseEvent & { value?: { phase?: string } }
+                ).value;
+                quotaWaiting = wait?.phase !== "end";
+                deadline?.state(
+                  quotaWaiting || capacityState === "waiting"
+                    ? "waiting"
+                    : "admitted",
+                );
               }
               if (
                 event.type === EventType.CUSTOM &&
@@ -923,6 +948,30 @@ export function createTurnRunner(options: {
       };
     }
     if (replyText.length === 0) {
+      /*
+       * 「被吵醒但没新事」允许沉默（竞品借鉴 N1.3，OpenBot #41133/#41122 同形态）：
+       * 例程 / 唤醒回合里模型查看后认为无事可报、一字未说，是正常降噪而不是故障——
+       * 记 silent 收尾（wakeup/schedule_no_update），不写失败、不打扰人。触发上下文之外的
+       * 空回答照旧算失败（人对人说话不应吞掉）。
+       */
+      if (
+        turnContext.kind === "conversation" &&
+        (turnContext.trigger === "wake_up" ||
+          (turnContext.trigger === "schedule" &&
+            scheduleProp?.manual !== true)) &&
+        !hasToolErrors
+      ) {
+        return {
+          replyText: "",
+          ...(drawn.length > 0 ? { components: drawn } : {}),
+          silent: true,
+          silentReason:
+            turnContext.trigger === "wake_up"
+              ? "wakeup_no_update"
+              : "schedule_no_update",
+          toolStats,
+        };
+      }
       throw new Error("The turn finished without saying anything.");
     }
 

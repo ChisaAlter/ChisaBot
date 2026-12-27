@@ -405,6 +405,10 @@ export function createModelRuntimeStack(deps: {
 
   const modelFallbacks = createModelFallbackService({
     store: createModelFallbackStore(database),
+    catalog: async () => {
+      const catalog = await modelCatalog.list();
+      return { models: catalog.models, stale: catalog.stale };
+    },
   });
   setModelFallbackList(() => modelFallbacks.models());
 

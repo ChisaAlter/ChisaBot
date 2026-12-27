@@ -115,6 +115,12 @@ export function FallbackModelsCard({
   const dirty = JSON.stringify(list) !== JSON.stringify(savedList);
   const save = useMutation(saveFallbackModelsMutationOptions(queryClient));
   const saveState = useMutationFeedback(save);
+  /*
+   * 保存时即时反馈（R4-2.7）：服务器按当前完整目录核对，刚保存的列表里有注定被跳过的 backup
+   * 就立刻明说——不等 failover 真发生那天用户才发现备用无效。只在草稿与已保存列表一致时展示，
+   * 用户继续编辑即隐藏，下次保存重新计算。
+   */
+  const [saveWarning, setSaveWarning] = useState<string[] | null>(null);
 
   const closeDialog = () => {
     setOpen(false);
@@ -148,8 +154,14 @@ export function FallbackModelsCard({
     const sent = list;
     save.mutate(sent, {
       // 保存期间仍可调整顺序；响应只清掉本次提交的草稿，保留后续修改。
-      onSuccess: () =>
-        setDraft((current) => (current === sent ? null : current)),
+      onSuccess: (result) => {
+        setSaveWarning(
+          result.checked && result.unavailable.length > 0
+            ? result.unavailable
+            : null,
+        );
+        setDraft((current) => (current === sent ? null : current));
+      },
     });
   };
 
@@ -244,6 +256,18 @@ export function FallbackModelsCard({
           {allUnavailable ? (
             <p className="text-muted-foreground text-sm" role="status">
               {"当前指定的备用模型都不可用，暂时只使用主模型。请移除后重新选择。"}
+            </p>
+          ) : null}
+
+          {saveWarning && !dirty ? (
+            <p
+              className="text-sm text-warning"
+              data-testid="fallback-save-warning"
+              role="alert"
+            >
+              {saveWarning.length === list.length && list.length > 0
+                ? `已保存，但所选的备用模型当前都不可用（${saveWarning.join("、")}），主模型出问题时将没有可换的备份。请改选目录中可用的模型。`
+                : `已保存，但以下备用模型当前不可用，故障切换时会被跳过：${saveWarning.join("、")}。`}
             </p>
           ) : null}
 

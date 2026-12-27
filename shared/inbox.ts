@@ -234,6 +234,8 @@ export const inboxStateSchema = z.looseObject({
   activePhase: z.string().optional(),
   paused: z.boolean().optional(),
   heldReason: queueHoldReasonSchema.nullable().optional(),
+  /** 跨端统一等待原因（D8）：服务端按 queueWaitCause 归一后的首要原因键；无等待项时缺省。 */
+  waitCause: z.string().nullable().optional(),
   items: z.array(inboxItemSchema),
 });
 export type InboxStateResponse = {
@@ -242,6 +244,7 @@ export type InboxStateResponse = {
   activePhase?: string;
   paused?: boolean;
   heldReason?: QueueHoldReason | null;
+  waitCause?: string | null;
   items: InboxItem[];
 };
 
@@ -251,6 +254,7 @@ export const inboxStateViewSchema = z.looseObject({
   activePhase: z.string().optional(),
   paused: z.boolean().optional(),
   heldReason: queueHoldReasonSchema.nullable().optional(),
+  waitCause: z.string().nullable().optional(),
   items: z.array(inboxItemViewSchema),
 });
 export type InboxStateView = {
@@ -259,6 +263,7 @@ export type InboxStateView = {
   activePhase?: string;
   paused?: boolean;
   heldReason?: QueueHoldReason | null;
+  waitCause?: string | null;
   items: InboxItemView[];
 };
 

@@ -313,6 +313,55 @@ export const QUEUE_HOLD_REASONS = [
 ] as const;
 export type QueueHoldReason = (typeof QUEUE_HOLD_REASONS)[number];
 
+/**
+ * 跨端统一等待原因（竞品借鉴 D8，OpenBot #40209 同形态）：队列项「为什么在等」的唯一口径。
+ *
+ * 一个待发消息可能同时在多处显示（输入框上方 QueueDock、收件箱快照、joined server 的其它端），
+ * 如果各端各自解释 status/holdReason 的组合，就会出现一端显示「已暂停·原因」、另一端什么都不显示、
+ * 看着像卡死。这里把判定收成唯一纯函数：输入服务端 inbox 项的三个事实字段，输出稳定的原因键
+ * （`QUEUE_WAIT_CAUSES` 之一）；各端只做「键 → 文案」的翻译，不做自己的组合判断。
+ */
+export const QUEUE_WAIT_CAUSES = [
+  "held_user_stop",
+  "held_run_error",
+  "held_server_restart",
+  "held_demote_aborted",
+  "held_unknown",
+  "paused",
+  "queued_waiting_turn",
+  "queued_waiting_dispatch",
+] as const;
+export type QueueWaitCause = (typeof QUEUE_WAIT_CAUSES)[number];
+
+export function queueWaitCause(input: {
+  status: string;
+  holdReason?: string | null;
+  deliveryMode?: string | null;
+}): QueueWaitCause | null {
+  if (input.status === "held") {
+    switch (input.holdReason) {
+      case "user_stop":
+        return "held_user_stop";
+      case "run_error":
+        return "held_run_error";
+      case "server_restart":
+        return "held_server_restart";
+      case "demote_aborted":
+        return "held_demote_aborted";
+      default:
+        return "held_unknown";
+    }
+  }
+  if (input.status === "paused") return "paused";
+  if (input.status === "queued") {
+    // deliveryMode=queue 是用户显式排队（等前轮回合收尾）；smart/steer 落进 queued 是等派发。
+    return input.deliveryMode === "queue"
+      ? "queued_waiting_turn"
+      : "queued_waiting_dispatch";
+  }
+  return null;
+}
+
 /** 后台子代理来源类型：主动委派（delegated）或主对话运行中转入后台（demoted_turn）。 */
 export const WORKER_ORIGIN_KINDS = ["delegated", "demoted_turn"] as const;
 export type WorkerOriginKind = (typeof WORKER_ORIGIN_KINDS)[number];
