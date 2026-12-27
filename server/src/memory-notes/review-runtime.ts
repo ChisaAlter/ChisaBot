@@ -10,10 +10,17 @@ import {
 } from "./review-sweep";
 import type { TidySql } from "./tidy";
 
+export type ReviewBudgetResolver = () => Promise<{
+  keeperTokens: number;
+  auxiliaryContextWindowTokens?: number | null;
+  inputCeilingTokens?: number;
+} | null>;
+
 export function createRuntimeMemoryReviewSweep(options: {
   database: Database;
   memoryNotes: Pick<MemoryNotesService, "applyReview">;
   memoryReviewModel: ModelCompleter;
+  resolveInputBudget?: ReviewBudgetResolver;
 }): MemoryReviewSweep {
   const sql = options.database.$client as unknown as TidySql;
   return createMemoryReviewSweep({
@@ -53,6 +60,9 @@ export function createRuntimeMemoryReviewSweep(options: {
       }),
     applyReview: (owner, input) =>
       options.memoryNotes.applyReview(owner, input),
+    ...(options.resolveInputBudget
+      ? { resolveInputBudget: options.resolveInputBudget }
+      : {}),
     log: (line) => logger.info(line),
   });
 }
@@ -61,6 +71,7 @@ export function startRuntimeMemoryReviewSweep(options: {
   database: Database;
   memoryNotes: Pick<MemoryNotesService, "applyReview">;
   memoryReviewModel: ModelCompleter;
+  resolveInputBudget?: ReviewBudgetResolver;
 }): { stop: () => void } {
   const sweep = createRuntimeMemoryReviewSweep(options);
   return repeatAfterEach(async () => {

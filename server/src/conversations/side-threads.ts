@@ -14,6 +14,7 @@ import {
 import { publicErrorMessage } from "../public-error";
 import { INBOX_TEXT_LIMIT } from "../thread-inbox";
 import type { TurnRunner } from "../turns/types";
+import { deleteThreadCoreSessionCopies } from "./thread-session-refs";
 
 const THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const ANCHOR_ID_MAX = 200;
@@ -645,6 +646,7 @@ export function createSideThreadStore(
       [cleanSideId, ownerUserId],
     );
     if (!removed.length) throw new SideThreadNotFoundError();
+    await deleteThreadCoreSessionCopies(sql, [cleanSideId]).catch(() => {});
   }
 
   return { create, list, get, ask, remove };

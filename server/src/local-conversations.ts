@@ -32,6 +32,7 @@ import {
   createRuntimeResourceLockRegistry,
   type RuntimeResourceLockRegistry,
 } from "./conversations/runtime-resource-locks";
+import { deleteThreadCoreSessionCopies } from "./conversations/thread-session-refs";
 import type { Database } from "./db/client";
 import { ensureLocalRunsHandoffColumns } from "./db/ensure-runtime-tables";
 import { ensureLocalAgentTasksCapacityActiveColumn } from "./db/runtime-tables/local-agents";
@@ -1192,6 +1193,14 @@ export async function createLocalConversations(
             "chisabot_thread_truncations",
             "DELETE FROM chisabot_thread_truncations WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
             [actorId],
+          );
+          const clearedThreads = await transaction.unsafe<{ id: string }[]>(
+            "SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1",
+            [actorId],
+          );
+          await deleteThreadCoreSessionCopies(
+            transaction,
+            clearedThreads.map((row) => row.id),
           );
           await transaction.unsafe(
             "DELETE FROM chisabot_local_threads WHERE owner_user_id = $1",

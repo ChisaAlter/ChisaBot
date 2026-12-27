@@ -287,6 +287,38 @@ export function createAgentPurge(options: {
           await tx.execute(
             sql`delete from chisabot_thread_inbox_control where thread_id in (select id from chisabot_local_threads where agent_id = ${agentId})`,
           );
+        // OpenBot #42176 借鉴：provider session 的数据库副本随线程一起清干净，
+        // 不按 canonical_target 过滤，覆盖所有 provider/core 写入者。
+        const coreTables: Array<[string, () => Promise<unknown>]> = [
+          [
+            "chisabot_thread_core_sessions",
+            () =>
+              tx.execute(
+                sql`delete from chisabot_thread_core_sessions where thread_id in (select id from chisabot_local_threads where agent_id = ${agentId})`,
+              ),
+          ],
+          [
+            "chisabot_run_core_bindings",
+            () =>
+              tx.execute(
+                sql`delete from chisabot_run_core_bindings where thread_id in (select id from chisabot_local_threads where agent_id = ${agentId})`,
+              ),
+          ],
+          [
+            "chisabot_run_commit_witnesses",
+            () =>
+              tx.execute(
+                sql`delete from chisabot_run_commit_witnesses where thread_id in (select id from chisabot_local_threads where agent_id = ${agentId})`,
+              ),
+          ],
+        ];
+        for (const [table, remove] of coreTables) {
+          const [present] = await tx.execute<{ present: boolean }>(
+            sql`select to_regclass(${`public.${table}`}) is not null as present`,
+          );
+          if ((present as { present?: boolean } | undefined)?.present)
+            await remove();
+        }
         await tx.execute(
           sql`delete from chisabot_local_threads where agent_id = ${agentId}`,
         );

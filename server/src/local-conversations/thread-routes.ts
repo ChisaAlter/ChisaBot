@@ -5,7 +5,10 @@ import { queueWaitCause } from "../../../shared/interaction-protocol";
 import { forgetHistorySummaries } from "../agents/history-budget";
 import { deleteDirectThreadSearchMessages } from "../channels/search-index";
 import { resolveStopTarget } from "../conversations/stop-target";
-import { collectThreadSessionRefs } from "../conversations/thread-session-refs";
+import {
+  collectThreadSessionRefs,
+  deleteThreadCoreSessionCopies,
+} from "../conversations/thread-session-refs";
 import { imageDimsFor } from "../image-dims";
 import { logger } from "../lib/logger";
 import { messageTimestampsFor } from "../message-timestamps";
@@ -574,6 +577,9 @@ export async function handleThreadDeleteRoute(
         "DELETE FROM chisabot_thread_truncations WHERE thread_id = $1",
         [threadId],
       );
+      // OpenBot #42176 借鉴：provider session 的数据库副本按 thread_id 全量清理，
+      // 覆盖所有 canonical_target（native:dsh / native:builtin / instance:* 各 provider）。
+      await deleteThreadCoreSessionCopies(tx, [threadId]);
       await tx.unsafe("DELETE FROM chisabot_local_threads WHERE id = $1", [
         threadId,
       ]);
