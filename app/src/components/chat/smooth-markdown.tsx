@@ -1,5 +1,6 @@
 import {
   type ComponentProps,
+  type ComponentType,
   type CSSProperties,
   createContext,
   memo,
@@ -29,7 +30,22 @@ import {
   createIncrementalBlockParser,
   mergeDisplayMathBlocks,
 } from "@/lib/chat/incremental-blocks";
-import { type MdTail, MdTailContext, withMdCache } from "@/lib/chat/md-cache";
+import {
+  classifyIncrementalBlock,
+  mergeIncrementalHast,
+} from "@/lib/chat/incremental-hast";
+import {
+  createParagraphChunkState,
+  isIncrementalParagraphShape,
+  lineMayBecomeBlockMarker,
+  splitIncrementalParagraph,
+} from "@/lib/chat/incremental-paragraph";
+import {
+  type MdTail,
+  MdTailContext,
+  registerMdIncremental,
+  withMdCache,
+} from "@/lib/chat/md-cache";
 import { installReadingTypography } from "@/lib/chat/reading-typography";
 import { remarkCjkAutolinks } from "@/lib/chat/remark-cjk-autolinks";
 import {
@@ -43,12 +59,17 @@ import { workspaceLinks } from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 
 installReadingTypography();
+registerMdIncremental({
+  classify: classifyIncrementalBlock,
+  merge: mergeIncrementalHast,
+});
 
 const FENCE_LINE_RE = /^ {0,3}(?:```|~~~)/gm;
 const BACKTICK_FENCE_RE = /```/g;
 const COMPLEX_FENCE_RE = /`{4,}|~{3,}/;
 const ANCHOR_TAG_RE = /<a\s/i;
 const SEAL_MIN_CHUNK = 256;
+const INCREMENTAL_PARAGRAPH_MIN_CONTENT = 320;
 
 const NO_MATH_PLUGINS: PluginConfig = {};
 const DEFAULT_REMARK_PLUGINS: NonNullable<
@@ -974,6 +995,133 @@ export function DisplayMath({
 
 const WordFadeTailContext = createContext<{ active: boolean } | null>(null);
 
+const EMPTY_COMPONENTS_FOR_INLINE: NonNullable<BlockProps["components"]> = {};
+const inlineParagraphComponentCache = new WeakMap<
+  object,
+  NonNullable<BlockProps["components"]>
+>();
+
+function InlineParagraph({
+  children,
+}: {
+  children?: ReactNode;
+  node?: unknown;
+}) {
+  return <>{children}</>;
+}
+
+function inlineComponentsFor(
+  components: BlockProps["components"],
+): NonNullable<BlockProps["components"]> {
+  const base = (components ?? EMPTY_COMPONENTS_FOR_INLINE) as object;
+  let cached = inlineParagraphComponentCache.get(base);
+  if (!cached) {
+    const merged = {
+      ...((components ?? {}) as Record<string, unknown>),
+      p: InlineParagraph,
+    };
+    cached = merged as unknown as NonNullable<BlockProps["components"]>;
+    inlineParagraphComponentCache.set(base, cached);
+  }
+  return cached;
+}
+
+type IncrementalParagraphState = {
+  text: string;
+  shapeOk: boolean;
+  chunks: ReturnType<typeof createParagraphChunkState>;
+};
+
+/**
+ * 长段落的流式增量块：把已封口的句段渲染成稳定的 memo 子树（每段内容不变，React 直接跳过），
+ * 只有仍在成长的尾段逐帧重新解析。视觉上仍是一个 `<p>`，不改变段落内联排版与间距。
+ */
+function IncrementalParagraphBlock({
+  plugins,
+  props,
+}: {
+  plugins: NonNullable<BlockProps["rehypePlugins"]>;
+  props: BlockProps;
+}) {
+  const stateRef = useRef<IncrementalParagraphState | null>(null);
+  const { content, components, index, isIncomplete, ...rest } = props;
+  let state = stateRef.current;
+  if (!state || !content.startsWith(state.text)) {
+    state = {
+      text: content,
+      shapeOk: isIncrementalParagraphShape(content),
+      chunks: createParagraphChunkState(),
+    };
+    stateRef.current = state;
+  } else if (content !== state.text) {
+    const appended = content.slice(state.text.length);
+    if (!state.shapeOk) {
+      if (content.length < 64 || /[\n\r]/.test(appended)) {
+        state.shapeOk = isIncrementalParagraphShape(content);
+      }
+    } else if (/[\n\r]|:::|<!--|\[\^|\t/.test(appended)) {
+      state.shapeOk = isIncrementalParagraphShape(content);
+    } else {
+      const lastLine = content.slice(content.lastIndexOf("\n") + 1);
+      if (lineMayBecomeBlockMarker(lastLine)) {
+        state.shapeOk = isIncrementalParagraphShape(content);
+      }
+    }
+    state.text = content;
+  }
+  if (
+    !state.shapeOk ||
+    content.length < INCREMENTAL_PARAGRAPH_MIN_CONTENT
+  ) {
+    return (
+      <Block
+        {...props}
+        index={index}
+        rehypePlugins={withMdCache(plugins, false)}
+      />
+    );
+  }
+  const split = splitIncrementalParagraph(content, state.chunks);
+  const inlineComponents = inlineComponentsFor(components);
+  const nodes: ReactNode[] = [];
+  for (let i = 0; i < split.chunks.length; i += 1) {
+    nodes.push(
+      <Block
+        {...rest}
+        components={inlineComponents}
+        content={split.chunks[i] ?? ""}
+        index={i}
+        isIncomplete={false}
+        key={`chunk-${i}`}
+        rehypePlugins={withMdCache(plugins, true)}
+      />,
+    );
+    const separator = split.separators[i];
+    if (separator) nodes.push(separator);
+  }
+  if (split.tail.length > 0) {
+    nodes.push(
+      <Block
+        {...rest}
+        components={inlineComponents}
+        content={split.tail}
+        index={split.chunks.length}
+        isIncomplete={isIncomplete}
+        key={`chunk-${split.chunks.length}`}
+        rehypePlugins={withMdCache(plugins, false)}
+      />,
+    );
+  }
+  const Paragraph = (components as Record<string, unknown> | undefined)?.p ?? "p";
+  if (typeof Paragraph === "string") {
+    return <p>{nodes}</p>;
+  }
+  const ParagraphComponent = Paragraph as ComponentType<{
+    children?: ReactNode;
+  }>;
+  return <ParagraphComponent>{nodes}</ParagraphComponent>;
+}
+
 /**
  * Streamdown 的块组件换成带解析缓存的版本（md-cache.ts）：渲染仍交给 Streamdown 自己的 `Block`，
  * 只是在它的 rehype 插件列表末尾挂上缓存。正在流式变长的末块只查不存；词级淡入插件仅作用于未封口末块。
@@ -989,6 +1137,14 @@ export function CachedBlock(props: BlockProps) {
   const plugins = applyWordFade
     ? withWordFade(props.rehypePlugins)
     : props.rehypePlugins;
+  if (growingTail && props.rehypePlugins && plugins) {
+    return (
+      <IncrementalParagraphBlock
+        plugins={plugins as NonNullable<BlockProps["rehypePlugins"]>}
+        props={props}
+      />
+    );
+  }
   return (
     <Block
       {...props}

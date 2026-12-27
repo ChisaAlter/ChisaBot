@@ -26,6 +26,27 @@
  */
 import { createContext } from "react";
 import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
+import type {
+  HastRoot,
+  IncrementalBlockInfo,
+  IncrementalBlockKind,
+} from "./incremental-hast";
+
+export type MdIncrementalAdapter = {
+  classify: (doc: string) => IncrementalBlockInfo | null;
+  merge: (
+    kind: IncrementalBlockKind,
+    prefix: HastRoot,
+    tail: HastRoot,
+  ) => HastRoot | null;
+};
+
+let incrementalAdapter: MdIncrementalAdapter | null = null;
+
+/** 由 Markdown 渲染入口注册增量块分类/合并实现，避免缓存模块被登录跳转等无渲染入口拖入增量解析代码。 */
+export function registerMdIncremental(adapter: MdIncrementalAdapter): void {
+  incrementalAdapter = adapter;
+}
 
 /** 缓存格式版本：hast 形状或插件行为有变时加一，旧条目自动失效。 */
 const VERSION = "1";
@@ -97,9 +118,27 @@ export class LruCache {
 
 /** 模块级：跨挂载、跨会话共享。 */
 export const mdCache = new LruCache(MD_CACHE_MAX_ENTRIES, MD_CACHE_MAX_CHARS);
-registerEnvironmentResetHook(() => mdCache.clear());
+registerEnvironmentResetHook(() => {
+  mdCache.clear();
+  incrementalStates.clear();
+});
 
 const HIT = "__chisabotMdCacheHit";
+const INC_HIT = "__chisabotMdIncremental";
+const INCREMENTAL_SEAL_MIN = 160;
+
+type IncrementalState = {
+  last: string;
+  sealed: string;
+  prefix: HastRoot | null;
+};
+type PreparedIncremental = {
+  doc: string;
+  info: IncrementalBlockInfo;
+  prefix: HastRoot | null;
+  tail: string;
+};
+const incrementalStates = new Map<string, IncrementalState>();
 
 type Attacher = [unknown, ...unknown[]];
 type ParserFn = (doc: string, file: unknown) => unknown;
@@ -170,6 +209,91 @@ export function streamdownMdCache(this: unknown, options?: MdCacheOptions) {
   let inPatchedRunSync = false;
   let block0Hit: { doc: string; hast: Root } | null = null;
 
+
+  const parseRaw = (markdown: string): HastRoot => {
+    inPatchedParse = true;
+    try {
+      const tree = parse(markdown);
+      inPatchedRunSync = true;
+      try {
+        return runSync(tree, markdown) as HastRoot;
+      } finally {
+        inPatchedRunSync = false;
+      }
+    } finally {
+      inPatchedParse = false;
+    }
+  };
+
+  const resetState = (state: IncrementalState) => {
+    state.last = "";
+    state.sealed = "";
+    state.prefix = null;
+  };
+
+  const prepareIncremental = (doc: string): PreparedIncremental | null => {
+    const adapter = incrementalAdapter;
+    if (!adapter) return null;
+    const info = adapter.classify(doc);
+    if (!info) return null;
+    const stateKey = `${sig}\u0000${info.kind}\u0000${info.key}\u0000${info.body.slice(0, 40)}`;
+    let state = incrementalStates.get(stateKey);
+    if (!state) {
+      state = { last: "", sealed: "", prefix: null };
+      incrementalStates.set(stateKey, state);
+      if (incrementalStates.size > 32) {
+        const oldest = incrementalStates.keys().next().value;
+        if (oldest !== undefined) incrementalStates.delete(oldest);
+      }
+    }
+    const stateBody = info.stateBody ?? info.body;
+    if (!stateBody.startsWith(state.last.slice(0, state.sealed.length))) {
+      resetState(state);
+    }
+    if (
+      stateBody === info.body &&
+      info.body.length - state.sealed.length >= INCREMENTAL_SEAL_MIN
+    ) {
+      const body = info.body;
+      const newSealedEnd =
+        body.lastIndexOf(
+          "\n",
+          body.endsWith("\n") ? body.length - 2 : body.length - 1,
+        ) + 1;
+      if (newSealedEnd > state.sealed.length) {
+        const delta = body.slice(state.sealed.length, newSealedEnd);
+        const newSealed = body.slice(0, newSealedEnd);
+        try {
+          if (state.prefix) {
+            const merged = adapter.merge(
+              info.kind,
+              state.prefix,
+              parseRaw(info.wrap(delta)),
+            );
+            if (!merged) {
+              resetState(state);
+              return null;
+            }
+            state.prefix = merged;
+          } else {
+            state.prefix = parseRaw(info.wrap(newSealed));
+          }
+          state.sealed = newSealed;
+        } catch {
+          resetState(state);
+          return null;
+        }
+      }
+    }
+    state.last = stateBody;
+    return {
+      doc,
+      info,
+      prefix: state.prefix,
+      tail: info.body.slice(state.sealed.length),
+    };
+  };
+
   // Streamdown 首块调用 `t.runSync(t.parse(n), n)` 会在 `t.parse` 触发 `freeze()` 前先求值未补丁的 `t.runSync`，
   // 因此同时包住 `parser` 并返回末尾 transformer，确保冷处理器的第 0 块同样命中和写入缓存。
   const wrapParser = (orig: ParserFn): ParserFn => {
@@ -201,6 +325,16 @@ export function streamdownMdCache(this: unknown, options?: MdCacheOptions) {
         const copy = clone(cached);
         if (copy) return { type: "root", children: [], data: { [HIT]: copy } };
       }
+      if (!store) {
+        const prepared = prepareIncremental(doc);
+        if (prepared) {
+          return {
+            type: "root",
+            children: [],
+            data: { [INC_HIT]: prepared },
+          };
+        }
+      }
     }
     inPatchedParse = true;
     try {
@@ -210,10 +344,26 @@ export function streamdownMdCache(this: unknown, options?: MdCacheOptions) {
     }
   };
   proc.runSync = (tree: unknown, file?: unknown) => {
-    const hit = (tree as { data?: Record<string, unknown> } | null)?.data?.[
-      HIT
-    ];
+    const treeData = (tree as { data?: Record<string, unknown> } | null)?.data;
+    const hit = treeData?.[HIT];
     if (hit) return hit;
+    const incremental = treeData?.[INC_HIT] as PreparedIncremental | undefined;
+    if (incremental) {
+      try {
+        if (!incremental.prefix) return parseRaw(incremental.info.wrap(incremental.tail));
+        if (!incremental.tail) return incremental.prefix;
+        const tailHast = parseRaw(incremental.info.wrap(incremental.tail));
+        const merged = incrementalAdapter?.merge(
+          incremental.info.kind,
+          incremental.prefix,
+          tailHast,
+        );
+        if (merged) return merged;
+      } catch {
+        // fall through to full parse below
+      }
+      return parseRaw(incremental.doc);
+    }
     inPatchedRunSync = true;
     try {
       const out = runSync(tree, file);

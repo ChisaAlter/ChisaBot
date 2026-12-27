@@ -4,6 +4,7 @@ import { readImageDims } from "@/lib/image-dims";
 import {
   type MessageBranchInfo,
   readMessageBranch,
+  sameMessageBranch,
 } from "../../../../shared/message-branch";
 import { readMessageCreatedAt } from "../../../../shared/message-timestamp";
 
@@ -464,6 +465,123 @@ function isToolResult(
   return message.role === "tool" && "toolCallId" in message;
 }
 
+type ToolCallSnapshot = {
+  id: string;
+  name: string;
+  args: string;
+};
+
+type ToolCallContext = ToolCallSnapshot & {
+  toolCall: ToolCall;
+  rowId: string;
+  result: string | undefined;
+  hasResult: boolean;
+};
+
+type ProjectionCacheEntry = {
+  content: unknown;
+  createdAt: unknown;
+  replyToMessageId: unknown;
+  originMessageId: unknown;
+  replyToExcerpt: unknown;
+  originMessageExcerpt: unknown;
+  originTaskId: unknown;
+  originTaskTitle: unknown;
+  interactionBlocks: unknown;
+  ownBranch: MessageBranchInfo | undefined;
+  branchIn: MessageBranchInfo | undefined;
+  toolContext: ToolCallContext[] | null;
+  activityRef: unknown;
+  items: VisibleChatItem[];
+};
+
+const PROJECTION_CACHE_MAX_ENTRIES = 2048;
+const projectionCache = new Map<string, ProjectionCacheEntry>();
+
+function cacheSet(id: string, entry: ProjectionCacheEntry): void {
+  projectionCache.set(id, entry);
+  if (projectionCache.size > PROJECTION_CACHE_MAX_ENTRIES) {
+    const oldest = projectionCache.keys().next().value;
+    if (oldest !== undefined) projectionCache.delete(oldest);
+  }
+}
+
+export function resetChatProjectionCacheForTest(): void {
+  projectionCache.clear();
+}
+
+function readMetadataFields(message: Readonly<Message>): {
+  createdAt: unknown;
+  replyToMessageId: unknown;
+  originMessageId: unknown;
+  replyToExcerpt: unknown;
+  originMessageExcerpt: unknown;
+  originTaskId: unknown;
+  originTaskTitle: unknown;
+} {
+  const raw = (message as { metadata?: unknown }).metadata;
+  const record =
+    typeof raw === "object" && raw !== null && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null;
+  return {
+    createdAt: record?.createdAt,
+    replyToMessageId: record?.replyToMessageId,
+    originMessageId: record?.originMessageId,
+    replyToExcerpt: record?.replyToExcerpt,
+    originMessageExcerpt: record?.originMessageExcerpt,
+    originTaskId: record?.originTaskId,
+    originTaskTitle: record?.originTaskTitle,
+  };
+}
+
+function entryMatchesMessage(
+  entry: ProjectionCacheEntry,
+  message: Readonly<Message>,
+  content: unknown,
+): boolean {
+  const meta = readMetadataFields(message);
+  return (
+    entry.content === content &&
+    entry.createdAt === meta.createdAt &&
+    entry.replyToMessageId === meta.replyToMessageId &&
+    entry.originMessageId === meta.originMessageId &&
+    entry.replyToExcerpt === meta.replyToExcerpt &&
+    entry.originMessageExcerpt === meta.originMessageExcerpt &&
+    entry.originTaskId === meta.originTaskId &&
+    entry.originTaskTitle === meta.originTaskTitle &&
+    entry.interactionBlocks ===
+      (message as { metadata?: { interactionBlocks?: unknown } }).metadata
+        ?.interactionBlocks &&
+    entry.activityRef === (message.role === "activity" ? message : undefined)
+  );
+}
+
+function cacheMessage(
+  message: Readonly<Message>,
+  content: unknown,
+  items: VisibleChatItem[],
+  fields: {
+    ownBranch?: MessageBranchInfo;
+    branchIn?: MessageBranchInfo;
+    toolContext?: ToolCallContext[] | null;
+    activityRef?: unknown;
+  } = {},
+): void {
+  cacheSet(message.id, {
+    content,
+    ...readMetadataFields(message),
+    interactionBlocks: (
+      message as { metadata?: { interactionBlocks?: unknown } }
+    ).metadata?.interactionBlocks,
+    ownBranch: fields.ownBranch,
+    branchIn: fields.branchIn,
+    toolContext: fields.toolContext ?? null,
+    activityRef: fields.activityRef,
+    items,
+  });
+}
+
 export function toVisibleChatItems(
   messages: ReadonlyArray<Readonly<Message>>,
 ): VisibleChatItem[] {
@@ -479,8 +597,6 @@ export function toVisibleChatItems(
    */
   const resultQueues = new Map<string, (string | undefined)[]>();
   for (const message of messages) {
-    // Both passes over this array are guarded, not just this one: a guard on only the first would
-    // move the throw into the flatMap below rather than remove it.
     if (!isReadableMessage(message)) continue;
     if (isToolResult(message)) {
       const queue = resultQueues.get(message.toolCallId);
@@ -490,26 +606,63 @@ export function toVisibleChatItems(
   }
 
   let turnAssistantBranch: MessageBranchInfo | undefined;
-  /*
-   * 跨整条 transcript 的 toolCall.id 出现计数：不仅同一 assistant message 内的并行调用会撞 id，
-   * 「每次调用都发 `call_0`」的模型跨消息、跨轮也发同一个 id。计数挂在整次投影上而不是单条
-   * message 上，重复 id 的第 N 次出现无论在哪条 message 里都拿稳定的位置后缀。
-   */
   const callIdOccurrences = new Map<string, number>();
-  return messages.flatMap((message): VisibleChatItem[] => {
-    if (!isReadableMessage(message)) return [];
-    // Every row built below is keyed on `message.id`, including the one that keys on it by string
-    // interpolation. See `isDrawableMessage` for why an unkeyable row is dropped rather than given
-    // an id of our own.
-    if (!isDrawableMessage(message)) return [];
+  const output: VisibleChatItem[] = [];
+
+  for (const message of messages) {
+    if (!isReadableMessage(message)) continue;
+    if (!isDrawableMessage(message)) continue;
+
+    const cacheKey = message.id;
+    const cached = projectionCache.get(cacheKey);
+    const content = "content" in message ? message.content : undefined;
 
     if (message.role === "assistant") {
-      const items: VisibleChatItem[] = [];
-      const createdAt = readMessageCreatedAt(message);
       const ownBranch = readMessageBranch(message);
+      const branchIn = turnAssistantBranch;
       if (ownBranch && ownBranch.branchCount > 1) {
         turnAssistantBranch = ownBranch;
       }
+      const toolCallsRaw =
+        "toolCalls" in message && Array.isArray(message.toolCalls)
+          ? message.toolCalls
+          : null;
+      let toolContext: ToolCallContext[] | null = null;
+      if (toolCallsRaw && toolCallsRaw.length > 0) {
+        toolContext = [];
+        for (const toolCall of toolCallsRaw) {
+          if (!isReadableToolCall(toolCall)) continue;
+          if (toolCall.function.name === GENERATE_SANDBOXED_UI) continue;
+          const seen = (callIdOccurrences.get(toolCall.id) ?? 0) + 1;
+          callIdOccurrences.set(toolCall.id, seen);
+          const rowId = seen === 1 ? toolCall.id : `${toolCall.id}#${seen}`;
+          const queue = resultQueues.get(toolCall.id);
+          const hasResult = queue !== undefined && queue.length >= seen;
+          toolContext.push({
+            id: toolCall.id,
+            name: toolCall.function.name,
+            args: toolCall.function.arguments,
+            toolCall,
+            rowId,
+            result: hasResult ? queue[seen - 1] : undefined,
+            hasResult,
+          });
+        }
+      }
+
+      if (
+        cached &&
+        entryMatchesMessage(cached, message, content) &&
+        sameMessageBranch(cached.ownBranch, ownBranch) &&
+        sameMessageBranch(cached.branchIn, branchIn) &&
+        sameToolContext(cached.toolContext, toolContext)
+      ) {
+        for (const item of cached.items) output.push(item);
+        continue;
+      }
+
+      const items: VisibleChatItem[] = [];
+      const createdAt = readMessageCreatedAt(message);
       const branch =
         ownBranch && ownBranch.branchCount > 1
           ? ownBranch
@@ -525,15 +678,6 @@ export function toVisibleChatItems(
       const hasText =
         typeof message.content === "string" &&
         message.content.trim().length > 0;
-      /*
-       * `typeof`, NOT TRUTHINESS, and for the same reason the user branch below checks its own
-       * content: a live turn is whatever the run produced, not whatever the type says. `[]` and
-       * `{}` are both truthy, so both used to be pushed on as the `text` of a text item and handed
-       * to the markdown renderer, which reads a string and throws on anything else — one flatMap
-       * away from the throw the user branch was already defended against, and with the same cost:
-       * the transcript renders this, so the exception unmounts the channel.
-       * 过滤纯空白 assistant 文本（仅含空格/换行），但保留携带结构化 `interactionBlocks` 的消息。
-       */
       if (hasText || interactionBlocks) {
         items.push({
           kind: "text",
@@ -546,195 +690,174 @@ export function toVisibleChatItems(
           ...(branch ? { branch } : {}),
         });
       }
-      // A `toolCalls` that is not a list is not iterable, and `for...of` reports that by throwing.
-      for (const toolCall of Array.isArray(message.toolCalls)
-        ? message.toolCalls
-        : []) {
-        // Read three fields deep off something nothing has validated: a hole in the array, or a
-        // call with no `function`, threw before a single row could be drawn.
-        if (!isReadableToolCall(toolCall)) continue;
-        /*
-         * 旧历史里的 `generateSandboxedUi` 调用不是单独一行，界面在旁边的活动消息里；跳过它，
-         * 否则会留下一个空条目，在 `gap-6` 列里多出一道空隙。
-         */
-        if (toolCall.function.name === GENERATE_SANDBOXED_UI) continue;
-        /*
-         * 重复 id 的行键按位置唯一化（DS-Bot #4787 同族）：这个 id 是模型生成的，某些模型每次调用
-         * 都发同一个 `call_0`。直接拿它当行键时，两行同 key —— React 按位置复用，滚动锚定 / 跳转 /
-         * 去重集合（hidden / liveTools / supersededPageCalls）全部串行，卡片错位甚至消失。
-         *
-         * 规则：第一次出现保持原 id（id 唯一的正常情况零变化）；第 N 次（N≥2）出现加 `#序号` 后缀。
-         * 后缀稳定在「出现次序」上而不是随机值上——流式重渲染同一批消息时次序不变，行键不漂移，
-         * 不会每帧 remount。`#` 不出现在任何已知 provider 的 call id 字符集里，不会与真实 id 撞名。
-         *
-         * 结果消费同序：第 N 次出现消费该 id 结果队列的第 N 个（见上面 resultQueues 注释）。
-         */
-        const seen = (callIdOccurrences.get(toolCall.id) ?? 0) + 1;
-        callIdOccurrences.set(toolCall.id, seen);
-        const rowId = seen === 1 ? toolCall.id : `${toolCall.id}#${seen}`;
-        const queue = resultQueues.get(toolCall.id);
-        // 队列长度 ≥ seen 即第 N 个结果行存在（哪怕 content 本身是 undefined，同原 Map.has 语义）。
-        const hasResult = queue !== undefined && queue.length >= seen;
-        items.push({
-          kind: "tool",
-          // One assistant message can carry multiple tool calls.
-          id: rowId,
-          toolCall,
-          ...(createdAt ? { createdAt } : {}),
-          ...(hasResult ? { result: queue[seen - 1] } : {}),
-        });
+      if (toolContext) {
+        for (const call of toolContext) {
+          items.push({
+            kind: "tool",
+            id: call.rowId,
+            toolCall: call.toolCall,
+            ...(createdAt ? { createdAt } : {}),
+            ...(call.hasResult ? { result: call.result } : {}),
+          });
+        }
       }
-      return items;
+      cacheMessage(message, content, items, { ownBranch, branchIn, toolContext });
+      for (const item of items) output.push(item);
+      continue;
     }
 
-    /*
-     * Activities are their own messages, in order, beside the prose.
-     *
-     * Kept rather than dropped, which is what this projection used to do with every role it did not
-     * name. A Bot that draws its own interface says nothing in `content` and calls no tool the
-     * transcript can pair a result with — the whole answer is the activity. Falling through to the
-     * bail below meant the turn rendered as silence.
-     */
     if (message.role === "activity") {
-      return [{ kind: "activity", id: message.id, message }];
+      if (
+        cached &&
+        entryMatchesMessage(cached, message, content) &&
+        cached.ownBranch === undefined &&
+        cached.branchIn === undefined
+      ) {
+        for (const item of cached.items) output.push(item);
+        continue;
+      }
+      const items: VisibleChatItem[] = [
+        { kind: "activity", id: message.id, message },
+      ];
+      cacheMessage(message, content, items, { activityRef: message });
+      output.push(items[0] as VisibleChatItem);
+      continue;
     }
 
     if (message.role === "reasoning") {
-      const text = visibleReasoningText(
-        "content" in message ? message.content : undefined,
-      );
-      return text ? [{ kind: "reasoning", id: message.id, text }] : [];
-    }
-
-    if (message.role !== "user") return [];
-    turnAssistantBranch = undefined;
-
-    if (
-      typeof message.content !== "string" &&
-      !Array.isArray(message.content)
-    ) {
-      return [];
-    }
-
-    const createdAt = readMessageCreatedAt(message);
-    const branch = readMessageBranch(message);
-
-    if (typeof message.content === "string") {
-      const text = message.content;
-      return text
-        ? [
-            {
-              kind: "text",
-              id: message.id,
-              role: "user",
-              text,
-              ...(createdAt ? { createdAt } : {}),
-              ...(branch ? { branch } : {}),
-            },
-          ]
+      if (
+        cached &&
+        entryMatchesMessage(cached, message, content) &&
+        cached.ownBranch === undefined &&
+        cached.branchIn === undefined
+      ) {
+        for (const item of cached.items) output.push(item);
+        continue;
+      }
+      const text = visibleReasoningText(content);
+      const items: VisibleChatItem[] = text
+        ? [{ kind: "reasoning", id: message.id, text }]
         : [];
+      cacheMessage(message, content, items);
+      for (const item of items) output.push(item);
+      continue;
     }
 
-    const text = message.content
-      .map((part) => (isReadablePart(part) ? readText(part) : null))
-      .filter((part) => part !== null)
-      .join("\n");
+    if (message.role !== "user") {
+      if (
+        cached &&
+        entryMatchesMessage(cached, message, content) &&
+        cached.ownBranch === undefined &&
+        cached.branchIn === undefined
+      ) {
+        for (const item of cached.items) output.push(item);
+        continue;
+      }
+      const items: VisibleChatItem[] = [];
+      cacheMessage(message, content, items);
+      continue;
+    }
 
-    /*
-     * ATTACHMENTS FIRST, THEN THE CAPTION, which is the order they are read in and the order every
-     * chat that carries files puts them in: the picture is what the sentence is about, so a
-     * question that arrives above its own screenshot asks about something the reader has not seen
-     * yet. This is the reverse of the parts' order inside the message — a composer sends the text
-     * part first — and deliberately so; nothing downstream depends on matching the wire order, and
-     * `anchorRowIds` picks whichever of these comes first, so a turn with a picture now anchors on
-     * the picture.
-     */
+    turnAssistantBranch = undefined;
+    const ownBranch = readMessageBranch(message);
+    if (
+      cached &&
+      entryMatchesMessage(cached, message, content) &&
+      sameMessageBranch(cached.ownBranch, ownBranch) &&
+      cached.branchIn === undefined
+    ) {
+      for (const item of cached.items) output.push(item);
+      continue;
+    }
+
     const items: VisibleChatItem[] = [];
-
-    /*
-     * One row for all of them, with the caption appended after it (and absent rather than empty
-     * when there is none). Only a `url` source ever reaches the browser this way —
-     * 服务端的附件解析器 swaps in the `data` source later, building the run — but a part is skipped
-     * rather than thrown on if one ever did arrive here, and so is a part that is not a part at
-     * all: see `isReadablePart`, and the whole-message caution above it that it extends.
-     */
-    const attachments: SentAttachment[] = [];
-    message.content.forEach((part, index) => {
-      if (!isReadablePart(part)) return;
-      /*
-       * THE SOURCE IS THE GATE AND `part.type` IS NOT, WHICH IS THE RULE THE SERVER ALREADY
-       * APPLIES TO THE SAME PART.
-       *
-       * This used to require `part.type` to be `image` or `document`, and
-       * `attachmentIdFor` in `server/src/channels/attachment-parts.ts` deliberately does the
-       * opposite — its comment names gating on those two as "the alternative and is worse". AG-UI's
-       * part union is `text | image | audio | video | document | binary`, and a client writing its
-       * own message content can send any of the six naming one of our urls. The server therefore
-       * RESOLVES such a part: it inlines the bytes into the run and stamps `attachedAt`, so the
-       * sweeper spares the row. This file dropped it. The file went to the model, stayed on the
-       * shelf for ever, and was drawn to the person who sent it nowhere at all — the one shape of
-       * bug where the two sides disagreeing is invisible from either side alone.
-       *
-       * `readUrlSource` below is now the whole gate, and it is the same question the server asks:
-       * is there a `url` source with something in it. A `text` part is unaffected, and that is not
-       * luck — a well-formed one carries no `source` key, including all three the server
-       * substitutes for an attachment it could not send (`unavailableNote`, `notIncludedNote` and
-       * `unreadableNote` each write `{ type: "text", text }` and nothing else), so they all still
-       * fall to `readText` and become the caption.
-       *
-       * WHAT THE PART TYPE IS STILL GOOD FOR IS THE MODALITY, AND ONLY AS A FALLBACK. It is handed
-       * to `attachmentModality` below, which prefers the type the SERVER sniffed off the bytes
-       * whenever the part carries one. So an `audio` part gets the file card rather than an `<img>`
-       * that cannot decode — the honest tile for a kind this app has no viewer for — and a declared
-       * type is never given the chance to claim a picture the bytes do not support.
-       */
-      const source = readUrlSource(part);
-      if (source === null) return;
-      const { url } = source;
-
-      const metadata = readAttachmentMetadata(part);
-      const attachmentId = metadata.attachmentId ?? attachmentIdFromUrl(url);
-
-      attachments.push({
-        // The PART's index, not the attachment's, so the id survives a caption being added or
-        // removed above it and stays unique when one turn carries the same file twice. Counted
-        // over the whole array, malformed parts included: skipping them in the count would
-        // renumber every file after one and change the render key of a row already on screen.
-        id: `${message.id}:${index}`,
-        attachmentId,
-        url,
-        // Already narrowed to a non-empty string, or absent: see `readAttachmentMetadata`.
-        ...(metadata.filename ? { filename: metadata.filename } : {}),
-        ...(metadata.width && metadata.height
-          ? { width: metadata.width, height: metadata.height }
-          : {}),
-        ...(source.mimeType ? { mimeType: source.mimeType } : {}),
-        modality: attachmentModality(part.type, source.mimeType),
+    if (typeof message.content !== "string" && !Array.isArray(message.content)) {
+      // Malformed content: nothing drawable, but still a valid cache entry.
+    } else if (typeof message.content === "string") {
+      const createdAt = readMessageCreatedAt(message);
+      if (message.content) {
+        items.push({
+          kind: "text",
+          id: message.id,
+          role: "user",
+          text: message.content,
+          ...(createdAt ? { createdAt } : {}),
+          ...(ownBranch ? { branch: ownBranch } : {}),
+        });
+      }
+    } else {
+      const createdAt = readMessageCreatedAt(message);
+      const text = message.content
+        .map((part) => (isReadablePart(part) ? readText(part) : null))
+        .filter((part) => part !== null)
+        .join("\n");
+      const attachments: SentAttachment[] = [];
+      message.content.forEach((part, index) => {
+        if (!isReadablePart(part)) return;
+        const source = readUrlSource(part);
+        if (source === null) return;
+        const { url } = source;
+        const metadata = readAttachmentMetadata(part);
+        const attachmentId = metadata.attachmentId ?? attachmentIdFromUrl(url);
+        attachments.push({
+          id: `${message.id}:${index}`,
+          attachmentId,
+          url,
+          ...(metadata.filename ? { filename: metadata.filename } : {}),
+          ...(metadata.width && metadata.height
+            ? { width: metadata.width, height: metadata.height }
+            : {}),
+          ...(source.mimeType ? { mimeType: source.mimeType } : {}),
+          modality: attachmentModality(part.type, source.mimeType),
+        });
       });
-    });
-
-    if (attachments.length > 0) {
-      items.push({
-        kind: "attachments",
-        // `turnOf` reads the message id back off this by cutting at the last colon, which is why
-        // the suffix is a word rather than something that could be mistaken for one.
-        id: `${message.id}:attachments`,
-        attachments,
-        ...(createdAt ? { createdAt } : {}),
-      });
+      if (attachments.length > 0) {
+        items.push({
+          kind: "attachments",
+          id: `${message.id}:attachments`,
+          attachments,
+          ...(createdAt ? { createdAt } : {}),
+        });
+      }
+      if (text) {
+        items.push({
+          kind: "text",
+          id: message.id,
+          role: "user",
+          text,
+          ...(createdAt ? { createdAt } : {}),
+          ...(ownBranch ? { branch: ownBranch } : {}),
+        });
+      }
     }
+    cacheMessage(message, content, items, { ownBranch });
+    for (const item of items) output.push(item);
+  }
 
-    if (text) {
-      items.push({
-        kind: "text",
-        id: message.id,
-        role: "user",
-        text,
-        ...(createdAt ? { createdAt } : {}),
-        ...(branch ? { branch } : {}),
-      });
+  return output;
+}
+
+function sameToolContext(
+  a: ToolCallContext[] | null,
+  b: ToolCallContext[] | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      !left ||
+      !right ||
+      left.id !== right.id ||
+      left.name !== right.name ||
+      left.args !== right.args ||
+      left.rowId !== right.rowId ||
+      left.hasResult !== right.hasResult ||
+      left.result !== right.result
+    ) {
+      return false;
     }
-
-    return items;
-  });
+  }
+  return true;
 }
