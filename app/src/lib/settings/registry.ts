@@ -38,26 +38,30 @@ import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 /**
  * 设置的唯一登记表（DESIGN.md §97）：左栏导航和设置搜索都从这里来，加一页 / 一项只改这里。
  *
- * - 组（GROUPS）按常用程度排；组里的页也按常用程度排。
+ * - 组（GROUPS）是设置的上级分层：左栏按组折叠分层导航，搜索结果的面包屑也用它。
  * - 每一页有标题、一句话说明（左栏第二行）、同义词（中文 / 拼音首字母 / 英文）、以及页里能搜到的「项」。
  * - 项的 `find` 是页面上那一块的标题文字（区块标题、设置行标题、卡片标题），搜索跳过去时按它找到、滚进来、闪一下。
  * - 路由一个没改：旧地址照常能打开，导航只是换了分组和顺序。
  */
 export type SettingsGroupId =
   | "general"
+  | "me"
+  | "team"
   | "bots"
   | "connections"
   | "models"
   | "system";
 
-export type SettingsGroup = { id: SettingsGroupId; label: string | null };
+export type SettingsGroup = { id: SettingsGroupId; label: string };
 
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
-  { id: "general", label: null },
-  { id: "bots", label: "助手" },
-  { id: "connections", label: "连接" },
-  { id: "models", label: "模型" },
-  { id: "system", label: "系统" },
+  { id: "general", label: "我的" },
+  { id: "me", label: "账号与组织" },
+  { id: "bots", label: "助手与自动化" },
+  { id: "connections", label: "连接与集成" },
+  { id: "models", label: "模型与用量" },
+  { id: "system", label: "系统管理" },
+  { id: "team", label: "帮助与关于" },
 ];
 
 export type SettingsItemReveal = {
@@ -448,7 +452,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "updates",
-    group: "general",
+    group: "team",
     title: "版本与更新",
     sub: "客户端、服务端升级与诊断",
     icon: IconCloudDownload,
@@ -524,7 +528,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
 
   {
     id: "account",
-    group: "general",
+    group: "me",
     title: "账号与数据",
     sub: "导出或删除你的账号数据",
     icon: IconUserShield,
@@ -572,7 +576,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "organization",
-    group: "general",
+    group: "me",
     title: "组织与成员",
     sub: "成员、角色与邀请链接",
     icon: IconUsers,
@@ -620,7 +624,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "help",
-    group: "general",
+    group: "team",
     title: "帮助与关于",
     sub: "用户手册、反馈、条款与开源许可",
     icon: IconHelpCircle,
@@ -1226,7 +1230,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "notifications",
-    group: "connections",
+    group: "me",
     title: "通知",
     sub: "推送设备与入站规则",
     icon: IconBell,
@@ -1998,7 +2002,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "share",
-    group: "bots",
+    group: "me",
     title: "分享给朋友",
     sub: "邀请朋友加入，或分享机器人配置与部署方式",
     icon: IconUserPlus,
@@ -2160,29 +2164,6 @@ export function visibleGroups(
   })).filter((entry) => entry.pages.length > 0);
 }
 
-/** 左栏「常用」层的页面顺序；其余可见页收进「高级」折叠组。 */
-export const COMMON_SETTINGS_PAGE_IDS = [
-  "models",
-  "agent-providers",
-  "memory",
-  "skills",
-  "schedules",
-  "notifications",
-  "devices",
-  "connected-accounts",
-  "permissions",
-  "quota",
-  "updates",
-] as const;
-
-export type SettingsPageTier = "common" | "advanced";
-
-export function settingsPageTier(id: string): SettingsPageTier {
-  return (COMMON_SETTINGS_PAGE_IDS as readonly string[]).includes(id)
-    ? "common"
-    : "advanced";
-}
-
 /** 左栏用的分组：可见的页里去掉 `nav: false` 的，一项不剩的组不显示。 */
 export function navGroups(
   viewer: SettingsViewer,
@@ -2196,6 +2177,7 @@ export function navGroups(
 }
 
 export function groupLabel(id: SettingsGroupId): string | null {
+  if (id === "general") return null;
   return SETTINGS_GROUPS.find((group) => group.id === id)?.label ?? null;
 }
 

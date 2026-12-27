@@ -46,7 +46,6 @@ import {
   navGroups,
   SETTINGS_PAGES,
   type SettingsViewer,
-  settingsPageTier,
   visiblePages,
 } from "../src/lib/settings/registry";
 import { searchSettings } from "../src/lib/settings/search";
@@ -301,14 +300,26 @@ describe("share page plain language", () => {
 });
 
 describe("settings information architecture", () => {
-  test("layers common and advanced groups and merges low-frequency pages", () => {
+  test("groups nav entries under the seven top-level categories and merges low-frequency pages", () => {
     const viewer: SettingsViewer = {
       admin: false,
       extras: [],
       accountsUi: true,
     };
-    expect(settingsPageTier("models")).toBe("common");
-    expect(settingsPageTier("share")).toBe("advanced");
+    const groupIds = navGroups(viewer).map(({ group }) => group.id);
+    expect(groupIds).toEqual([
+      "general",
+      "me",
+      "bots",
+      "connections",
+      "models",
+      "team",
+    ]);
+    const adminGroupIds = navGroups({
+      ...viewer,
+      admin: true,
+    }).map(({ group }) => group.id);
+    expect(adminGroupIds).toContain("system");
     const navIds = navGroups(viewer).flatMap(({ pages }) =>
       pages.map((page) => page.id),
     );
@@ -359,8 +370,15 @@ describe("settings information architecture", () => {
     expect(
       await view.findByRole("navigation", { name: "设置分区" }),
     ).toBeTruthy();
-    expect(view.getByText("常用")).toBeTruthy();
-    expect(view.getByText("高级")).toBeTruthy();
+    for (const label of [
+      "账号与组织",
+      "助手与自动化",
+      "连接与集成",
+      "模型与用量",
+      "帮助与关于",
+    ]) {
+      expect(view.getAllByText(label).length).toBeGreaterThan(0);
+    }
   });
 });
 

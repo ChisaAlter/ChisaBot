@@ -117,15 +117,15 @@ afterAll(async () => {
 });
 
 describe("SETTINGS_PAGES and searchSettings consolidation", () => {
-  test("indexes /settings/notifications right after connected-accounts in connections group", () => {
+  test("indexes connected-accounts in connections group and notifications in me group", () => {
     const groups = navGroups(STANDARD_VIEWER);
     const connections = groups.find((g) => g.group.id === "connections");
     expect(connections).toBeDefined();
     const ids = connections?.pages.map((p) => p.id) ?? [];
-    const accountsIdx = ids.indexOf("connected-accounts");
-    const notificationsIdx = ids.indexOf("notifications");
-    expect(accountsIdx).toBeGreaterThanOrEqual(0);
-    expect(notificationsIdx).toBe(accountsIdx + 1);
+    expect(ids).toContain("connected-accounts");
+    const me = groups.find((g) => g.group.id === "me");
+    expect(me).toBeDefined();
+    expect(me?.pages.map((p) => p.id)).toContain("notifications");
   });
 
   test("returns valid hits for optics tuning, security audit, notifications, and webhooks", () => {

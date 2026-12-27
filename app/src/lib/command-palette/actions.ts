@@ -14,11 +14,6 @@ export type PaletteActionId =
   | "privacy-mask"
   | "back-to-chat"
   | "open-tasks"
-  | "open-schedules"
-  | "open-skills"
-  | "open-memory"
-  | "open-notifications"
-  | "open-connected-accounts";
 
 export type PaletteActionSpec = {
   id: PaletteActionId;
@@ -81,35 +76,5 @@ export const PALETTE_ACTIONS: readonly PaletteActionSpec[] = [
     titleKey: "commandPalette.action.openTasks.title",
     descriptionKey: "commandPalette.action.openTasks.description",
     keywords: ["任务", "任务中心", "tasks", "task center", "rwzx"],
-  },
-  {
-    id: "open-schedules",
-    titleKey: "commandPalette.action.openSchedules.title",
-    descriptionKey: "commandPalette.action.openSchedules.description",
-    keywords: ["定时", "提醒", "计划", "schedules", "cron", "dsrw"],
-  },
-  {
-    id: "open-skills",
-    titleKey: "commandPalette.action.openSkills.title",
-    descriptionKey: "commandPalette.action.openSkills.description",
-    keywords: ["技能", "skills", "jn"],
-  },
-  {
-    id: "open-memory",
-    titleKey: "commandPalette.action.openMemory.title",
-    descriptionKey: "commandPalette.action.openMemory.description",
-    keywords: ["记忆", "memory", "jy"],
-  },
-  {
-    id: "open-notifications",
-    titleKey: "commandPalette.action.openNotifications.title",
-    descriptionKey: "commandPalette.action.openNotifications.description",
-    keywords: ["通知", "推送", "webhook", "notifications", "tz"],
-  },
-  {
-    id: "open-connected-accounts",
-    titleKey: "commandPalette.action.openConnectedAccounts.title",
-    descriptionKey: "commandPalette.action.openConnectedAccounts.description",
-    keywords: ["账号", "连接", "日历", "邮箱", "accounts", "connected", "zhgl"],
   },
 ];
