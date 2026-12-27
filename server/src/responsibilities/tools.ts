@@ -5,10 +5,28 @@ import type { ResponsibilityEngine } from "./engine";
 import {
   ResponsibilityNotFoundError,
   ResponsibilityRefusedError,
+  type ResponsibilitySource,
   type ResponsibilityStore,
   responsibilityInputSchema,
   responsibilityPatchSchema,
 } from "./types";
+
+/**
+ * Only a person's own request may install or rewrite a standing order. A run started by an outside
+ * event (email, webhook, Slack, a schedule, a connector) sees untrusted text, so it may read its
+ * duties and report progress but cannot create, edit, pause, complete or queue one.
+ */
+const mayInstallDuty = (source: ResponsibilitySource | undefined) =>
+  source === undefined || source === "manual";
+
+const DUTY_MUTATION_TOOLS: ReadonlySet<string> = new Set([
+  "create_responsibility",
+  "update_responsibility",
+  "run_responsibility",
+  "pause_responsibility",
+  "resume_responsibility",
+  "complete_responsibility",
+]);
 
 /** Identities come from the signed run, never model arguments. */
 export function responsibilityTools(options: {
@@ -18,6 +36,8 @@ export function responsibilityTools(options: {
   agentId: string;
   channelId: string;
   responsibilityRunId?: string;
+  /** Where the run started. Defaults to person-driven, which may manage duties. */
+  source?: ResponsibilitySource;
 }): GrantedTool[] {
   const {
     store,
@@ -27,6 +47,7 @@ export function responsibilityTools(options: {
     channelId,
     responsibilityRunId,
   } = options;
+  const mutating = mayInstallDuty(options.source);
   const identity = z.object({ id: z.string().trim().min(1).max(128) });
   async function owned(id: string) {
     const goal = await store.get(ownerUserId, id);
@@ -97,6 +118,10 @@ export function responsibilityTools(options: {
         complete: z.boolean().optional(),
       }),
       async ({ id, summary, complete }) => {
+        if (!mutating && complete)
+          throw new ResponsibilityRefusedError(
+            "A run started by an outside event cannot complete a duty. Only the person can.",
+          );
         await owned(id);
         return store.recordProgress(
           ownerUserId,
@@ -140,5 +165,7 @@ export function responsibilityTools(options: {
       ),
     );
   }
-  return tools;
+  return mutating
+    ? tools
+    : tools.filter((tool) => !DUTY_MUTATION_TOOLS.has(tool.name));
 }

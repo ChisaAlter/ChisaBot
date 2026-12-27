@@ -284,6 +284,20 @@ export function createWakeUpStore(
   };
 }
 
+/**
+ * Who may set or cancel a follow-up. Only the person's own turn (or the follow-up's own wake turn,
+ * which may re-arm within the caps) can change them: a schedule firing, another Bot's handoff or
+ * any other event-driven run must not replace or cancel a return the Bot promised the person.
+ */
+export function mayManageFollowUps(initiator?: AuditInitiator): boolean {
+  if (!initiator || initiator.kind === "person") return true;
+  if (initiator.kind !== "routine") return false;
+  // The follow-up's own wake turn may re-arm within the caps; an IM message is a person talking.
+  return (
+    initiator.id.startsWith("follow-up:") || initiator.id.startsWith("im:")
+  );
+}
+
 /** The Bot's own tools for this, bound to the person and the Bot of the run that is offered them. */
 export function wakeUpTools(options: {
   store: WakeUpStore;
@@ -294,6 +308,12 @@ export function wakeUpTools(options: {
 }): GrantedTool[] {
   const { store, ownerUserId, agentId, initiator } = options;
   const now = options.now ?? (() => new Date());
+  const assertMayManage = () => {
+    if (!mayManageFollowUps(initiator))
+      throw new WakeUpRefusedError(
+        "延时唤醒只能在用户本人的对话里设置或取消；外部事件、定时任务和其他机器人的回合不能改动它。",
+      );
+  };
   function tool<T>(
     name: string,
     description: string,
@@ -327,6 +347,7 @@ export function wakeUpTools(options: {
       `给自己排一个延时唤醒（1 分钟到 7 天内），到点自动醒来继续处理未完成的事。仅在用户明确约定后续复查或当前流程（例如构建/部署等待结果、截止前核实）确实需要跟进时调用；平常不要擅自高频重排。传 reason（给用户看的跟进原因）、instruction（醒来时要执行的具体检查动作）以及 in_minutes 或 ISO-8601 时间 at。同一时间最多保留 ${WAKE_UP_MAX_PENDING} 个待触发跟进。周期性日常提醒或巡检请用 schedule_create。`,
       scheduleSchema,
       async (value) => {
+        assertMayManage();
         const dueAt =
           value.at !== undefined
             ? new Date(value.at)
@@ -362,6 +383,7 @@ export function wakeUpTools(options: {
       "Cancel a follow-up you scheduled that has not started yet.",
       z.strictObject({ id: z.string().min(1).max(400) }),
       async ({ id }) => {
+        assertMayManage();
         if (await store.cancel(ownerUserId, agentId, id, initiator))
           return { cancelled: true };
         // schedule_follow_up 回的 id 形如 `wake:["user","agent"]:<uuid>`，模型常常只抄最后的 uuid
