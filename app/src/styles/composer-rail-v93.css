@@ -831,7 +831,7 @@ html[data-canvas="wallpaper"]
 }
 
 /* 输入框外框：单行 48px/r24 同心圆角 Pill ⇄ 多行/引用/附件/展开 20px 圆角卡（15px + 1px 边框 = 16px 光学齐平）；
-   聚焦时保持静息位置，以轻微底色变化提示焦点，不触发整框位移或投影闪烁 */
+   聚焦时保持静息位置与底色，以阴影上浮（悬浮高程）提示焦点，不触发整框位移或底色变暗 */
 html .a-monolith .glass-composer {
   position: relative;
   border-radius: 24px;
@@ -840,7 +840,9 @@ html .a-monolith .glass-composer {
   border: 1px solid var(--line);
   box-shadow: var(--shadow-1), 0 5px 24px rgb(var(--surface-edge-rgb) / 0.08);
   --surface-blur: none;
-  transition: border-radius 220ms var(--ease-out);
+  transition:
+    border-radius 220ms var(--ease-out),
+    box-shadow 180ms var(--ease-out);
 }
 
 html .a-monolith .glass-composer.glass-composer-pill {
@@ -850,8 +852,10 @@ html .a-monolith .glass-composer.glass-composer-pill {
   --surface-blur: var(--filter-pill);
 }
 
+/* 聚焦反馈：纯白/深色底不变，仅阴影上浮（Rule 24 窄豁免：上浮投影非光晕 ring，见 DESIGN.md §9） */
 html .a-monolith .glass-composer:focus-within:not([data-drag-over="true"]) {
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface-solid-elevated));
+  background: var(--surface-solid-elevated);
+  box-shadow: var(--shadow-2);
 }
 
 /* DeepSeek 0.5px 发丝边保底 */
@@ -950,7 +954,7 @@ html[data-theme="deepseek"] .a-monolith .glass-composer {
   flex-shrink: 1;
 }
 
-.glass-composer :is(.composer-tools-toggle, .composer-workspace) {
+.glass-composer .composer-workspace {
   display: inline-flex;
   align-items: center;
   min-width: 0;
@@ -967,16 +971,11 @@ html[data-theme="deepseek"] .a-monolith .glass-composer {
   white-space: nowrap;
 }
 
-.glass-composer :is(.composer-tools-toggle, .composer-workspace):hover {
+.glass-composer .composer-workspace:hover {
   background: var(--hover-wash);
 }
 
-.glass-composer .composer-tools-toggle[aria-expanded="true"] {
-  background: var(--chat-hover);
-  color: var(--ink-1);
-}
-
-.glass-composer :is(.composer-tools-toggle, .composer-workspace) svg { flex: none; }
+.glass-composer .composer-workspace svg { flex: none; }
 
 /* 输入框无框图标钮（悬停才浮现极轻水晶底，克制不喧宾） */
 .a-monolith .glass-composer .glass-composer-icon {
@@ -1240,10 +1239,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     .glass-composer-toolbar
     .glass-composer-icon.cmp-attach-btn {
     width: 44px;
-    height: 44px;
-  }
-
-  .a-monolith .glass-composer .glass-composer-toolbar .composer-tools-toggle {
     height: 44px;
   }
 
@@ -3398,10 +3393,12 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
     0 8px 30px light-dark(#252c400c, #0002);
 }
 
+/* 光标高随行盒走：15px 字配 22px 行盒时 caret（19px）上下各探出字形约 2px；
+   收紧到 1.2（18px）让 caret 顶部对齐全字形、占位与输入文字严格同位 */
 .a-monolith .chat-composer-box .glass-composer :is(.prompt-area-editor, .prompt-area-placeholder) {
   padding: 0 6px;
   font-size: 15px;
-  line-height: 22px;
+  line-height: 18px;
 }
 
 .a-monolith .chat-composer-box .glass-composer .prompt-area-placeholder {
@@ -3428,16 +3425,6 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   height: 19px;
 }
 
-.chat-composer-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 6px 0;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--chat-edge);
-}
-
 .a-monolith .chat-composer-box .glass-composer .glass-composer-send[data-testid="composer-send"] {
   width: 32px;
   height: 32px;
@@ -3462,13 +3449,11 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
 
 @container (max-width: 420px) {
   .glass-composer .composer-workspace { max-width: 94px; }
-  .glass-composer .composer-tools-toggle > span { display: none; }
-  .glass-composer .composer-tools-toggle { width: 44px; padding: 0; justify-content: center; }
 }
 
 @container (max-width: 380px) {
   .glass-composer .composer-workspace > span { display: none; }
-  .glass-composer :is(.composer-tools-toggle, .composer-workspace) { padding: 0 6px; }
+  .glass-composer .composer-workspace { padding: 0 6px; }
 }
 
 /* 页内和浮层共用色板，跟随当前外观模式。 */

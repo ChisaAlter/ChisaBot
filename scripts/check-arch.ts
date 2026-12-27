@@ -4470,6 +4470,26 @@ function isAllowedFocusBoxShadowSuppression(val: string): boolean {
   return normalized === "none" || ZERO_BOX_SHADOW_RE.test(normalized);
 }
 
+/* Rule 24 窄豁免：仅 .glass-composer 的聚焦上浮投影（elevation drop shadow）。
+ * 规则意图是禁光晕式 focus-ring（`0 0 0 Npx color`，零偏移圆环描边），
+ * 而带正 Y 偏移/负 spread 的上浮投影是悬浮高程，不是 ring：
+ * 用户 2026-12-11（commit 1f0571ff）与 2026-12-27 两次明确要求 composer 聚焦悬浮阴影。
+ * ring 模式、其他选择器的 focus 阴影、focus 边框仍一律禁止。 */
+const GLASS_COMPOSER_FOCUS_RE = /\.glass-composer\b/;
+/* 光晕 ring 层：x/y 偏移皆零（`0 0 …` 或 `inset 0 0 …` 开头的阴影层），
+ * 正是 Rule 24 要禁的 focus-ring 形态；带非零偏移的上浮投影不匹配。 */
+const FOCUS_RING_LAYER_RE = /(?:^|,)\s*(?:inset\s+)?0(?:px)?\s+0(?:px)?(?:\s|,|$)/;
+
+function isAllowedComposerElevationShadow(
+  focusLabel: string,
+  val: string,
+): boolean {
+  if (!GLASS_COMPOSER_FOCUS_RE.test(focusLabel)) return false;
+  const normalized = val.replace(/\s+/g, " ").trim().toLowerCase();
+  if (normalized === "none" || normalized.length === 0) return false;
+  return !FOCUS_RING_LAYER_RE.test(normalized);
+}
+
 function isAllowedFocusBorderSuppression(prop: string, val: string): boolean {
   const normalized = val.replace(/\s+/g, " ").trim().toLowerCase();
   if (FOCUS_BORDER_COLOR_PROPS.has(prop)) {
@@ -4553,7 +4573,10 @@ function walkCssFocusViolations(
             });
           }
         } else if (prop === "box-shadow") {
-          if (!isAllowedFocusBoxShadowSuppression(rawVal)) {
+          if (
+            !isAllowedFocusBoxShadowSuppression(rawVal) &&
+            !isAllowedComposerElevationShadow(activeFocusLabel, rawVal)
+          ) {
             found.push({
               rule: "Rule 24 (no-focus-border)",
               file: rel,
