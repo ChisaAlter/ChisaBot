@@ -64,13 +64,25 @@ export function markdownToPlain(text: string): string {
   return out.trim();
 }
 
-/** 重连等待：1s、2s、4s… 最多 60s，加一点随机抖动。attempt 从 0 开始。 */
+/**
+ * 重连等待：1s、2s、4s… 最多 60s，加一点随机抖动。attempt 从 0 开始。
+ *
+ * NaN / Infinity 防护（DS-Bot #4495 同族坑位）：attempt 或 random() 返回非有限数时，
+ * 不加防护的 `2 ** attempt` / 乘法会得到 NaN 或 Infinity——NaN 进 setTimeout 按 1ms 执行
+ * 变成重连风暴（打爆对端 + 刷爆日志），Infinity 等于永远不再重连。这里把两个输入都钳回
+ * 有限范围，保证返回值永远是 [800, 60000] 区间内的有限正数。
+ */
 export function backoffMs(
   attempt: number,
   random: () => number = Math.random,
 ): number {
-  const base = Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6));
-  return Math.round(base * (0.8 + random() * 0.4));
+  const safeAttempt =
+    Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  const exponent = Math.min(Math.max(safeAttempt, 0), 6);
+  const base = Math.min(60_000, 1000 * 2 ** exponent);
+  const raw = random();
+  const jitter = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 1) : 0.5;
+  return Math.min(60_000, Math.round(base * (0.8 + jitter * 0.4)));
 }
 
 /** 把任意错误变成一行中文能读的字。 */

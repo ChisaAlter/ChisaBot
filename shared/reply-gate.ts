@@ -136,7 +136,8 @@ const EMPTY_PROMISE_RE = new RegExp(
 const NON_PROMISE_BLOCKERS_RE =
   /(?:没有权限|无权限|无法(?:访问|执行|操作|连接|打开)|做不到|不支持|未连接|已取消|已停止|需要.{0,8}(?:批准|确认|授权|登录)|请先.{0,8}(?:登录|连接|授权|配置)|(?:已(?:经)?|刚才|刚刚).{0,6}(?:查|搜|看|改|写|运行|完成)|(?:查到|找到|看到|结果显示))/;
 
-const CONCRETE_DELIVERABLE_RE = /(?:https?:\/\/|```|\n\s*[-*]\s+|\n\s*\d+\.\s+|\|[^|\n]+\|)/;
+const CONCRETE_DELIVERABLE_RE =
+  /(?:https?:\/\/|```|\n\s*[-*]\s+|\n\s*\d+\.\s+|\|[^|\n]+\|)/;
 
 /**
  * 严格解析静默控制值（仅匹配整段完整控制值，正文引用或代码块内一律返回 `null`）。
@@ -161,6 +162,83 @@ export function parseSilentControlToken(
   if (ZH_SILENT_RE.test(trimmed)) {
     return { kind: "zh_silent", token: trimmed };
   }
+  return null;
+}
+
+/** 小模型把 silent 写成文本时的整段包装形态（OpenBot #40124 同族，只借思路不复制代码）。 */
+const WRAPPED_CODE_FENCE_RE = /^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n?\s*```$/;
+const FAKE_EXECUTE_CALL_RE =
+  /^execute\(\s*\{?\s*["']?code["']?\s*:\s*["'`]([\s\S]*?)["'`]\s*\}?\s*\)\s*;?$/i;
+
+/**
+ * 宽容解析静默控制值：在 {@link parseSilentControlToken} 严格整段匹配之外，识别小模型把
+ * 「无更新」写成文本的三种整段包装形态（OpenBot #40124 的同族坑位，只借思路不复制代码）。
+ * shared/schedules.ts 的 `isSilentScheduleReply` 是同一份逻辑的另一份实现
+ * （reply-gate 依赖 schedules 的 SCHEDULE_SILENT_MARKER，反向 import 会成环），
+ * 判据变化必须两边同步——server/tests/routine-silent-wrapped-text.test.ts 锁住两边行为一致：
+ *
+ *  1. 整段是一个 code fence，fence 内 trim 后是纯净控制值（```` ```\n⟦chisabot:silent⟧\n``` ````）；
+ *  2. 整段是假工具调用文本 `execute({code: "…"})`，字符串内容 trim 后是纯净控制值；
+ *  3. 整段是一个 JSON 对象，存在 `"action"|"status"|"result"|"reply"` 键，其值 trim 后是纯净控制值，
+ *     或值为 `"silent"` / `"no_update"` / `"nothing_new"` 语义词。
+ *
+ * 判定纪律与 OpenBot 相同：这些形态一律不执行其中任何代码、只把语义读出来；判定要求「整段」——
+ * 控制值之外还写着别的话（解释、汇报、引用）不算静默，仍按正文发布，因为模型显然有话要说，
+ * 按静默吞掉会让用户永远看不到那句解释。这是与严格版唯一的差别：严格版用于「这段话能不能
+ * 原样公开」的流式暂存判定，宽容版只用于回合终局的语义裁决。
+ */
+export function extractSilentControlToken(
+  text: string,
+): { kind: SilentControlKind; token: string } | null {
+  const strict = parseSilentControlToken(text);
+  if (strict) return strict;
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 2000) return null;
+
+  // 形态 1：整段为一个 code fence。
+  const fenceMatch = WRAPPED_CODE_FENCE_RE.exec(trimmed);
+  if (fenceMatch) {
+    const inner = parseSilentControlToken(fenceMatch[1] ?? "");
+    if (inner) return inner;
+  }
+
+  // 形态 2：假工具调用 execute({code: "…"})。
+  const executeMatch = FAKE_EXECUTE_CALL_RE.exec(trimmed);
+  if (executeMatch) {
+    const inner = parseSilentControlToken(executeMatch[1] ?? "");
+    if (inner) return inner;
+  }
+
+  // 形态 3：整段 JSON 对象。只认单键对象——多出来的键就是「还有别的话」（解释/note/正文），
+  // 与整段判定的纪律一致，按正文发布而不是吞掉。
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed)
+      ) {
+        const record = parsed as Record<string, unknown>;
+        if (Object.keys(record).length === 1) {
+          for (const key of ["action", "status", "result", "reply"]) {
+            const value = record[key];
+            if (typeof value !== "string") continue;
+            const inner = parseSilentControlToken(value);
+            if (inner) return inner;
+            if (
+              /^(?:silent|no_update|nothing_new|no-update)$/i.test(value.trim())
+            ) {
+              return { kind: "chisabot_silent", token: value.trim() };
+            }
+          }
+        }
+      }
+    } catch {
+      /* ignore: 不是合法 JSON 则不是形态 3 */
+    }
+  }
+
   return null;
 }
 
@@ -255,7 +333,7 @@ export function evaluateReplyGate(
     };
   }
 
-  const silentToken = parseSilentControlToken(input.candidateText);
+  const silentToken = extractSilentControlToken(input.candidateText);
   if (silentToken) {
     if (input.hasToolErrors) {
       return {

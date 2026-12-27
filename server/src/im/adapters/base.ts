@@ -45,7 +45,9 @@ export abstract class LoopAdapter implements ImAdapter {
     this.stopped = true;
     try {
       this.socket?.close(1000, "stop");
-    } catch { /* ignore: socket already closed */ }
+    } catch {
+      /* ignore: socket already closed */
+    }
     this.socket = null;
     this.onStop();
     this.wake?.();
@@ -159,6 +161,14 @@ export abstract class LoopAdapter implements ImAdapter {
   /**
    * 打开一个 WebSocket，返回一个在它关闭时结束的 Promise。握手 20 秒没完成算失败。
    * `onOpen` / `onMessage` 里抛的错会关掉连接、让 Promise 失败。
+   *
+   * 应用层活性看门狗（DS-Bot #4495 同族坑位）：传输层 ping/pong（guarded-socket liveness）只能证明
+   * TCP 对端进程活着，证明不了对端的应用层还在正常工作——协议端事件循环卡死、应用层逻辑挂起时，
+   * WS 库照样自动回 pong，连接看起来「活着」但事件永远不再到达。这里监听下行帧：连接开着、平台
+   * 没有自己的下行心跳或事件、超过 {@link silenceTimeoutMs}（默认 15 分钟）一帧都没来时主动断开
+   * 重连。有协议自带下行心跳的平台（Discord op11 / 飞书 pong / 企微 pong / Slack 持续的事件流）
+   * 永远不会触发；真正静默的平台（OneBot、微信这类无应用层下行心跳的）15 分钟无消息重连一次，
+   * 代价是几秒断线，收益是僵尸连接最坏 15 分钟自愈而不是挂几天丢光消息。
    */
   protected openSocket(
     url: string,
@@ -167,14 +177,27 @@ export abstract class LoopAdapter implements ImAdapter {
       onMessage: (data: unknown, socket: WsLike) => void | Promise<void>;
       binary?: boolean;
       headers?: Record<string, string>;
+      /** 覆盖应用层静默判定阈值（毫秒）；传 0 或 Infinity 关闭看门狗。NaN 等非有限值回退默认。 */
+      silenceTimeoutMs?: number;
     },
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
+      let silenceWatch: ReturnType<typeof setInterval> | null = null;
+      let lastInboundAt = Date.now();
+      const silenceTimeoutMs = Number.isFinite(handlers.silenceTimeoutMs)
+        ? Number(handlers.silenceTimeoutMs)
+        : handlers.silenceTimeoutMs === Infinity
+          ? 0
+          : 15 * 60_000;
       const finish = (error?: unknown) => {
         if (settled) return;
         settled = true;
         clearTimeout(handshake);
+        if (silenceWatch) {
+          clearInterval(silenceWatch);
+          silenceWatch = null;
+        }
         if (error) reject(error);
         else resolve();
       };
@@ -193,20 +216,51 @@ export abstract class LoopAdapter implements ImAdapter {
       const handshake = setTimeout(() => {
         try {
           socket.close();
-        } catch { /* ignore: socket already closed */ }
+        } catch {
+          /* ignore: socket already closed */
+        }
         finish(new Error("连接超时（20 秒没有握手成功）"));
       }, 20_000);
       const fail = (error: unknown) => {
         try {
           socket.close(4000, "error");
-        } catch { /* ignore: socket already closed */ }
+        } catch {
+          /* ignore: socket already closed */
+        }
         finish(error);
       };
       socket.onopen = () => {
         clearTimeout(handshake);
+        if (silenceTimeoutMs > 0) {
+          lastInboundAt = Date.now();
+          // 检查间隔取阈值的 1/3（夹 [1s, 60s]）：阈值 15 分钟的生产配置每 60 秒看一次，
+          // 测试用小阈值也能在 3 倍阈值内触发。间隔短于阈值不会误报——判定读的是 lastInboundAt。
+          const intervalMs = Math.min(
+            60_000,
+            Math.max(1_000, Math.floor(silenceTimeoutMs / 3)),
+          );
+          silenceWatch = setInterval(() => {
+            if (this.stopped || socket.readyState !== 1) return;
+            const silentFor = Date.now() - lastInboundAt;
+            if (silentFor > silenceTimeoutMs) {
+              this.ctx.log(
+                "warn",
+                `连接 ${Math.round(silentFor / 60_000)} 分钟没有任何下行帧，按僵尸连接断开重连`,
+              );
+              try {
+                socket.close(4000, "silence watchdog");
+              } catch {
+                /* ignore: socket already closed */
+              }
+              finish(new Error("连接长时间没有下行数据（疑似僵尸连接）"));
+            }
+          }, intervalMs);
+          silenceWatch.unref?.();
+        }
         Promise.resolve(handlers.onOpen?.(socket)).catch(fail);
       };
       socket.onmessage = (event) => {
+        lastInboundAt = Date.now();
         Promise.resolve(handlers.onMessage(event.data, socket)).catch(
           (error) => {
             this.ctx.log("warn", `处理平台消息出错：${errorText(error)}`);

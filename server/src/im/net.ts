@@ -31,4 +31,11 @@ export const imGuardedWs: WsFactory = (url, options): WsLike =>
     ...(options?.headers ? { headers: options.headers } : {}),
     ...(options?.allowPrivate ? { allowPrivate: true } : {}),
     handshakeTimeoutMs: 20_000,
+    /**
+     * 传输层活性（DS-Bot #4495 同族坑位）：IM 长连接经常几个小时没有下行流量（深夜没人发消息），
+     * TCP 半开 / NAT 静默丢映射的僵尸连接不会发 close 也不报 error——没有协议级 ping 的话
+     * 连接状态显示「已连接」但入站消息全丢。30 秒一个 ping、90 秒无任何入站帧判死重连。
+     * 平台自己的应用层心跳（Discord op1 / 飞书 ping / 企微 ping）在此之上照常跑，互不替代。
+     */
+    liveness: { pingIntervalMs: 30_000, timeoutMs: 90_000 },
   });

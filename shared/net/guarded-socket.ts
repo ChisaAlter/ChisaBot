@@ -69,6 +69,21 @@ export type GuardedSocketOptions = {
    * 用户 / 模型给的地址永远不传这个。
    */
   allowPrivate?: boolean;
+  /**
+   * 传输层活性（ping/pong 保活 + 僵尸连接检测）。不配 = 关闭（保持旧行为）。
+   *
+   * TCP 半开连接（对端死机、NAT 映射过期、中间 box 静默丢包）不会发 close 帧也不会触发 error，
+   * 应用层又可能长时间没有下行流量（Slack Socket Mode / OneBot 在夜里几个小时没消息很正常）——
+   * 没有传输层 ping 的话这种「僵尸连接」可以挂几天不被发现，期间所有入站消息全丢。
+   * 开启后每 pingIntervalMs 发一个协议级 ping 帧；任何入站帧（数据 / pong / ping / close）都算活性证据，
+   * 超过 timeoutMs 没有任何入站帧就按 1006 断开，交给上层重连循环。
+   */
+  liveness?: {
+    /** 发协议级 ping 的间隔（毫秒），必须 > 0 的有限数，否则按默认 60 秒。 */
+    pingIntervalMs?: number;
+    /** 没有收到任何入站帧多久判定为僵尸连接（毫秒），必须大于 pingIntervalMs；非法值按间隔的 2.5 倍。 */
+    timeoutMs?: number;
+  };
 };
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -329,6 +344,8 @@ class PinnedSocket implements GuardedSocketLike {
   private closedEmitted = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closeWait: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private lastInboundAt = 0;
 
   constructor(
     raw: string,
@@ -339,6 +356,49 @@ class PinnedSocket implements GuardedSocketLike {
 
   private get maxFrameBytes() {
     return this.options.maxFrameBytes ?? 32 * 1024 * 1024;
+  }
+
+  /** 传输层活性参数归一化：NaN / Infinity / 非正数一律回退默认，绝不进 setInterval（retry NaN/Infinity 防护同族）。 */
+  private livenessConfig(): { intervalMs: number; timeoutMs: number } | null {
+    const raw = this.options.liveness;
+    if (!raw) return null;
+    const intervalMs =
+      Number.isFinite(raw.pingIntervalMs) && Number(raw.pingIntervalMs) > 0
+        ? Number(raw.pingIntervalMs)
+        : 60_000;
+    const timeoutMs =
+      Number.isFinite(raw.timeoutMs) && Number(raw.timeoutMs) > intervalMs
+        ? Number(raw.timeoutMs)
+        : Math.ceil(intervalMs * 2.5);
+    return { intervalMs, timeoutMs };
+  }
+
+  private startLiveness() {
+    const config = this.livenessConfig();
+    if (!config) return;
+    this.lastInboundAt = Date.now();
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (this.readyState !== 1 || !this.stream) return;
+      if (Date.now() - this.lastInboundAt > config.timeoutMs) {
+        // 僵尸连接：入站帧断流超过 timeoutMs，按异常断开（1006），交给上层重连。
+        this.emitClose(1006, "liveness timeout");
+        return;
+      }
+      try {
+        this.stream.write(encodeFrame(0x9, Buffer.alloc(0)));
+      } catch {
+        /* ignore: ping failure surfaces through close/error */
+      }
+    }, config.intervalMs);
+    this.pingTimer.unref?.();
+  }
+
+  private stopLiveness() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
   }
 
   private async connect(raw: string) {
@@ -423,6 +483,7 @@ class PinnedSocket implements GuardedSocketLike {
           this.timer = null;
         }
         this.onopen?.({});
+        this.startLiveness();
         this.pump();
         return;
       }
@@ -488,6 +549,7 @@ class PinnedSocket implements GuardedSocketLike {
   }
 
   private frame(fin: boolean, opcode: number, payload: Buffer) {
+    this.lastInboundAt = Date.now();
     switch (opcode) {
       case 0x8: {
         const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
@@ -497,7 +559,9 @@ class PinnedSocket implements GuardedSocketLike {
           this.closeSent = true;
           try {
             this.stream.write(encodeFrame(0x8, payload));
-          } catch { /* ignore: socket may already be closed */ }
+          } catch {
+            /* ignore: socket may already be closed */
+          }
         }
         this.stream?.destroy();
         this.emitClose(code === 1005 ? 1006 : code, reason);
@@ -506,7 +570,9 @@ class PinnedSocket implements GuardedSocketLike {
       case 0x9: {
         try {
           this.stream?.write(encodeFrame(0xa, payload));
-        } catch { /* ignore: socket may already be closed */ }
+        } catch {
+          /* ignore: socket may already be closed */
+        }
         return;
       }
       case 0xa:
@@ -576,6 +642,7 @@ class PinnedSocket implements GuardedSocketLike {
       clearTimeout(this.closeWait);
       this.closeWait = null;
     }
+    this.stopLiveness();
     const stream = this.stream;
     this.stream = null;
     this.buffer = Buffer.alloc(0);
@@ -602,7 +669,9 @@ class PinnedSocket implements GuardedSocketLike {
         : Buffer.from(data);
     try {
       this.stream.write(encodeFrame(isText ? 0x1 : 0x2, payload));
-    } catch { /* ignore: socket may already be closed */ }
+    } catch {
+      /* ignore: socket may already be closed */
+    }
   }
 
   close(code = 1000, reason = ""): void {
@@ -617,7 +686,9 @@ class PinnedSocket implements GuardedSocketLike {
       reasonBytes.copy(payload, 2);
       try {
         this.stream?.write(encodeFrame(0x8, payload));
-      } catch { /* ignore: socket may already be closed */ }
+      } catch {
+        /* ignore: socket may already be closed */
+      }
       // 对方 1 秒内不回 close 帧就直接断开。
       this.closeWait = setTimeout(() => this.emitClose(1000), 1000);
       return;

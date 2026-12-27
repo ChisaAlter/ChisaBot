@@ -245,8 +245,15 @@ export type ChannelStore = {
   /**
    * True when this call deleted the channel; false when it was already deleted. A repeat is a
    * no-op, so it announces nothing and its route records nothing.
+   *
+   * 返回 `{ threadId }`（删除那一刻映射到的本地 thread）：删除后 `get` 按 deletedAt 过滤已经
+   * 读不到频道，而收尾（停止进行中回合、取消挂载例程）必须拿到 threadId 才能做——所以删除
+   * 成功时把它带出来。已有的存根实现可以仍返回 boolean，路由按旧行为退化（不做收尾）。
    */
-  softDelete(actor: AgentActor, channelId: string): Promise<boolean>;
+  softDelete(
+    actor: AgentActor,
+    channelId: string,
+  ): Promise<boolean | { threadId: string | null }>;
   /**
    * 条件删除（A1 草稿）：只在它仍是空草稿时软删，见 `drafts.ts` 的 `deleteEmptyDraft`。不是成员 →
    * ChannelNotFoundError。不审计、不通知。可选：测试替身不用实现（路由当作 409）。
@@ -816,13 +823,23 @@ export function createChannelStore(
       return await database.transaction(
         async (transaction) => {
           const [row] = await transaction
-            .select({ packageId: channels.packageId })
+            .select({
+              packageId: channels.packageId,
+              threadId: chisabotChannelMappings.threadId,
+            })
             .from(channels)
             .innerJoin(
               channelMemberships,
               and(
                 eq(channelMemberships.channelId, channels.id),
                 eq(channelMemberships.userId, actor.id),
+              ),
+            )
+            .leftJoin(
+              chisabotChannelMappings,
+              and(
+                eq(chisabotChannelMappings.channelId, channels.id),
+                eq(chisabotChannelMappings.userId, actor.id),
               ),
             )
             .where(eq(channels.id, channelId));
@@ -872,7 +889,9 @@ export function createChannelStore(
           await transaction.execute(
             sql`select pg_notify(${CHANNEL_ACTIVITY_TOPIC}, ${JSON.stringify(event)})`,
           );
-          return true;
+          // 把删除那一刻映射的 thread 带出来：删除后 get 按 deletedAt 过滤读不到频道，
+          // 收尾（停止进行中回合、取消挂载例程）需要这个 threadId。
+          return { threadId: row.threadId ?? null };
         },
         { isolationLevel: "read committed" },
       );
@@ -1206,6 +1225,19 @@ export function createChannelRoutes(
   primaryAgentResolver?: {
     resolveForChannelCreation: (actor: AgentActor) => Promise<{ id: string }>;
   },
+  /**
+   * 频道生命周期收尾（D11 / OpenBot #39691 同族：线程关闭时停止后台工作）。
+   * 不给则退回旧行为（只盖 deletedAt，后台回合与例程不动）——测试替身不需要实现。
+   */
+  lifecycle?: {
+    /** 停止这个 thread 正在进行中的回合；不出错约定（内部吞掉失败）。 */
+    stopActiveTurn?: (threadId: string) => Promise<void>;
+    /** 取消挂在这些 thread 上的网页例程，返回取消条数。 */
+    cancelSchedules?: (
+      ownerUserId: string,
+      threadIds: string[],
+    ) => Promise<number>;
+  },
 ) {
   const routes = new Hono<{ Variables: AppVariables }>();
   const channelBodyLimit = bodyLimit({
@@ -1281,7 +1313,10 @@ export function createChannelRoutes(
               (payload) => ws.send(payload),
               deviceId,
               (reason, disconnectKind) => {
-                const closeFrame = liveDisconnectWsClose(reason, disconnectKind);
+                const closeFrame = liveDisconnectWsClose(
+                  reason,
+                  disconnectKind,
+                );
                 ws.close(closeFrame.code, closeFrame.reason);
               },
             );
@@ -1391,7 +1426,11 @@ export function createChannelRoutes(
     if (!toRes.ok) return toRes;
     if (toRes.value) filters.to = toRes.value;
 
-    if (filters.from && filters.to && filters.from.getTime() > filters.to.getTime()) {
+    if (
+      filters.from &&
+      filters.to &&
+      filters.from.getTime() > filters.to.getTime()
+    ) {
       return { ok: false, error: "from must be earlier than or equal to to." };
     }
 
@@ -1670,7 +1709,26 @@ export function createChannelRoutes(
       try {
         const deleted = await store.softDelete(context.var.actor, channelId);
         // A repeat is still 204, but it deleted nothing, and the trail records acts, not attempts.
-        if (deleted !== false) await recordDeleted(context, channelId);
+        if (deleted !== false) {
+          await recordDeleted(context, channelId);
+          /*
+           * D11 / OpenBot #39691 同族收尾：频道藏起来之后，正在进行中的回合与挂在它 thread 上的
+           * 例程不应继续——否则回合照跑照计费、例程照到点发进一段没人看得到的对话（删除前与单聊
+           * 线程删除的生命周期处理不对称：那条路径 409 强制先停后删 + 取消例程，频道软删什么都不做）。
+           * 全部是 best-effort：频道已经藏起来了，收尾失败不值得向用户报错。
+           * 旧存根返回 true（无 threadId）时退化为不做收尾，与改前行为一致。
+           */
+          const threadId =
+            typeof deleted === "object" && deleted !== null
+              ? deleted.threadId
+              : null;
+          if (lifecycle && threadId) {
+            await lifecycle.stopActiveTurn?.(threadId).catch(() => {});
+            await lifecycle
+              .cancelSchedules?.(context.var.actor.id, [threadId])
+              .catch(() => {});
+          }
+        }
         return context.body(null, 204);
       } catch (error) {
         return mapStoreError(context, error);
@@ -1718,7 +1776,10 @@ export function createChannelRoutes(
     }
     const rawFormat = (context.req.query("format") ?? "md").toLowerCase();
     if (rawFormat !== "md" && rawFormat !== "json") {
-      return context.json({ error: "不支持的导出格式，仅支持 md 或 json。" }, 400);
+      return context.json(
+        { error: "不支持的导出格式，仅支持 md 或 json。" },
+        400,
+      );
     }
     const rawTimestamps = context.req.query("timestamps");
     const includeTimestamps =
@@ -1853,7 +1914,10 @@ export function createChannelRoutes(
       const channelId = context.req.param("channelId");
       const shareId = context.req.param("shareId");
       if (!channelId.trim() || !shareId.trim()) {
-        return context.json({ error: "Channel id and share id are required." }, 400);
+        return context.json(
+          { error: "Channel id and share id are required." },
+          400,
+        );
       }
       if (!database) {
         return context.json({ error: "分享服务暂时不可用。" }, 503);
