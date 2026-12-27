@@ -42,6 +42,7 @@ import {
 } from "../agents/reply-gate";
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
+import { isToolFailureContent } from "../computer/headless-tools";
 import {
   assertConversationAdmissionOpenAsync,
   conversationAdmissionClosedAsync,
@@ -204,6 +205,43 @@ export function toolFailureMessages(result: {
     messages.push(`本次有 ${incomplete} 个工具调用没有结果，计划没有执行完。`);
   }
   return messages;
+}
+
+/**
+ * 恢复路径从持久化的对话消息里还原工具失败证据。
+ *
+ * 正常路径从运行器的结构化结果拿 toolFailures；恢复路径只剩 durable turn 的消息，
+ * 但工具失败标记与「调用了却没有结果」的未完成调用在同一份 messages 里，判据与
+ * run-turn 收集工具失败时相同（isToolFailureContent + 调用/结果配对）。
+ */
+export function toolFailureMessagesFromTurnMessages(
+  messages: readonly Message[] | undefined,
+): string[] {
+  const failures: string[] = [];
+  const called = new Set<string>();
+  const answered = new Set<string>();
+  for (const message of messages ?? []) {
+    const entry = message as Message & {
+      toolCalls?: { id?: string }[];
+      toolCallId?: string;
+      content?: unknown;
+    };
+    for (const call of entry.toolCalls ?? []) {
+      if (call.id) called.add(call.id);
+    }
+    if (entry.role !== "tool") continue;
+    if (entry.toolCallId) answered.add(entry.toolCallId);
+    if (!isToolFailureContent(entry.content)) continue;
+    failures.push(
+      typeof entry.content === "string"
+        ? entry.content.slice(0, 500)
+        : JSON.stringify(entry.content).slice(0, 500),
+    );
+  }
+  const incomplete = [...called].filter((id) => !answered.has(id)).length;
+  if (incomplete > 0)
+    failures.push(`本次有 ${incomplete} 个工具调用没有结果，计划没有执行完。`);
+  return failures;
 }
 
 type Row = {
@@ -2308,6 +2346,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           isOwnerPrivate: true,
         });
         const rawReconciled = state.replyText?.trim() ?? "";
+        const toolFailures = toolFailureMessagesFromTurnMessages(state.messages);
+        const hasToolErr = toolFailures.length > 0;
         const gateDecision = evaluateReplyGate(
           {
             turnId: `schedule:${run.id}`,
@@ -2316,6 +2356,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             userText: "",
             executedToolCount: 0,
             hasToolsAvailable: false,
+            hasToolErrors: hasToolErr,
             manual: run.manual,
           },
           defaultTurnRetryClaimLedger,
@@ -2324,9 +2365,28 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           gateDecision.kind === "publish"
             ? gateDecision.text.trim() || "（这次没有文字回复）"
             : rawReconciled || "（这次没有文字回复）";
+        const replyStatus = classifyScheduleReply(text, {
+          toolErrors: toolFailures,
+        });
+        // 与正常路径同判据：只有成功巡检才允许静默；工具失败后模型仍返回静默标记，
+        // 不能把这条恢复记录记成静默成功。
         const silent =
           !run.manual &&
-          (gateDecision.kind === "silent" || isSilentScheduleReply(text));
+          (gateDecision.kind === "silent" || isSilentScheduleReply(text)) &&
+          replyStatus === "ok";
+        if (silent) {
+          text = "巡检完成：暂无需要打扰用户的事项";
+          await removeSilentRunMessages(
+            run.thread_id,
+            run.owner_user_id,
+            `schedule-${run.id}`,
+          ).catch(() => {});
+        } else if (
+          replyStatus === "failed" &&
+          (gateDecision.kind === "failed" || isSilentScheduleReply(text))
+        ) {
+          text = "巡检未完成：本次有工具执行失败。";
+        }
         let error: string | null = null;
         if (!silent && run.im_connection_id && deps.pushToIm) {
           const pushed = await pushScheduleResultToIm(
@@ -2344,18 +2404,13 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           text = pushed.text;
           error = pushed.runnerError;
         }
-        if (silent) {
-          text = "巡检完成：暂无需要打扰用户的事项";
-          await removeSilentRunMessages(
-            run.thread_id,
-            run.owner_user_id,
-            `schedule-${run.id}`,
-          ).catch(() => {});
-        }
         await finishRun(
           run.id,
           run.schedule_id,
-          classifyScheduleReply(text, { runnerError: error }),
+          classifyScheduleReply(text, {
+            toolErrors: toolFailures,
+            runnerError: error,
+          }),
           text,
         );
       } else if (state?.status === "failed")
