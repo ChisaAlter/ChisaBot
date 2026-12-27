@@ -37,8 +37,182 @@ export const GITHUB_SECRET = "github";
 const DEFAULT_BASE = "https://api.github.com";
 const ACTION_WAIT_MS = 10 * 60_000;
 const MAX_FILE_CHARS = 60_000;
+/** GitHub REST API 单次请求体上限（4 MiB）。超过时在发送前就拒绝，避免被当成网络错误重试。 */
+export const GITHUB_MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+const REDACTED_SECRET = "••••";
 
-export class GithubError extends Error {}
+export type GithubFailureCode =
+  | "invalid_argument"
+  | "invalid_request"
+  | "invalid_state"
+  | "invalid_response"
+  | "not_connected"
+  | "invalid_token"
+  | "permission_denied"
+  | "not_found"
+  | "request_too_large"
+  | "validation_failed"
+  | "rate_limited"
+  | "redirected"
+  | "upstream_error"
+  | "timeout"
+  | "transport_error";
+
+export type GithubFailure = {
+  code: GithubFailureCode;
+  message: string;
+  retryable: boolean;
+  sent: boolean;
+  status?: number;
+  retryAfterSeconds?: number;
+};
+type GithubFailureInit = Partial<Omit<GithubFailure, "message">>;
+
+/** GitHub 返回的错误体/headers 进 agent 上下文前剥离凭据、令牌字段与长密钥串。 */
+export function redactGithubErrorText(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(
+      /\b(authorization\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?["']?[^\s"',;}]+["']?/gi,
+      `$1${REDACTED_SECRET}`,
+    )
+    .replace(
+      /\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
+      `$1${REDACTED_SECRET}`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9_-])(["']?(?:api[_-]?key|apikey|x-api-key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|password|credential)["']?\s*[:=]\s*)(["']?)([^"'\s,;&}]{4,})(\2)/gi,
+      (_match, prefix: string, quote: string) =>
+        `${prefix}${quote}${REDACTED_SECRET}${quote}`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{8,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|cb[pd]_[A-Za-z0-9_-]{12,})/g,
+      REDACTED_SECRET,
+    )
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, (match) =>
+      /[A-Za-z]/.test(match) && /[0-9]/.test(match) ? REDACTED_SECRET : match,
+    );
+}
+
+export class GithubError extends Error {
+  readonly code: GithubFailureCode;
+  readonly retryable: boolean;
+  readonly sent: boolean;
+  readonly status?: number;
+  readonly retryAfterSeconds?: number;
+
+  constructor(message: string, failure: GithubFailureInit = {}) {
+    super(redactGithubErrorText(message));
+    this.name = "GithubError";
+    this.code = failure.code ?? "invalid_argument";
+    this.retryable = failure.retryable ?? false;
+    this.sent = failure.sent ?? false;
+    if (failure.status !== undefined) this.status = failure.status;
+    if (failure.retryAfterSeconds !== undefined)
+      this.retryAfterSeconds = failure.retryAfterSeconds;
+  }
+
+  toFailure(): GithubFailure {
+    return {
+      code: this.code,
+      message: this.message,
+      retryable: this.retryable,
+      sent: this.sent,
+      ...(this.status !== undefined ? { status: this.status } : {}),
+      ...(this.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: this.retryAfterSeconds }
+        : {}),
+    };
+  }
+}
+
+/** 对外给模型看的结构化失败原因（code / 是否可重试 / 是否已发送 / 真实原因）。 */
+export function formatGithubFailure(failure: GithubFailure): string {
+  const meta = [
+    `code=${failure.code}`,
+    `retryable=${failure.retryable}`,
+    `sent=${failure.sent}`,
+    ...(failure.status !== undefined ? [`status=${failure.status}`] : []),
+    ...(failure.retryAfterSeconds !== undefined
+      ? [`retry_after_s=${failure.retryAfterSeconds}`]
+      : []),
+  ].join(" ");
+  return `⟦github:error ${meta}⟧ ${redactGithubErrorText(failure.message)}`;
+}
+
+export function githubFailureFromError(error: GithubError): GithubFailure {
+  return error.toFailure();
+}
+
+function zodFailure(name: string, error: z.ZodError): GithubFailure {
+  const issue = error.issues[0];
+  if (issue?.code === "too_big") {
+    const maximum = (issue as { maximum?: unknown }).maximum;
+    const origin = (issue as { origin?: unknown }).origin;
+    const path = issue.path?.length ? issue.path.map(String).join(".") : "参数";
+    const limit =
+      typeof maximum === "number"
+        ? `（最多 ${maximum}${origin === "string" ? " 个字符" : " 项"}）`
+        : "";
+    return {
+      code: "request_too_large",
+      retryable: false,
+      sent: false,
+      message: `请求太大：${name} 的 ${path} 超出单次上限${limit}，没有发送；请拆分内容后分次发送。`,
+    };
+  }
+  return {
+    code: "invalid_argument",
+    retryable: false,
+    sent: false,
+    message: `${name} 参数不对：${issue?.message ?? "参数不对。"}；没有发送，请修正后再试。`,
+  };
+}
+
+function timeoutFailure(): GithubFailure {
+  return {
+    code: "timeout",
+    retryable: true,
+    sent: true,
+    message:
+      "GitHub 请求超时了，没有拿到结果；这是可重试错误，请稍后再试（写操作先确认是否已经创建，避免重复）。",
+  };
+}
+
+/** 序列化并检查 GitHub 请求体大小；超过 4 MiB 直接报确定性失败（未发送、需拆分）。 */
+export function serializeGithubRequestBody(body: unknown): string | undefined {
+  if (body === undefined) return undefined;
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(body);
+  } catch {
+    throw new GithubError(
+      "请求体无法序列化为 JSON，没有发送；请简化内容后重试。",
+      {
+        code: "invalid_argument",
+        retryable: false,
+        sent: false,
+      },
+    );
+  }
+  if (serialized === undefined)
+    throw new GithubError("请求体为空，没有发送。", {
+      code: "invalid_argument",
+      retryable: false,
+      sent: false,
+    });
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  if (bytes > GITHUB_MAX_REQUEST_BYTES)
+    throw new GithubError(
+      `请求太大（${bytes} B，超过 GitHub 单次请求 ${GITHUB_MAX_REQUEST_BYTES} B / 4 MiB 上限），没有发送；请拆分内容（例如分成多条评论或分文件）后重试。`,
+      {
+        code: "request_too_large",
+        retryable: false,
+        sent: false,
+      },
+    );
+  return serialized;
+}
 
 type ConnectionRow = {
   owner_user_id: string;
@@ -64,6 +238,31 @@ type ActionRow = {
   created_at: Date | string;
   decided_at: Date | string | null;
 };
+type ActionFailureResult = {
+  error: string;
+  code?: GithubFailureCode;
+  retryable?: boolean;
+  sent?: boolean;
+  status?: number;
+  retryAfterSeconds?: number;
+};
+const GITHUB_FAILURE_CODES = new Set<string>([
+  "invalid_argument",
+  "invalid_request",
+  "invalid_state",
+  "invalid_response",
+  "not_connected",
+  "invalid_token",
+  "permission_denied",
+  "not_found",
+  "request_too_large",
+  "validation_failed",
+  "rate_limited",
+  "redirected",
+  "upstream_error",
+  "timeout",
+  "transport_error",
+]);
 
 const json = <T>(value: unknown, fallback: T): T => {
   if (typeof value === "string") {
@@ -242,24 +441,65 @@ export function createGithub(
     body?: unknown,
     signal?: AbortSignal,
   ) {
-    const url = new URL(`${base}${path.startsWith("/") ? path : `/${path}`}`);
-    if (url.hostname !== apiHost) throw new GithubError("请求地址不对。");
-    const response = await doFetch(url, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        "user-agent": "ChisaBot/0.1 (+https://github.com/ChisaAlter/ChisaBot)",
-        ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      redirect: "manual",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
-        : AbortSignal.timeout(30_000),
-    });
-    const text = (await response.text()).split(token).join("••••");
+    let url: URL;
+    try {
+      url = new URL(`${base}${path.startsWith("/") ? path : `/${path}`}`);
+    } catch {
+      throw new GithubError("GitHub 请求地址无效，没有发送。", {
+        code: "invalid_request",
+        retryable: false,
+        sent: false,
+      });
+    }
+    if (url.hostname !== apiHost)
+      throw new GithubError("请求地址不对，没有发送。", {
+        code: "invalid_request",
+        retryable: false,
+        sent: false,
+      });
+    const serialized = serializeGithubRequestBody(body);
+    let response: Response;
+    let text: string;
+    try {
+      response = await doFetch(url, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent":
+            "ChisaBot/0.1 (+https://github.com/ChisaAlter/ChisaBot)",
+          ...(serialized !== undefined
+            ? { "content-type": "application/json" }
+            : {}),
+        },
+        ...(serialized !== undefined ? { body: serialized } : {}),
+        redirect: "manual",
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+          : AbortSignal.timeout(30_000),
+      });
+      text = (await response.text()).split(token).join(REDACTED_SECRET);
+    } catch (error) {
+      if (error instanceof GithubError) throw error;
+      if (
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.name === "AbortError")
+      )
+        throw new GithubError(
+          "GitHub 请求超时了，没有拿到结果；这是可重试错误，请稍后再试（写操作先确认是否已经创建，避免重复）。",
+          { code: "timeout", retryable: true, sent: true },
+        );
+      if (error instanceof TypeError)
+        throw new GithubError(
+          "连不上 GitHub（网络错误）；这是可重试错误，请稍后再试（写操作先确认是否已经创建，避免重复）。",
+          { code: "transport_error", retryable: true, sent: true },
+        );
+      throw new GithubError(
+        "请求 GitHub 时出错，没有拿到结果；这是可重试错误，请稍后再试。",
+        { code: "transport_error", retryable: true, sent: true },
+      );
+    }
     let data: unknown = null;
     try {
       data = text ? JSON.parse(text) : null;
@@ -269,19 +509,83 @@ export function createGithub(
     return { status: response.status, headers: response.headers, data, text };
   }
 
-  function explain(status: number, data: unknown, what: string): string {
+  function retryAfterSeconds(headers?: Headers): number | undefined {
+    const rawSeconds = headers?.get("retry-after")?.trim();
+    if (rawSeconds && /^\d+$/.test(rawSeconds)) {
+      const seconds = Number(rawSeconds);
+      if (Number.isFinite(seconds) && seconds > 0)
+        return Math.min(seconds, 24 * 3600);
+    }
+    const reset = headers?.get("x-ratelimit-reset")?.trim();
+    if (reset && /^\d+$/.test(reset)) {
+      const seconds = Number(reset) - Math.floor(Date.now() / 1000);
+      if (Number.isFinite(seconds) && seconds > 0)
+        return Math.min(seconds, 24 * 3600);
+    }
+    return undefined;
+  }
+
+  function classifyHttpFailure(
+    status: number,
+    data: unknown,
+    what: string,
+    headers?: Headers,
+  ): GithubFailure {
+    const rawMessage = (data as { message?: unknown } | null)?.message;
     const message = short(
-      (data as { message?: string } | null)?.message ?? "",
+      redactGithubErrorText(typeof rawMessage === "string" ? rawMessage : ""),
       200,
     );
+    const rateLimited =
+      status === 429 ||
+      /rate limit/i.test(message) ||
+      (status === 403 &&
+        (headers?.get("x-ratelimit-remaining") === "0" ||
+          Boolean(headers?.get("retry-after"))));
     if (status === 401)
-      return "GitHub 说令牌无效或已过期。请优先调用 github_connect 推出更换令牌卡片；如需文字入口，回复末尾附独立一行的链接卡：\n[连接 GitHub](/settings/connected-accounts/github)";
+      return {
+        code: "invalid_token",
+        sent: true,
+        retryable: false,
+        status,
+        message:
+          "GitHub 说令牌无效或已过期。这是确定性失败，原样重试不会成功。请优先调用 github_connect 推出更换令牌卡片；如需文字入口，回复末尾附独立一行的链接卡：\n[连接 GitHub](/settings/connected-accounts/github)",
+      };
     if (status === 404)
-      return `找不到${what}：可能不存在，或者令牌没有这个仓库的权限（fine-grained 令牌要在「仓库访问」里选上它）。`;
-    if (status === 403 || status === 429)
-      return /rate limit/i.test(message)
-        ? "GitHub 限流了，过一会儿再试。"
-        : `GitHub 拒绝了（${message || "权限不够"}）。令牌可能缺少需要的权限（Contents / Issues / Pull requests）。`;
+      return {
+        code: "not_found",
+        sent: true,
+        retryable: false,
+        status,
+        message: `找不到${what}：可能不存在，或者令牌没有这个仓库的权限（fine-grained 令牌要在「仓库访问」里选上它）。这是确定性失败，原样重试不会成功。`,
+      };
+    if (status === 413)
+      return {
+        code: "request_too_large",
+        sent: true,
+        retryable: false,
+        status,
+        message: `请求太大，GitHub 拒绝接收（413${message ? `：${message}` : ""}），没有创建任何内容；这是确定性失败，请不要原样重试，请拆分内容（例如分成多条评论或分文件）后重发。`,
+      };
+    if (rateLimited) {
+      const seconds = retryAfterSeconds(headers);
+      return {
+        code: "rate_limited",
+        sent: true,
+        retryable: true,
+        status,
+        ...(seconds !== undefined ? { retryAfterSeconds: seconds } : {}),
+        message: `GitHub 限流了（${status}${message ? `：${message}` : ""}），这是可重试错误；过一会儿再试${seconds !== undefined ? `（约 ${seconds} 秒后）` : ""}。`,
+      };
+    }
+    if (status === 403)
+      return {
+        code: "permission_denied",
+        sent: true,
+        retryable: false,
+        status,
+        message: `GitHub 拒绝了（${message || "权限不够"}）。这是确定性失败，原样重试不会成功；令牌可能缺少需要的权限（Contents / Issues / Pull requests），请让用户检查令牌权限或仓库权限。`,
+      };
     if (status === 422) {
       const errors =
         (
@@ -293,21 +597,73 @@ export function createGithub(
         .map((e) => e.message || [e.field, e.code].filter(Boolean).join(" "))
         .filter(Boolean)
         .join("；");
-      return `GitHub 不接受这个请求：${short(detail || message || "参数不对", 300)}`;
+      return {
+        code: "validation_failed",
+        sent: true,
+        retryable: false,
+        status,
+        message: `GitHub 不接受这个请求：${short(redactGithubErrorText(detail || message || "参数不对"), 300)}。这是确定性校验失败，原样重试不会成功；请按原因修正内容后再试。`,
+      };
     }
     if (status === 301 || status === 302 || status === 307)
-      return `${what}已经搬走了（GitHub 返回重定向），请确认仓库的新名字。`;
-    return `GitHub 返回 ${status}${message ? `：${message}` : ""}`;
+      return {
+        code: "redirected",
+        sent: true,
+        retryable: false,
+        status,
+        message: `${what}已经搬走了（GitHub 返回重定向），请确认仓库的新名字；原样重试不会成功。`,
+      };
+    if (status >= 500)
+      return {
+        code: "upstream_error",
+        sent: true,
+        retryable: true,
+        status,
+        message: `GitHub 服务暂时出错（${status}${message ? `：${message}` : ""}），这是可重试错误；请稍后再试。`,
+      };
+    if (status >= 400)
+      return {
+        code: "validation_failed",
+        sent: true,
+        retryable: false,
+        status,
+        message: `GitHub 返回 ${status}${message ? `：${message}` : ""}。这是确定性拒绝，原样重试不会成功。`,
+      };
+    return {
+      code: "upstream_error",
+      sent: true,
+      retryable: true,
+      status,
+      message: `GitHub 返回了意外状态 ${status}${message ? `：${message}` : ""}；请稍后再试。`,
+    };
+  }
+
+  function failureError(
+    status: number,
+    data: unknown,
+    what: string,
+    headers?: Headers,
+  ): GithubError {
+    const failure = classifyHttpFailure(status, data, what, headers);
+    return new GithubError(failure.message, failure);
   }
 
   async function verify(token: string) {
     const response = await raw(token, "GET", "/user");
-    if (response.status !== 200)
+    if (response.status !== 200) {
+      const failure = classifyHttpFailure(
+        response.status,
+        response.data,
+        "账号",
+        response.headers,
+      );
       throw new GithubError(
         response.status === 401
           ? "这个令牌无效或已过期，没有保存。"
-          : explain(response.status, response.data, "账号"),
+          : failure.message,
+        failure,
       );
+    }
     const user = response.data as {
       login?: string;
       name?: string | null;
@@ -315,14 +671,22 @@ export function createGithub(
       html_url?: string;
     };
     if (!user?.login)
-      throw new GithubError("GitHub 没有返回账号信息，没有保存。");
+      throw new GithubError("GitHub 没有返回账号信息，没有保存。", {
+        code: "invalid_response",
+        retryable: true,
+        sent: true,
+      });
     return { user, scopes: response.headers.get("x-oauth-scopes") ?? "" };
   }
 
   async function connect(owner: string, tokenInput: string) {
     const token = tokenInput.trim();
     if (!token || token.length < 20 || token.length > 400 || /\s/.test(token))
-      throw new GithubError("这看起来不像 GitHub 令牌。");
+      throw new GithubError("这看起来不像 GitHub 令牌，没有保存。", {
+        code: "invalid_argument",
+        retryable: false,
+        sent: false,
+      });
     const { user, scopes } = await verify(token);
     await options.vault.internal.save(owner, {
       name: GITHUB_SECRET,
@@ -358,6 +722,7 @@ export function createGithub(
     if (!row || !secret)
       throw new GithubError(
         "用户还没连接 GitHub。请优先调用 github_connect 在对话里推出连接卡片；如需文字入口，回复末尾附独立一行的链接卡：\n[连接 GitHub](/settings/connected-accounts/github)",
+        { code: "not_connected", retryable: false, sent: false },
       );
     recent.set(owner, secret.value);
     return secret.value;
@@ -376,7 +741,12 @@ export function createGithub(
       [owner, ok ? "ok" : response.status === 401 ? "invalid" : "ok"],
     );
     if (!ok && response.status !== 401)
-      throw new GithubError(explain(response.status, response.data, "账号"));
+      throw failureError(
+        response.status,
+        response.data,
+        "账号",
+        response.headers,
+      );
     return requireStatus(owner, "检查连接");
   }
 
@@ -413,7 +783,12 @@ export function createGithub(
   async function read(owner: string, path: string, what: string) {
     const response = await api(owner, "GET", path);
     if (response.status !== 200)
-      throw new GithubError(explain(response.status, response.data, what));
+      throw failureError(
+        response.status,
+        response.data,
+        what,
+        response.headers,
+      );
     return response.data;
   }
 
@@ -433,13 +808,22 @@ export function createGithub(
     }[]
   > {
     if (!GITHUB_REPO.test(repo))
-      throw new GithubError("仓库要写成 owner/repo。");
+      throw new GithubError("仓库要写成 owner/repo，没有发送。", {
+        code: "invalid_argument",
+        retryable: false,
+        sent: false,
+      });
     const items = await read(
       owner,
       `/repos/${repo}/issues?state=open&sort=updated&direction=desc&per_page=100`,
       `仓库 ${repo}`,
     );
-    if (!Array.isArray(items)) throw new GithubError("GitHub 未返回事项列表。");
+    if (!Array.isArray(items))
+      throw new GithubError("GitHub 未返回事项列表，请稍后再试。", {
+        code: "invalid_response",
+        retryable: true,
+        sent: true,
+      });
     return items;
   }
 
@@ -486,21 +870,96 @@ export function createGithub(
           },
         };
       }
+      const failure = classifyHttpFailure(
+        response.status,
+        response.data,
+        what,
+        response.headers,
+      );
       return {
         status: "failed" as const,
-        result: { error: explain(response.status, response.data, what) },
+        result: failureResult(owner, failure),
       };
     } catch (error) {
+      const failure: GithubFailure =
+        error instanceof GithubError
+          ? error.toFailure()
+          : error instanceof Error &&
+              (error.name === "TimeoutError" || error.name === "AbortError")
+            ? {
+                code: "timeout",
+                message:
+                  "GitHub 写操作超时了，没有拿到结果；请先确认操作是否已经完成，再决定是否重试。",
+                retryable: true,
+                sent: true,
+              }
+            : error instanceof TypeError
+              ? {
+                  code: "transport_error",
+                  message:
+                    "连不上 GitHub（网络错误）；这是可重试错误，请稍后再试（先确认操作是否已经完成，避免重复）。",
+                  retryable: true,
+                  sent: true,
+                }
+              : {
+                  code: "upstream_error",
+                  message:
+                    "GitHub 写操作执行失败（内部错误），没有拿到结果；请先确认操作是否已经完成后再试。",
+                  retryable: true,
+                  sent: true,
+                };
       return {
         status: "failed" as const,
-        result: {
-          error:
-            error instanceof GithubError
-              ? error.message
-              : "连不上 GitHub，请稍后再试。",
-        },
+        result: failureResult(owner, failure),
       };
     }
+  }
+
+  function failureResult(
+    owner: string,
+    failure: GithubFailure,
+  ): ActionFailureResult {
+    return {
+      error: redactGithubErrorText(scrub(owner, failure.message)),
+      code: failure.code,
+      retryable: failure.retryable,
+      sent: failure.sent,
+      ...(failure.status !== undefined ? { status: failure.status } : {}),
+      ...(failure.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: failure.retryAfterSeconds }
+        : {}),
+    };
+  }
+
+  function actionFailureFromResult(result: unknown): GithubFailure {
+    const stored = json<Partial<ActionFailureResult>>(result, {});
+    const message = redactGithubErrorText(
+      typeof stored.error === "string" ? stored.error : "未知错误",
+    );
+    const code: GithubFailureCode =
+      typeof stored.code === "string" && GITHUB_FAILURE_CODES.has(stored.code)
+        ? (stored.code as GithubFailureCode)
+        : /rate limit|限流/i.test(message)
+          ? "rate_limited"
+          : /超时/.test(message)
+            ? "timeout"
+            : "validation_failed";
+    return {
+      code,
+      message,
+      retryable:
+        typeof stored.retryable === "boolean"
+          ? stored.retryable
+          : code === "rate_limited" ||
+            code === "timeout" ||
+            code === "upstream_error" ||
+            code === "transport_error",
+      sent: typeof stored.sent === "boolean" ? stored.sent : true,
+      ...(typeof stored.status === "number" ? { status: stored.status } : {}),
+      ...(typeof stored.retryAfterSeconds === "number"
+        ? { retryAfterSeconds: stored.retryAfterSeconds }
+        : {}),
+    };
   }
 
   async function decide(owner: string, id: string, approve: boolean) {
@@ -511,13 +970,22 @@ export function createGithub(
     );
     if (!claimed) {
       const row = await actionById(owner, id);
-      if (!row) throw new GithubError("找不到这个操作。");
+      if (!row)
+        throw new GithubError("找不到这个操作，没有发送。", {
+          code: "not_found",
+          retryable: false,
+          sent: false,
+        });
       if (row.status === "pending") {
         await sql.unsafe(
           "UPDATE chisabot_github_actions SET status = 'expired', decided_at = now() WHERE id = $1 AND status = 'pending'",
           [id],
         );
-        throw new GithubError("这个操作已经过期，请让机器人重新发起。");
+        throw new GithubError("这个操作已经过期，请让机器人重新发起。", {
+          code: "invalid_state",
+          retryable: false,
+          sent: false,
+        });
       }
       return actionView(row); // 已经处理过（另一台设备点了）
     }
@@ -562,8 +1030,10 @@ export function createGithub(
               : "评论";
         return `⟦github:${id}⟧ 用户允许了，已在 ${repo} 创建${label}：${r.url ?? ""}`;
       }
-      if (row.status === "failed")
-        return `⟦github:${id}⟧ 用户允许了，但 GitHub 没有接受：${json<{ error?: string }>(row.result, {}).error ?? "未知错误"}`;
+      if (row.status === "failed") {
+        const failure = actionFailureFromResult(row.result);
+        return `⟦github:${id}⟧ 用户允许了，但 GitHub 没有接受：${formatGithubFailure(failure)}`;
+      }
     }
     await sql.unsafe(
       "UPDATE chisabot_github_actions SET status = 'expired', decided_at = now() WHERE id = $1 AND status = 'pending'",
@@ -593,21 +1063,19 @@ export function createGithub(
       async execute(args) {
         const parsed = parameters.safeParse(args);
         if (!parsed.success)
-          return `${REFUSAL_MARKER} ${name} 参数不对：${parsed.error.issues[0]?.message ?? ""}`;
+          return `${REFUSAL_MARKER} ${formatGithubFailure(zodFailure(name, parsed.error))}`;
         try {
           return scrub(owner, await run(parsed.data));
         } catch (error) {
           if (error instanceof GithubError)
-            return `${REFUSAL_MARKER} ${scrub(owner, error.message)}`;
+            return `${REFUSAL_MARKER} ${scrub(owner, formatGithubFailure(error.toFailure()))}`;
           if (error instanceof z.ZodError)
-            return `${REFUSAL_MARKER} ${error.issues[0]?.message ?? "参数不对。"}`;
+            return `${REFUSAL_MARKER} ${scrub(owner, formatGithubFailure(zodFailure(name, error)))}`;
           if (
             error instanceof Error &&
             (error.name === "TimeoutError" || error.name === "AbortError")
           )
-            return `${REFUSAL_MARKER} GitHub 超时了，稍后再试。`;
-          if (error instanceof TypeError)
-            return `${REFUSAL_MARKER} 连不上 GitHub，稍后再试。`;
+            return `${REFUSAL_MARKER} ${scrub(owner, formatGithubFailure(timeoutFailure()))}`;
           throw error;
         }
       },
@@ -632,7 +1100,13 @@ export function createGithub(
       payload: GithubActionView["payload"],
     ) => {
       if (!canConfirm(initiator))
-        return `${REFUSAL_MARKER} 这一轮不在网页聊天里，没法让用户确认 GitHub 写操作。告诉用户想做什么，请他在 ChisaBot 网页聊天里让你再做一次。`;
+        return `${REFUSAL_MARKER} ${formatGithubFailure({
+          code: "invalid_state",
+          retryable: false,
+          sent: false,
+          message:
+            "这一轮不在网页聊天里，没法让用户确认 GitHub 写操作，没有发送。告诉用户想做什么，请他在 ChisaBot 网页聊天里让你再做一次。",
+        })}`;
       return propose(owner, agentId, kind, repo, payload);
     };
     return [
@@ -921,14 +1395,63 @@ export function createGithub(
 
   function routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>) {
     const app = new Hono<{ Variables: AppVariables }>();
-    app.use("*", requireUser, bodyLimit({ maxSize: 16_384 }));
+    app.use(
+      "*",
+      requireUser,
+      bodyLimit({
+        maxSize: 16_384,
+        onError: (context) =>
+          context.json(
+            {
+              error: "请求太大，没有发送；请精简后重试。",
+              code: "request_too_large",
+              retryable: false,
+              sent: false,
+            },
+            413,
+          ),
+      }),
+    );
     app.onError((error, c) => {
-      if (error instanceof GithubError)
-        return c.json({ error: error.message }, 400);
+      if (error instanceof GithubError) {
+        const status =
+          error.code === "transport_error" ||
+          error.code === "timeout" ||
+          error.code === "upstream_error"
+            ? 502
+            : error.code === "rate_limited"
+              ? 429
+              : 400;
+        return c.json(
+          {
+            error: error.message,
+            code: error.code,
+            retryable: error.retryable,
+            sent: error.sent,
+          },
+          status,
+        );
+      }
       if (error instanceof z.ZodError)
-        return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
+        return c.json(
+          {
+            error: error.issues[0]?.message ?? "参数不对。",
+            code: "invalid_argument",
+            retryable: false,
+            sent: false,
+          },
+          400,
+        );
       if (error instanceof TypeError || error.name === "TimeoutError")
-        return c.json({ error: "连不上 GitHub，请稍后再试。" }, 502);
+        return c.json(
+          {
+            error: "连不上 GitHub，请稍后再试。",
+            code: "transport_error",
+            retryable: true,
+            sent: true,
+          },
+          502,
+        );
       logger.error(
         JSON.stringify({
           type: "github-error",
@@ -936,7 +1459,15 @@ export function createGithub(
           route: c.req.path,
         }),
       );
-      return c.json({ error: "GitHub 连接暂时不可用，请重试。" }, 503);
+      return c.json(
+        {
+          error: "GitHub 连接暂时不可用，请重试。",
+          code: "upstream_error",
+          retryable: true,
+          sent: true,
+        },
+        503,
+      );
     });
     app.get("/", async (c) =>
       c.json({ connection: await status(c.var.actor.id) }),
