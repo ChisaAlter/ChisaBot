@@ -15,8 +15,8 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { HANDED_OVER } from "../../../shared/handoff-markers";
+import type { PermissionDecisionGate } from "../approvals/decision";
 import {
-  type ApprovalGate,
   ApprovalRefusedError,
   currentApprovalContext,
 } from "../approvals/types";
@@ -84,10 +84,12 @@ export function handoffTool(options: {
   /** How many Bots one run may address. Zero switches it off as surely as a depth of zero. */
   maxPerRun: number;
   /**
-   * The person's approval gate. Delegation is an action like any other: custom rules, auto-review
-   * and "ask before" apply to handing work to another Bot, as Grok Bot reviews subagent launches.
+   * The unified permission gate (`approvals/decision.ts`: boundary → confirmation → approval).
+   * Delegation is not one of the confirmation categories, so the confirmation layer passes and the
+   * approval layer decides: custom rules, auto-review and "ask before" apply to handing work to
+   * another Bot, as Grok Bot reviews subagent launches.
    */
-  approvalGate?: ApprovalGate;
+  approvalGate?: PermissionDecisionGate;
   privateShare?: PrivateShareGate;
 }): GrantedTool | null {
   const {
@@ -385,7 +387,7 @@ export function createCoordinationTools(options: {
   route: EscalationRoute;
   auditStore: AuditStore;
   authoriseRun: (run: RunAssertion) => Promise<boolean>;
-  approvalGate?: ApprovalGate;
+  approvalGate?: PermissionDecisionGate;
   privateShare?: PrivateShareGate;
   /**
    * The bot factory's tools (`create_bot` and friends). Optional so a deployment or a test

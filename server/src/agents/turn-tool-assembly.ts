@@ -16,6 +16,7 @@ import {
   resolveTurnContext,
   type TurnContext,
 } from "../../../shared/turn-context";
+import { createPermissionDecision } from "../approvals/decision";
 import { PERSON_QUESTION_WAITING } from "../approvals/question-resume";
 import type { ApprovalQuestions } from "../approvals/questions";
 import type { DeliveryNotificationSender } from "../approvals/runtime-hooks";
@@ -1173,10 +1174,18 @@ export function createTurnToolAndResolverAssembly(deps: {
   });
 
   const personQuestions = createWorkQueue(database);
+  /*
+   * 权限判定的统一入口（`approvals/decision.ts`：边界 `action_policy` → 确认 `confirmations` →
+   * 审批 `approvals`）。协调工具（交接、向用户提问、Bot 工厂）不在确认类别里，确认层不适用，
+   * 由审批层决定；这里不再把审批层单独交给调用方去拼。
+   */
+  const permissionGate = createPermissionDecision({
+    approve: approvalService.gate,
+  });
   const coordination = createCoordinationTools({
     desk: handoffDesk,
     caps: config.handoff,
-    approvalGate: approvalService.gate,
+    approvalGate: permissionGate,
     privateShare: {
       check: createPrivateShareCheck({ approvals: approvalService.store }),
       audienceFor: async (from, target) => {
@@ -1236,7 +1245,7 @@ export function createTurnToolAndResolverAssembly(deps: {
       }),
       caps: config.botFactory,
       auditStore,
-      approvalGate: approvalService.gate,
+      approvalGate: permissionGate,
       grant: (kind, ref, agentId, by, executor) =>
         pluginStore.grant(kind, ref, agentId, by, executor),
       pause: (ownerUserId, agentId) => botLifecycle.pause(ownerUserId, agentId),

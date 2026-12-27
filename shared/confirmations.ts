@@ -4,10 +4,39 @@
  * 机器人做有后果的事之前（对外发消息、删除、付款购买、操作用户的电脑），按用户的审批偏好决定：
  * 「先问我」= 聊天里出一张确认卡片（要做什么 · 对象 · 细节 · 确认 / 取消），确认后这一轮接着做；
  * 「直接做」= 不问。用户还能用自己的话写规则（「给张三发微信不用问我」），机器人每轮都读得到。
+ *
+ * 权限词汇在 `shared/bot-permission.ts`（唯一来源）：确认类别的规范词是 `confirm.ask` / `confirm.auto`，
+ * 这里只保留存储与 API 用的旧词 `ConfirmMode`（边界写法，已弃用）。
  */
-export const CONFIRM_CATEGORIES = ["message", "delete", "purchase", "device", "admin"] as const;
+import {
+  type ConfirmCategoryWord,
+  confirmCategoryWord,
+} from "./bot-permission";
+
+export { confirmCategoryWord };
+
+export const CONFIRM_CATEGORIES = [
+  "message",
+  "delete",
+  "purchase",
+  "device",
+  "admin",
+] as const;
 export type ConfirmCategory = (typeof CONFIRM_CATEGORIES)[number];
+/** @deprecated 旧词（`chisabot_confirm_prefs.mode` / `chisabot_confirm_rules.mode` 与网页 API 仍用它）；
+ *  判定逻辑用 `ConfirmCategoryWord`（`confirmCategoryWord()` 解析）。 */
 export type ConfirmMode = "ask" | "auto";
+
+/** 旧词 → 规范词（旧词只在边界出现：读库、读请求体）。 */
+export const CONFIRM_MODE_WORD: Record<ConfirmMode, ConfirmCategoryWord> = {
+  ask: "confirm.ask",
+  auto: "confirm.auto",
+};
+/** 规范词 → 旧词（写库、回给网页）。 */
+export const CONFIRM_WORD_LEGACY: Record<ConfirmCategoryWord, ConfirmMode> = {
+  "confirm.ask": "ask",
+  "confirm.auto": "auto",
+};
 
 export const CONFIRM_CATEGORY_INFO: Record<
   ConfirmCategory,
@@ -28,18 +57,30 @@ export const CONFIRM_CATEGORY_INFO: Record<
   },
   device: {
     label: "操作你的电脑",
-    description: "在你的电脑上运行命令、写文件、截图、操作鼠标键盘（只问设成「询问」的能力）",
+    description:
+      "在你的电脑上运行命令、写文件、截图、操作鼠标键盘（只问设成「询问」的能力）",
   },
   admin: {
     label: "添加连接器",
-    description: "把一个新的 MCP 服务器 / 外部服务接进这个部署（凭据会发往该地址）",
+    description:
+      "把一个新的 MCP 服务器 / 外部服务接进这个部署（凭据会发往该地址）",
     locked: true,
   },
 };
 
-export type ConfirmDetail = { label: string; value: string; code?: boolean; /** value 是 unified diff，按增删行着色（设备改文件，§62） */ diff?: boolean };
+export type ConfirmDetail = {
+  label: string;
+  value: string;
+  code?: boolean /** value 是 unified diff，按增删行着色（设备改文件，§62） */;
+  diff?: boolean;
+};
 
-export type ConfirmStatus = "pending" | "approved" | "denied" | "expired" | "cancelled";
+export type ConfirmStatus =
+  | "pending"
+  | "approved"
+  | "denied"
+  | "expired"
+  | "cancelled";
 
 export type ContinuationView = {
   state: "queued" | "running" | "failed" | "completed";
@@ -95,7 +136,10 @@ export type ConfirmRuleView = {
   createdAt: string;
 };
 
-export const CONFIRM_MODE_LABEL: Record<ConfirmMode, string> = { ask: "先问我", auto: "直接做" };
+export const CONFIRM_MODE_LABEL: Record<ConfirmMode, string> = {
+  ask: "先问我",
+  auto: "直接做",
+};
 
 /** 后来才确认（工具已经不在等了）时，服务器发进对话、叫机器人接着做的那条消息的开头。 */
 export const CONFIRM_RESUME_MARKER = "⟦chisabot:confirm:";
