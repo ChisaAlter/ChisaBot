@@ -12,12 +12,14 @@
 
 `GET /metrics` 返回 Prometheus 文本格式，需要管理员身份（网关模式下可用 `X-ChisaBot-Local-Caller` 从本机抓取；公网 nginx 已对 `/metrics` 返回 404）。包含：
 
-- `chisabot_http_requests_total{method,status}`
-- `chisabot_http_request_duration_ms_sum` / `_count`
-- `chisabot_http_errors_total`
-- `chisabot_process_uptime_seconds` / `chisabot_process_resident_memory_bytes`
-- `chisabot_ops_events_total{code}`（错误预算事件）
-- `chisabot_sse_connections_active`
+- HTTP 请求计数 `chisabot_http_requests_total{method,status}`、错误计数 `chisabot_http_errors_total`，以及按路由的延迟直方图 `chisabot_http_request_duration_ms_bucket`（5 ms–30 s 分桶）、`_sum` / `_count` 与 p50/p90/p95/p99 分位 `chisabot_http_request_duration_ms_quantile`（动态路径段归一化为 `:id`）；
+- 进程指标：`chisabot_process_uptime_seconds`、`chisabot_process_resident_memory_bytes`、`chisabot_process_heap_used_bytes` / `_heap_total_bytes`、`chisabot_process_external_memory_bytes`、`chisabot_process_cpu_seconds_total`、`chisabot_event_loop_lag_ms_max`；
+- 运维预算事件 `chisabot_ops_events_total{code}` 与 SSE 活跃连接（`chisabot_sse_connections_active`）；
+- 数据库指标：`chisabot_db_size_bytes`、`chisabot_db_table_size_bytes{table}`、`chisabot_db_table_rows{table}`（前 20 张表）、`chisabot_db_connections{state}`；
+- 队列深度 `chisabot_queue_depth{queue}`（活跃 DSH 运行、活跃线程锁、待处理工具操作）；
+- 最近 24 小时 LLM 用量：`chisabot_llm_requests_24h_total`、`chisabot_llm_tokens_24h_total{kind}`、`chisabot_llm_cache_hit_rate_24h`、`chisabot_llm_cost_usd_24h_estimate`。
+
+`GET /api/admin/health` 同时返回 `runtime` 字段（数据库大小、队列深度、24 小时用量与估算成本）。部署侧的可观测性说明见 [deploy.md](../deploy.md) 第 6 节。
 
 抓取示例（宿主机）：
 

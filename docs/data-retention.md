@@ -10,6 +10,10 @@
 | 审计日志（`audit_events`） | 默认 365 天（不随账号删除） | 管理后台「活动记录 → 审计保留策略」（1–3650 天或永久保留）；`AUDIT_RETENTION_DAYS`（≥1 的整数天数）覆盖默认值 |
 | 本地运行事件（`chisabot_local_events`） | 14 天或每个会话最近 2 次运行 | `LOCAL_EVENT_RETENTION_DAYS`、`LOCAL_EVENT_RETENTION_KEEP_RUNS` |
 | 聊天截图（`chisabot_chat_shots`） | 30 天或每用户最近 200 张 | 代码内策略 |
+| 原始用量事件（`chisabot_usage_events`） | 90 天 | `USAGE_EVENT_RETENTION_DAYS`（`0`/`off` 关闭） |
+| 已终态会话执行产物（commands / dsh_runs / tool_operations / interactions） | 30 天 | `CONVERSATION_ARTIFACT_RETENTION_DAYS`（`0`/`off` 关闭） |
+| 聊天文件与已发送附件 | 90 天 | `CHAT_FILE_RETENTION_DAYS`（`0`/`off` 关闭） |
+| DSH 会话目录 | 30 天 | `DSH_SESSION_RETENTION_DAYS`（`0`/`off` 关闭） |
 | 备份 | 按部署备份轮换周期 | 部署配置 |
 | 服务日志 | 按运维策略 | 部署配置 |
 

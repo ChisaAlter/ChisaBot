@@ -57,7 +57,7 @@ ChisaBot is a server-centric, self-hosted AI workspace:
 The repository provides local, repeatable security gates and tests (not dependent on hosted CI):
 
 ```sh
-bun run check                 # typecheck + Biome lint + AST architecture gate
+bun run check                 # 7 parallel steps: typecheck, Biome lint, AST architecture gate, i18n, version parity, leak scan, data format
 bun run audit                 # dependency vulnerability gate
 bun run check:leak            # repository leak/hygiene scan
 bun run check:containers      # Dockerfile/trust-boundary static checks

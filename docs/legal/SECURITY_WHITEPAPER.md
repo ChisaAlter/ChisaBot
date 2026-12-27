@@ -59,7 +59,7 @@ ChisaBot 是 server-centric 的自托管 AI 伙伴工作台：
 仓库提供本地可复跑的安全门禁与测试（不依赖托管 CI）：
 
 ```sh
-bun run check                 # typecheck + Biome lint + AST 架构门禁
+bun run check                 # 7 步并行：typecheck、Biome lint、AST 架构门禁、i18n、版本一致性、泄漏扫描、数据格式
 bun run audit                 # 依赖漏洞门禁
 bun run check:leak            # 仓库泄漏/卫生扫描
 bun run check:containers      # Dockerfile/信任边界静态校验

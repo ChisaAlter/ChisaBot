@@ -79,7 +79,7 @@ Running `bun install --frozen-lockfile --omit=peer --linker hoisted` locally (or
 git config core.hooksPath .githooks
 bun scripts/pre-commit.ts
 
-# Full static check before a PR: workspace typecheck + 0-warning Biome lint + AST architecture gate
+# Full static check before a PR: 7 steps in parallel (typecheck, 0-warning Biome lint, AST architecture gate, i18n, version parity, leak scan, data format)
 bun run check
 
 # Formal BFS proofs and property tests for high-risk state machines

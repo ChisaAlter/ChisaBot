@@ -79,7 +79,7 @@ bun run dev
 git config core.hooksPath .githooks
 bun scripts/pre-commit.ts
 
-# PR 前完整静态快检：全工作区 typecheck + 0-warning Biome lint + AST 架构门禁
+# PR 前完整静态快检：7 步并行（typecheck、0-warning Biome lint、AST 架构门禁、i18n、版本一致性、泄漏扫描、数据格式）
 bun run check
 
 # 高危状态机 BFS 形式化证明与属性测试

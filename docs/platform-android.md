@@ -20,7 +20,7 @@
 ## 3. 权限与 Play 政策
 
 - `REQUEST_INSTALL_PACKAGES` 仅存在于 `sideload` flavor；Play 构建不申请该权限，避免 Play 政策拦截。
-- `POST_NOTIFICATIONS` 已声明（Android 13+ 运行时权限），为后续推送/通知通道预留；当前版本不发送推送，首次使用通知功能时再请求。
+- `POST_NOTIFICATIONS` 已声明（Android 13+ 运行时权限），用于 UnifiedPush 离线通知；首次启用时再请求。UnifiedPush 默认关闭，服务端设置 `CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1` 后允许注册与投递（无内容推送默认开启，`CHISABOT_PUSH_CONTENT_FREE=0` 可关闭）。
 - 明文流量：`sideload` 保留局域网 HTTP 能力；`play` 默认关闭明文，仅为本机回环与 `.local` 主机保留。
 - 摄像头权限仅用于扫码绑定，声明 `android.hardware.camera` 非必需；麦克风权限仅用于网页语音输入，声明非必需。
 
