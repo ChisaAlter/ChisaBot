@@ -715,19 +715,22 @@ export function syncComputerMessages(
   isLive: boolean,
 ): void {
   if (!computerId || !Array.isArray(messages) || messages.length === 0) return;
-  const toolResults = new Map<string, string>();
+  const toolResultQueues = new Map<string, string[]>();
   for (const msg of messages) {
     if (msg?.role === "tool" && typeof msg.toolCallId === "string") {
-      toolResults.set(
-        msg.toolCallId,
+      const content =
         typeof msg.content === "string"
           ? msg.content
-          : JSON.stringify(msg.content ?? ""),
-      );
+          : JSON.stringify(msg.content ?? "");
+      const queue = toolResultQueues.get(msg.toolCallId);
+      if (queue) queue.push(content);
+      else toolResultQueues.set(msg.toolCallId, [content]);
     }
   }
+  const callOccurrences = new Map<string, number>();
   let latestCall: {
     callId: string;
+    ordinal: number;
     name: string;
     args: Record<string, unknown>;
     finished: boolean;
@@ -754,11 +757,16 @@ export function syncComputerMessages(
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             args = parsed as Record<string, unknown>;
           }
-        } catch { /* ignore: malformed tool arguments fall back to empty object */ }
+        } catch {
+          /* ignore: malformed tool arguments fall back to empty object */
+        }
       }
-      const rawResult = toolResults.get(callId);
+      const ordinal = callOccurrences.get(callId) ?? 0;
+      callOccurrences.set(callId, ordinal + 1);
+      const activityKey = ordinal === 0 ? callId : `${callId}#${ordinal + 1}`;
+      const rawResult = toolResultQueues.get(callId)?.[ordinal];
       const finished = rawResult !== undefined;
-      latestCall = { callId, name, args, finished };
+      latestCall = { callId, ordinal, name, args, finished };
       if (!finished) continue;
 
       const outcome = outcomeOf(rawResult);
@@ -769,7 +777,7 @@ export function syncComputerMessages(
         typeof args.command === "string"
       ) {
         recordActivity(computerId, {
-          toolCallId: callId,
+          toolCallId: activityKey,
           at: isLive ? undefined : null,
           kind: "command",
           subject: args.command,
@@ -786,7 +794,7 @@ export function syncComputerMessages(
         typeof args.path === "string"
       ) {
         recordActivity(computerId, {
-          toolCallId: callId,
+          toolCallId: activityKey,
           at: isLive ? undefined : null,
           kind: "read_file",
           subject: args.path,
@@ -798,7 +806,7 @@ export function syncComputerMessages(
         typeof args.path === "string"
       ) {
         recordActivity(computerId, {
-          toolCallId: callId,
+          toolCallId: activityKey,
           at: isLive ? undefined : null,
           kind: "write_file",
           subject: args.path,
@@ -812,7 +820,7 @@ export function syncComputerMessages(
         });
       } else if (name === "computer_list_files") {
         recordActivity(computerId, {
-          toolCallId: callId,
+          toolCallId: activityKey,
           at: isLive ? undefined : null,
           kind: "list_files",
           subject:
@@ -828,7 +836,7 @@ export function syncComputerMessages(
 
   if (!latestCall) return;
   const label = describeComputerToolCall(latestCall.name, latestCall.args);
-  const stateKey = `${latestCall.callId}:${latestCall.finished ? "done" : "pending"}`;
+  const stateKey = `${latestCall.callId}:${latestCall.ordinal}:${latestCall.finished ? "done" : "pending"}`;
   if (lastSyncedStatusKey.get(computerId) === stateKey) return;
   lastSyncedStatusKey.set(computerId, stateKey);
 

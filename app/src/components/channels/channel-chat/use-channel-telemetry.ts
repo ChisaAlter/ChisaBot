@@ -11,6 +11,7 @@ import {
   registerBotRetryHandler,
   registerBotStopHandler,
 } from "@/lib/agents/bot-activity";
+import { occurrenceFromCallKey } from "@/lib/chat/tool-call-binding";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { syncComputerMessages } from "@/lib/conversations/computer-tools";
 import { replyAfterToolCall } from "@/lib/conversations/conversation";
@@ -65,8 +66,12 @@ export function useChannelTelemetry(params: UseChannelTelemetryParams) {
   const activeMessagesRef = useRef(activeMessages);
   activeMessagesRef.current = activeMessages;
   const replyAfter = useCallback(
-    (toolCallId: string) =>
-      replyAfterToolCall(activeMessagesRef.current, toolCallId),
+    (toolCallId: string, callKey?: string) =>
+      replyAfterToolCall(
+        activeMessagesRef.current,
+        toolCallId,
+        callKey ? occurrenceFromCallKey(toolCallId, callKey) : 0,
+      ),
     [],
   );
   useExternalConnection(

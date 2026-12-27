@@ -13,6 +13,11 @@ import {
 } from "@/components/computer/browser-live-card";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { useLiveToolCallArgsMap } from "@/lib/chat/session-client";
+import {
+  buildToolCallBindings,
+  ToolCallBindingsProvider,
+  useToolCallBindings,
+} from "@/lib/chat/tool-call-binding";
 import { type MessageKey, t } from "@/lib/i18n";
 import {
   type BrowserCompanionState,
@@ -456,11 +461,9 @@ export function projectBrowserGroup(
 /** 仅在存在 QueryClient 和 ConversationScope 时渲染工具确认卡，保证独立单测零崩溃。 */
 function BrowserApprovalCluster({
   steps,
-  toolCallIds,
   recent,
 }: {
   steps: readonly BrowserStep[];
-  toolCallIds: readonly string[];
   recent: boolean;
 }) {
   const queryClient = useContext(QueryClientContext);
@@ -468,14 +471,21 @@ function BrowserApprovalCluster({
   if (!queryClient) return null;
   return (
     <>
-      <PendingApprovals toolCallIds={toolCallIds} />
+      <PendingApprovals
+        toolCalls={steps.map((step) => ({
+          callKey: step.id,
+          toolCallId: step.toolCall.id,
+        }))}
+      />
       {scope?.threadId
         ? steps.map((step) => (
             <ToolCallConfirmCards
               answered={step.result !== undefined}
-              key={step.toolCall.id}
+              callKey={step.id}
+              key={step.id}
               recent={recent}
               toolCallId={step.toolCall.id}
+              toolName={step.toolCall.function.name}
             />
           ))
         : null}
@@ -555,15 +565,18 @@ function BrowserActivityImpl({
     [active, agentId, botName, effectiveGroup, phaseBadge],
   );
 
+  const parentBindings = useToolCallBindings();
+  const localBindings = useMemo(
+    () => parentBindings ?? buildToolCallBindings(group.steps),
+    [parentBindings, group.steps],
+  );
   const approvalSlot = useMemo(
     () => (
-      <BrowserApprovalCluster
-        recent={recent}
-        steps={group.steps}
-        toolCallIds={projected.toolCallIds}
-      />
+      <ToolCallBindingsProvider value={localBindings}>
+        <BrowserApprovalCluster recent={recent} steps={group.steps} />
+      </ToolCallBindingsProvider>
     ),
-    [group.steps, projected.toolCallIds, recent],
+    [group.steps, localBindings, recent],
   );
 
   return (

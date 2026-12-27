@@ -218,11 +218,23 @@ export function unfinishedTurnReason(
     const content = typeof last.content === "string" ? last.content : "";
     // 在等审批卡 / 等用户处理（approval-tools 交回 { waiting: true }），之后会由服务器接上这一轮。
     if (/^\s*\{\s*"waiting"\s*:\s*true/.test(content)) return null;
-    const call = messages
-      .flatMap((message) =>
-        message.role === "assistant" ? (message.toolCalls ?? []) : [],
-      )
-      .find((toolCall) => toolCall.id === last.toolCallId);
+    const resultOrdinal =
+      messages.filter(
+        (message) =>
+          message.role === "tool" &&
+          "toolCallId" in message &&
+          (message as { toolCallId?: string }).toolCallId === last.toolCallId,
+      ).length - 1;
+    let callOrdinal = 0;
+    let call: { function?: { name?: string } } | undefined;
+    for (const message of messages) {
+      if (message.role !== "assistant") continue;
+      for (const toolCall of message.toolCalls ?? []) {
+        if (toolCall.id !== last.toolCallId) continue;
+        if (callOrdinal === resultOrdinal) call = toolCall;
+        callOrdinal += 1;
+      }
+    }
     const step = stepName(call?.function?.name);
     if (content.startsWith("Error:")) {
       const detail = content.slice("Error:".length).trim();

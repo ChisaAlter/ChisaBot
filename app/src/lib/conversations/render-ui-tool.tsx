@@ -141,13 +141,14 @@ export function RenderUiTool() {
   useRenderTool({
     name: RENDER_UI_TOOL,
     parameters,
-    render: ({ parameters: given, status, result, toolCallId }) => (
+    render: ({ parameters: given, status, result, toolCallId, callKey }) => (
       <RenderUiCall
         result={typeof result === "string" ? result : undefined}
         spec={typeof given?.spec === "string" ? given.spec : undefined}
         streaming={status !== "complete"}
         title={typeof given?.title === "string" ? given.title : undefined}
         toolCallId={typeof toolCallId === "string" ? toolCallId : undefined}
+        callKey={typeof callKey === "string" ? callKey : undefined}
       />
     ),
   });
@@ -160,12 +161,14 @@ const RenderUiCall = memo(function RenderUiCall({
   streaming,
   result,
   toolCallId,
+  callKey,
 }: {
   spec?: string;
   title?: string;
   streaming: boolean;
   result?: string;
   toolCallId?: string;
+  callKey?: string;
 }) {
   // 流式时每写完一行就多画一块（还没写完的列表本来就是空的，不剪空区块）；写完后按 renderUiFinal 画。
   const partial = useMemo(
@@ -206,6 +209,7 @@ const RenderUiCall = memo(function RenderUiCall({
 
   return (
     <JsonRenderSurface
+      callKey={callKey}
       spec={spec}
       streaming={streaming}
       title={title}
