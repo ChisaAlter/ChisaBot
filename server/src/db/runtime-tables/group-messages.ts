@@ -9,6 +9,8 @@ import type { UnsafeSqlRunner } from "./types";
 export const GROUP_MESSAGES_INDEXES_SQL = `
 CREATE INDEX IF NOT EXISTS group_messages_source_idx
   ON group_messages (channel_id, ((details->>'sourceMessageId')));
+CREATE INDEX IF NOT EXISTS group_messages_waiting_approval_idx
+  ON group_messages (((details->>'approvalId'))) WHERE status = 'waiting';
 `;
 
 export async function ensureGroupMessageIndexes(

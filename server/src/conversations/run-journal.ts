@@ -174,24 +174,21 @@ export function createDshRunJournal(database: Database) {
           { thread_id: string; run_id: string; finished_seq: string }[]
         >(
           `SELECT
-             f.thread_id,
-             f.run_id,
+             e.thread_id,
+             e.run_id,
              min(f.sequence)::text AS finished_seq
-           FROM chisabot_local_events f
-           WHERE f.event->>'type' = 'RUN_FINISHED'
-             AND coalesce(f.event->'outcome'->>'type', '') <> 'interrupt'
-             AND EXISTS (
-               SELECT 1
-               FROM chisabot_local_events e
-               WHERE e.thread_id = f.thread_id
-                 AND e.run_id = f.run_id
-                 AND e.sequence > f.sequence
-                 AND e.event->>'type' = 'RUN_ERROR'
-                 AND e.event->>'code' = 'DSH_RUNTIME_ERROR'
-                 AND e.event->>'message' = $1
-             )
-           GROUP BY f.thread_id, f.run_id
-           ORDER BY f.thread_id, f.run_id`,
+           FROM chisabot_local_events e
+           JOIN chisabot_local_events f
+             ON f.thread_id = e.thread_id
+            AND f.run_id = e.run_id
+            AND f.event->>'type' = 'RUN_FINISHED'
+            AND coalesce(f.event->'outcome'->>'type', '') <> 'interrupt'
+            AND f.sequence < e.sequence
+           WHERE e.event->>'type' = 'RUN_ERROR'
+             AND e.event->>'code' = 'DSH_RUNTIME_ERROR'
+             AND e.event->>'message' = $1
+           GROUP BY e.thread_id, e.run_id
+           ORDER BY e.thread_id, e.run_id`,
           [CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE],
         );
         if (!targets.length) {

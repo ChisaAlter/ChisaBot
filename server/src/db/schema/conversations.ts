@@ -121,6 +121,14 @@ export const localEvents = pgTable(
       table.threadId,
       table.sequence,
     ),
+    index("chisabot_local_events_thread_type_seq_idx").on(
+      table.threadId,
+      sql`(${table.event}->>'type')`,
+      table.sequence,
+    ),
+    index("chisabot_local_events_run_error_idx")
+      .on(table.threadId, table.runId, table.sequence)
+      .where(sql`(${table.event}->>'type') = 'RUN_ERROR'`),
     index("chisabot_local_events_thread_run_seq_idx").on(
       table.threadId,
       table.runId,

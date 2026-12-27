@@ -69,7 +69,10 @@ import { publicErrorMessage } from "../public-error";
 import type { TurnRunner } from "../turns/types";
 import type { WorkQueue } from "../work/queue";
 import type { GroupTodoStore } from "./group-todo";
-import { syncGroupMessageSearchRow } from "./search-index";
+import {
+  syncGroupMessageProgressRow,
+  syncGroupMessageSearchRow,
+} from "./search-index";
 export const GROUP_TURN_KIND = "group.turn";
 export const GROUP_RELAY_MAX_DEPTH = 6;
 export const GROUP_PAIR_PINGPONG_LIMIT = 2;
@@ -489,7 +492,7 @@ export function createGroupStore(
           )
           .returning();
         if (updated) {
-          await syncGroupMessageSearchRow(tx, updated, database);
+          await syncGroupMessageProgressRow(tx, updated, database);
         }
       });
     },

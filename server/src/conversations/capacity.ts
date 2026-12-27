@@ -131,9 +131,16 @@ export async function backgroundCount(tx: Sql, owner: string): Promise<number> {
       WHERE t.owner_user_id=$1 AND r.execution->>'kind'='background'
       AND t.run_id=r.run_id AND t.lock_expires_at>now()`);
   if (optional?.dsh && optional.threads)
-    parts.push(`SELECT d.thread_id,d.run_id FROM chisabot_dsh_runs d LEFT JOIN chisabot_local_runs r ON r.thread_id=d.thread_id AND r.run_id=d.run_id
+    parts.push(`SELECT d.thread_id,d.run_id FROM chisabot_dsh_runs d
+      LEFT JOIN LATERAL (
+        SELECT (r.execution IS NULL) AS execution_null,
+               (r.execution->>'kind'='background') AS is_background
+        FROM chisabot_local_runs r
+        WHERE r.thread_id=d.thread_id AND r.run_id=d.run_id
+        LIMIT 1
+      ) lr ON true
       WHERE d.owner_user_id=$1 AND d.status IN ('admitting','observing','projecting')
-      AND (r.execution->>'kind'='background' OR (r.execution IS NULL AND d.initiator->>'kind'<>'person'
+      AND (coalesce(lr.is_background,false) OR (coalesce(lr.execution_null,true) AND d.initiator->>'kind'<>'person'
         AND NOT(d.initiator->>'kind'='routine' AND coalesce(d.initiator->>'id','') LIKE 'im:%')))`);
   if (optional?.devices)
     parts.push(
