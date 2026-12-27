@@ -21,6 +21,9 @@
  * 整段分块函数由调用方传进来，SmoothStreamdown 经 loadFullBlockParser() 动态 import 拿到，和 Streamdown
  * 是同一个懒加载模块。
  */
+import { classifyIncrementalBlock } from "./incremental-hast";
+import { isIncrementalParagraphShape } from "./incremental-paragraph";
+
 const DEFINITION = /^ {0,3}\[[^\]\n]*\]:/m;
 const HTML_LINE = /^ {0,3}</m;
 const FENCE_LINE = /^ {0,3}(?:```|~~~)/gm;
@@ -228,6 +231,14 @@ export function createIncrementalBlockParser(full: BlockParser): BlockParser {
     dollars = 0;
   };
   return (markdown) => {
+    if (
+      markdown.length >= 64 &&
+      (isIncrementalParagraphShape(markdown) ||
+        classifyIncrementalBlock(markdown) !== null)
+    ) {
+      // 单段普通段落 / 单块表格、代码围栏、扁平列表没有块级切分候选：整段就是一个块，跳过 marked 词法重跑。
+      return [markdown];
+    }
     let reuse = stableText.length > 0 && markdown.startsWith(stableText);
     if (reuse && unsafeText(markdown.slice(stableText.length))) reuse = false;
     if (!reuse) reset();
