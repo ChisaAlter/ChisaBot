@@ -43,7 +43,7 @@ It fits scenarios such as:
 
 ### Requirements
 
-- **Bun** `1.3.14`
+- **Bun** `1.4.4`
 - **Node.js** `>= 24.9` (DSH runtime and desktop packaging)
 - **PostgreSQL** (with the `pgvector` extension; desktop local mode can use built-in PGlite)
 
