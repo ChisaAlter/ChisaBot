@@ -12,6 +12,7 @@ import {
   describeHiddenCharacters,
   hasControlChar as hasControlCharacters,
 } from "../../shared/user-content";
+import { invalidateModelCooldownsForConfigChange } from "./agents/model-fallback";
 import type { ModelKeyPool, ModelPoolKey } from "./conversations/key-pool";
 import {
   type CredentialExecutor,
@@ -149,6 +150,12 @@ export class ModelSettingsStorageError extends Error {
   constructor() {
     super("模型配置暂时无法读取或保存，请稍后重试。");
     this.name = "ModelSettingsStorageError";
+  }
+}
+class ProbePayloadTooLargeError extends Error {
+  constructor() {
+    super("probe response too large");
+    this.name = "ProbePayloadTooLargeError";
   }
 }
 
@@ -767,6 +774,42 @@ function checkKeyReuse(
   }
 }
 
+function savedConnectionChanged(
+  previous: ModelSettingsSnapshot | null,
+  next: ModelSettingsSnapshot,
+): boolean {
+  if (!previous) return true;
+  if (
+    previous.connection.provider !== next.connection.provider ||
+    previous.connection.model !== next.connection.model ||
+    previous.connection.useApiKey !== next.connection.useApiKey ||
+    normalizeModelBaseUrl(
+      previous.connection.provider,
+      previous.connection.baseUrl,
+    ) !==
+      normalizeModelBaseUrl(next.connection.provider, next.connection.baseUrl)
+  ) {
+    return true;
+  }
+  if (previous.encryptedApiKey !== next.encryptedApiKey) return true;
+  const previousPooled = previous.pooledKeys ?? [];
+  const nextPooled = next.pooledKeys ?? [];
+  if (previousPooled.length !== nextPooled.length) return true;
+  for (let i = 0; i < previousPooled.length; i++) {
+    const before = previousPooled[i];
+    const after = nextPooled[i];
+    if (
+      !before ||
+      !after ||
+      before.id !== after.id ||
+      before.label !== after.label ||
+      before.encryptedApiKey !== after.encryptedApiKey
+    )
+      return true;
+  }
+  return false;
+}
+
 export function withModelPoolStatus(
   proj: ModelConnectionProjection,
   keyPool: ModelKeyPool,
@@ -867,7 +910,7 @@ async function readProbeJson(response: Response): Promise<unknown> {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 1024 * 1024) throw new Error("response too large");
+      if (size > 1024 * 1024) throw new ProbePayloadTooLargeError();
       chunks.push(value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -898,10 +941,8 @@ export function createModelSettingsService(options: {
     ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
   });
   const nowFn = options.now ?? Date.now;
-  const resolveCacheTtlMs =
-    options.resolveCacheTtlMs ?? RESOLVE_CACHE_TTL_MS;
-  const discoverTimeoutMs =
-    options.discoverTimeoutMs ?? DISCOVER_TIMEOUT_MS;
+  const resolveCacheTtlMs = options.resolveCacheTtlMs ?? RESOLVE_CACHE_TTL_MS;
+  const discoverTimeoutMs = options.discoverTimeoutMs ?? DISCOVER_TIMEOUT_MS;
   let resolveGeneration = 0;
   let cachedResolve: {
     value: ModelConnectionRuntime;
@@ -996,7 +1037,9 @@ export function createModelSettingsService(options: {
     }
     const promise = (async () => {
       const saved = await options.store.read();
-      const runtime = saved ? await runtimeFrom(saved) : await fallbackRuntime();
+      const runtime = saved
+        ? await runtimeFrom(saved)
+        : await fallbackRuntime();
       syncPoolFromRuntime(runtime);
       if (resolveCacheTtlMs > 0 && resolveGeneration === generation) {
         cachedResolve = {
@@ -1075,7 +1118,9 @@ export function createModelSettingsService(options: {
           : undefined;
       invalidateResolveCache();
       let previousConnection: ModelConnectionConfig | null = null;
+      let previousSnapshot: ModelSettingsSnapshot | null = null;
       const saved = await options.store.update(async (current) => {
+        previousSnapshot = current;
         previousConnection = current?.connection ?? null;
         const currentPoolById = new Map(
           (current?.pooledKeys ?? []).map((item) => [item.id, item]),
@@ -1147,12 +1192,19 @@ export function createModelSettingsService(options: {
         };
       }, actorUserId);
       invalidateResolveCache();
-      if (options.keyPool) {
-        const oldPid = poolIdFor(previousConnection ?? fallback);
-        const newPid = poolIdFor(saved.connection);
-        if (oldPid !== newPid) {
+      const changed = savedConnectionChanged(previousSnapshot, saved);
+      // provider 配置（地址 / 令牌 / 模型设置）变更后，绑定旧配置的冷却、拒绝熔断与密钥池冷却全部作废；
+      // 原样重存（没有实际变更）保留旧 hold，与 OpenBot #42565「未变的重启保留 hold」一致。
+      if (changed) {
+        invalidateModelCooldownsForConfigChange();
+        if (options.keyPool) {
+          const oldPid = poolIdFor(previousConnection ?? fallback);
+          const newPid = poolIdFor(saved.connection);
           options.keyPool.deletePool(oldPid);
+          options.keyPool.deletePool(newPid);
         }
+      }
+      if (options.keyPool) {
         syncPoolFromRuntime(await runtimeFrom(saved));
       }
       return projectWithPool(
@@ -1230,7 +1282,12 @@ export function createModelSettingsService(options: {
         let body: unknown;
         try {
           body = await readProbeJson(response);
-        } catch {
+        } catch (error) {
+          if (error instanceof ProbePayloadTooLargeError)
+            return finish(
+              false,
+              "接口返回内容超出大小限制（1 MB），没有采用；请检查接口地址和协议。",
+            );
           return finish(
             false,
             "接口返回格式不符合所选协议，请检查接口地址和协议。",

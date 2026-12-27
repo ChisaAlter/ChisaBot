@@ -61,7 +61,11 @@ export type QuotaWaitEvent =
       candidate: string;
       reason: string;
     }
-  | { phase: "end"; model: string; outcome: "recovered" | "switched" | "exhausted" };
+  | {
+      phase: "end";
+      model: string;
+      outcome: "recovered" | "switched" | "exhausted";
+    };
 export type QuotaWaitListener = (event: QuotaWaitEvent) => void;
 
 const quotaWaitListeners = new AsyncLocalStorage<QuotaWaitListener>();
@@ -101,21 +105,18 @@ export function chainFallbackListener<T>(
 ): T {
   const outer = listeners.getStore();
   if (!outer) return withFallbackListener(listener, run);
-  return withFallbackListener(
-    (use) => {
-      try {
-        listener(use);
-      } catch {
-        // 内层记录失败不影响外层与回答。
-      }
-      try {
-        outer(use);
-      } catch {
-        // 外层记录失败不影响回答。
-      }
-    },
-    run,
-  );
+  return withFallbackListener((use) => {
+    try {
+      listener(use);
+    } catch {
+      // 内层记录失败不影响外层与回答。
+    }
+    try {
+      outer(use);
+    } catch {
+      // 外层记录失败不影响回答。
+    }
+  }, run);
 }
 function announce(use: FallbackUse) {
   try {
@@ -180,7 +181,9 @@ export const STREAM_IDLE_MS = (() => {
   if (!raw) return 90_000;
   if (raw === "0" || raw.toLowerCase() === "off") return 0;
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3_600_000) : 90_000;
+  return Number.isFinite(n) && n > 0
+    ? Math.min(Math.floor(n), 3_600_000)
+    : 90_000;
 })();
 
 class FirstOutputTimeout extends Error {
@@ -447,6 +450,124 @@ const PLAN_UNAVAILABLE_TTL_MS = 30 * 60_000;
 const planUnavailable = new Map<string, number>();
 
 /**
+ * 模型连接配置版本（地址 / 令牌 / 模型设置变更时递增）。冷却、拒绝熔断、套餐不可用与连续失败
+ * 都只属于产生它们的配置版本；变更后旧状态全部作废，在途的旧配置请求也不能把失败写进新配置。
+ */
+let modelConfigVersion = 0;
+
+export function modelCooldownConfigVersion(): number {
+  return modelConfigVersion;
+}
+
+/**
+ * provider / 模型配置变更后调用：作废旧配置的冷却、熔断与套餐状态。
+ * 只作废状态，不等于放行：任何挂起的审批 / 确认卡片 / 高危工具调用仍必须走各自的明确确认流程。
+ */
+export function invalidateModelCooldownsForConfigChange(): number {
+  modelConfigVersion += 1;
+  resetModelCooldowns();
+  return modelConfigVersion;
+}
+
+const REDACTED_SECRET = "<REDACTED>";
+
+/** provider 返回的 error body / headers 进模型上下文前剥离凭据、令牌字段与长密钥串。 */
+export function redactProviderErrorText(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(
+      /\b(authorization\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?["']?[^\s"',;}]+["']?/gi,
+      `$1${REDACTED_SECRET}`,
+    )
+    .replace(
+      /\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
+      `$1${REDACTED_SECRET}`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9_-])(["']?(?:api[_-]?key|apikey|x-api-key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|password|credential)["']?\s*[:=]\s*)(["']?)([^"'\s,;&}]{4,})(\2)/gi,
+      (_match, prefix: string, quote: string) =>
+        `${prefix}${quote}${REDACTED_SECRET}${quote}`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{8,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|cb[pd]_[A-Za-z0-9_-]{12,})/g,
+      REDACTED_SECRET,
+    )
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, (match) =>
+      /[A-Za-z]/.test(match) && /[0-9]/.test(match) ? REDACTED_SECRET : match,
+    );
+}
+
+function redactHeaderRecord(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (/authorization|api[-_]?key|token|secret|cookie/i.test(key)) {
+      out[key] = REDACTED_SECRET;
+      changed = changed || item !== REDACTED_SECRET;
+      continue;
+    }
+    const next =
+      typeof item === "string" ? redactProviderErrorText(item) : item;
+    out[key] = next;
+    changed = changed || next !== item;
+  }
+  return changed ? out : value;
+}
+
+/** 抛给调用方 / 进模型上下文的错误对象：message、body 与 headers 中的密钥全部剥掉。 */
+export function redactProviderErrorForContext(
+  error: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): unknown {
+  if (typeof error === "string") return redactProviderErrorText(error);
+  if (!(error instanceof Error)) return error;
+  if (seen.has(error)) return error;
+  seen.add(error);
+  const raw = error as unknown as Record<string, unknown>;
+  const message = redactProviderErrorText(error.message ?? "");
+  const responseBody =
+    typeof raw.responseBody === "string"
+      ? redactProviderErrorText(raw.responseBody)
+      : raw.responseBody;
+  const body =
+    typeof raw.body === "string" ? redactProviderErrorText(raw.body) : raw.body;
+  const responseHeaders = redactHeaderRecord(raw.responseHeaders);
+  const headers = redactHeaderRecord(raw.headers);
+  const cause =
+    raw.cause !== undefined
+      ? redactProviderErrorForContext(raw.cause, seen)
+      : undefined;
+  const changed =
+    message !== error.message ||
+    responseBody !== raw.responseBody ||
+    body !== raw.body ||
+    responseHeaders !== raw.responseHeaders ||
+    headers !== raw.headers ||
+    (raw.cause !== undefined && cause !== raw.cause);
+  if (!changed) return error;
+  const clone = Object.create(Object.getPrototypeOf(error)) as Error;
+  Object.defineProperties(clone, Object.getOwnPropertyDescriptors(error));
+  const set = (key: string, value: unknown) => {
+    const descriptor = Object.getOwnPropertyDescriptor(error, key);
+    Object.defineProperty(clone, key, {
+      value,
+      writable: true,
+      configurable: true,
+      enumerable: descriptor?.enumerable ?? false,
+    });
+  };
+  set("message", message);
+  if (responseBody !== raw.responseBody) set("responseBody", responseBody);
+  if (body !== raw.body) set("body", body);
+  if (responseHeaders !== raw.responseHeaders)
+    set("responseHeaders", responseHeaders);
+  if (headers !== raw.headers) set("headers", headers);
+  if (raw.cause !== undefined && cause !== raw.cause) set("cause", cause);
+  return clone;
+}
+
+/**
  * 服务商拒绝模型（refused）的熔断：第一次拒绝冷却 10 分钟；冷却结束后再被拒绝一次，
  * 说明这个模型确实不可用，改为无限期 hold，直到主模型成功回答一轮、用户手动选择该模型
  * 或进程重启（resetModelCooldowns）。同一轮并发请求在首次 hold 期间再次被拒，保持原来的
@@ -556,10 +677,13 @@ function errorParts(error: unknown): { status?: number; text: string } {
   return { status, text: texts.join(" ") };
 }
 
-/** 日志里留一小段原始错误，事后能看出主模型到底为什么被拒。 */
+/** 日志里留一小段脱敏后的原始错误，事后能看出主模型到底为什么被拒。 */
 function errorSnippet(error: unknown): string {
   const { status, text } = errorParts(error);
-  return `${status ?? ""} ${text}`.replace(/\s+/g, " ").trim().slice(0, 240);
+  return redactProviderErrorText(`${status ?? ""} ${text}`)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
 }
 
 const QUOTA_TEXT =
@@ -798,9 +922,13 @@ export class FallbackExhaustedError extends Error {
       : "没有配置备用模型。";
     const causeMessage =
       cause instanceof Error ? cause.message : String(cause ?? "");
-    super(`fallback model call failed: ${detail}${causeMessage ? ` ${causeMessage}` : ""}`.trim());
+    super(
+      `fallback model call failed: ${detail}${
+        causeMessage ? ` ${redactProviderErrorText(causeMessage)}` : ""
+      }`.trim(),
+    );
     this.name = "FallbackExhaustedError";
-    this.cause = cause;
+    this.cause = redactProviderErrorForContext(cause);
     this.skipped = skipped;
     this.hadCandidates = hadCandidates;
     void primaryId;
@@ -849,7 +977,8 @@ export function fallbackLanguageModel<T>(
    * 已经开始输出后流中途报错：给这个模型记一次连续失败（下一次真失败的退避更长一档），但不进冷却、
    * 不换模型——错误顺着流原样上抛，这一轮不该被换掉。
    */
-  const midStreamFailure = (modelId: string) => () => {
+  const midStreamFailure = (modelId: string, callVersion: number) => () => {
+    if (callVersion !== modelConfigVersion) return;
     failures.set(modelId, (failures.get(modelId) ?? 0) + 1);
     log({
       type: "model-fallback",
@@ -860,6 +989,8 @@ export function fallbackLanguageModel<T>(
   };
   const wrap =
     (property: "doStream" | "doGenerate") => async (options: unknown) => {
+      const callVersion = modelConfigVersion;
+      const stillCurrent = () => callVersion === modelConfigVersion;
       const parentSignal = (options as { abortSignal?: AbortSignal } | null)
         ?.abortSignal;
       parentSignal?.throwIfAborted();
@@ -894,7 +1025,7 @@ export function fallbackLanguageModel<T>(
                   primaryOptions,
                   property,
                   deadlineMs,
-                  midStreamFailure(primaryId),
+                  midStreamFailure(primaryId, callVersion),
                   idleMs,
                 )
               : await primaryCall(primaryOptions);
@@ -905,16 +1036,19 @@ export function fallbackLanguageModel<T>(
                   rawResult,
                   idleMs,
                   parentSignal,
-                  midStreamFailure(primaryId),
+                  midStreamFailure(primaryId, callVersion),
                 )
               : rawResult;
           // 主模型答上了：探测恢复，连续失败计数与拒绝熔断清零。
-          failures.delete(primaryId);
-          refusalCounts.delete(primaryId);
-          refusalHolds.delete(primaryId);
+          if (stillCurrent()) {
+            failures.delete(primaryId);
+            refusalCounts.delete(primaryId);
+            refusalHolds.delete(primaryId);
+          }
           return result;
         } catch (error) {
-          if (parentSignal?.aborted) throw error;
+          if (parentSignal?.aborted) throw redactProviderErrorForContext(error);
+          if (!stillCurrent()) throw redactProviderErrorForContext(error);
           if (isSubscriptionError(error)) {
             markModelPlanUnavailable(primaryId, now());
             log({
@@ -923,13 +1057,13 @@ export function fallbackLanguageModel<T>(
               model: primaryId,
               error: errorSnippet(error),
             });
-            throw error;
+            throw redactProviderErrorForContext(error);
           }
           const why =
             error instanceof FirstOutputTimeout
               ? ("unavailable" as const)
               : fallbackReason(error);
-          if (!why) throw error;
+          if (!why) throw redactProviderErrorForContext(error);
           firstError = error;
           reason = why;
           if (why === "rejected") {
@@ -943,6 +1077,7 @@ export function fallbackLanguageModel<T>(
               () => primaryOptions,
             );
             parentSignal?.throwIfAborted();
+            if (!stillCurrent()) throw redactProviderErrorForContext(error);
             try {
               const rawRetryResult =
                 deadlineMs > 0 && list.some((id) => id !== primaryId)
@@ -964,12 +1099,17 @@ export function fallbackLanguageModel<T>(
                       parentSignal,
                     )
                   : rawRetryResult;
-              failures.delete(primaryId);
-              refusalCounts.delete(primaryId);
-              refusalHolds.delete(primaryId);
+              if (stillCurrent()) {
+                failures.delete(primaryId);
+                refusalCounts.delete(primaryId);
+                refusalHolds.delete(primaryId);
+              }
               return result;
             } catch (retryError) {
-              if (parentSignal?.aborted) throw retryError;
+              if (parentSignal?.aborted)
+                throw redactProviderErrorForContext(retryError);
+              if (!stillCurrent())
+                throw redactProviderErrorForContext(retryError);
               firstError = retryError;
               log({
                 type: "model-fallback",
@@ -979,6 +1119,7 @@ export function fallbackLanguageModel<T>(
               });
             }
           } else {
+            if (!stillCurrent()) throw redactProviderErrorForContext(error);
             const ms = cool(primaryId, why, error, now());
             log({
               type: "model-fallback",
@@ -1044,7 +1185,9 @@ export function fallbackLanguageModel<T>(
         });
         quotaWaitOpen = true;
       }
-      const closeQuotaWait = (outcome: "recovered" | "switched" | "exhausted") => {
+      const closeQuotaWait = (
+        outcome: "recovered" | "switched" | "exhausted",
+      ) => {
         if (!quotaWaitOpen) return;
         quotaWaitOpen = false;
         announceQuotaWait({ phase: "end", model: primaryId, outcome });
@@ -1098,7 +1241,7 @@ export function fallbackLanguageModel<T>(
                   sent,
                   property,
                   deadlineMs,
-                  midStreamFailure(id),
+                  midStreamFailure(id, callVersion),
                   idleMs,
                 )
               : await call(sent);
@@ -1108,10 +1251,10 @@ export function fallbackLanguageModel<T>(
                   rawFallbackResult,
                   idleMs,
                   parentSignal,
-                  midStreamFailure(id),
+                  midStreamFailure(id, callVersion),
                 )
               : rawFallbackResult;
-          failures.delete(id);
+          if (stillCurrent()) failures.delete(id);
           log({
             type: "model-fallback",
             event: "used",
@@ -1123,7 +1266,8 @@ export function fallbackLanguageModel<T>(
           closeQuotaWait("switched");
           return result;
         } catch (error) {
-          if (parentSignal?.aborted) throw error;
+          if (parentSignal?.aborted) throw redactProviderErrorForContext(error);
+          if (!stillCurrent()) throw redactProviderErrorForContext(error);
           // 备用模型的任何错误都不该挡住下一个候选（以前 404「model not found」直接抛出，后面的候选和主模型都没机会，§101）。
           const subError = isSubscriptionError(error);
           if (subError) markModelPlanUnavailable(id, now());
@@ -1151,9 +1295,7 @@ export function fallbackLanguageModel<T>(
             model: primaryId,
             fallback: id,
             reason: why ?? (subError ? "plan-unavailable" : "broken"),
-            cooldownSeconds: Number.isFinite(ms)
-              ? Math.round(ms / 1000)
-              : null,
+            cooldownSeconds: Number.isFinite(ms) ? Math.round(ms / 1000) : null,
             error: errorSnippet(error),
           });
         }
@@ -1165,7 +1307,9 @@ export function fallbackLanguageModel<T>(
           closeQuotaWait("recovered");
           return probed;
         } catch (probeError) {
-          if (parentSignal?.aborted) throw probeError;
+          if (parentSignal?.aborted)
+            throw redactProviderErrorForContext(probeError);
+          if (!stillCurrent()) throw redactProviderErrorForContext(probeError);
           // 探测也失败：主模型与所有候选都不可用，同样按链式兜底耗尽给出原因（R3-2.2）。
           log({
             type: "model-fallback",
@@ -1188,16 +1332,24 @@ export function fallbackLanguageModel<T>(
         }
       }
       // 链式兜底全部失败：把「为什么没有一个 backup 接管」讲清楚（R3-2.2），原因按分类给，
-      // 原始错误作为 cause 留在进程内日志里，message 只带脱敏后的摘要。
+      // cause 与 message 都先剥离密钥再离开本进程（error body / headers 不进模型上下文）。
       log({
         type: "model-fallback",
         event: "exhausted",
         model: primaryId,
-        skipped: skipped.map((row) => ({ model: row.model, reason: row.reason })),
+        skipped: skipped.map((row) => ({
+          model: row.model,
+          reason: row.reason,
+        })),
         candidatesConfigured: list.length > 0,
       });
       closeQuotaWait("exhausted");
-      throw new FallbackExhaustedError(firstError, primaryId, skipped, list.length > 0);
+      throw new FallbackExhaustedError(
+        firstError,
+        primaryId,
+        skipped,
+        list.length > 0,
+      );
     };
   return new Proxy(model as unknown as object, {
     get(object, property) {
