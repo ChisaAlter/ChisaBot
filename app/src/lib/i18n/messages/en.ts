@@ -2261,6 +2261,8 @@ export const en: MessageDictionary = {
   "notify.body.signInRequired": "Your Bot needs you to sign in to {origin}{reason}. Open the private sign-in form: {link}. Do not reply with a password here.",
   "notify.body.signInReasonSuffix": " ({reason})",
   "notify.body.questionAsked": "{bot} asks: {question}",
+  "notify.action.view": "View",
+  "notify.titleSeparator": ": ",
   "notify.fallback.needsInput": "A confirmation is waiting for you. Tap to review.",
   "notify.fallback.taskComplete": "A background task has finished. Tap to view.",
   "notify.fallback.reply": "You have a new reply.",

@@ -359,9 +359,13 @@ export function useReplyNotifications(): void {
         sanitizeNotificationExcerpt(event.agentName, 60) || "ChisaBot";
       const title =
         event.kind === "needs-input"
-          ? `${cleanAgentName} 需要你处理`
+          ? t("botProfile.attention.notificationTitle", {
+              name: cleanAgentName,
+            })
           : cleanAgentName;
       const body = formatReplyNotificationBody(event);
+      const viewLabel = t("notify.action.view");
+      const toastPrefix = `${title}${t("notify.titleSeparator")}`;
 
       if (
         getDesktopNotificationsEnabled() &&
@@ -391,7 +395,7 @@ export function useReplyNotifications(): void {
           };
         } catch {
           // 某些 WebView 禁止构造 Notification 时回落为站内轻提示
-          toast.action(`${title}：${body}`, "查看", () => {
+          toast.action(`${toastPrefix}${body}`, viewLabel, () => {
             void router.navigate({
               to: "/channel/$channelId",
               params: { channelId: event.channelId },
@@ -399,7 +403,7 @@ export function useReplyNotifications(): void {
           });
         }
       } else {
-        toast.action(`${title}：${body}`, "查看", () => {
+        toast.action(`${toastPrefix}${body}`, viewLabel, () => {
           void router.navigate({
             to: "/channel/$channelId",
             params: { channelId: event.channelId },

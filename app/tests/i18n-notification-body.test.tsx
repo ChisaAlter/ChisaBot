@@ -182,3 +182,21 @@ describe("question-asked structured notification i18n", () => {
     });
   });
 });
+
+describe("attention toast title/action follow the locale", () => {
+  test("zh-CN and en produce the matching title, separator and view label", async () => {
+    const { t } = await import("../src/lib/i18n");
+    setLocale("zh-CN");
+    expect(
+      t("botProfile.attention.notificationTitle", { name: "研究助理" }),
+    ).toBe("研究助理 需要你处理");
+    expect(t("notify.action.view")).toBe("查看");
+    expect(t("notify.titleSeparator")).toBe("：");
+    setLocale("en");
+    expect(
+      t("botProfile.attention.notificationTitle", { name: "Research Bot" }),
+    ).toBe("Research Bot needs your attention");
+    expect(t("notify.action.view")).toBe("View");
+    expect(t("notify.titleSeparator")).toBe(": ");
+  });
+});

@@ -2117,6 +2117,8 @@ export const zhCN = {
   "notify.body.signInRequired": "你的 Bot 需要你登录 {origin}{reason}。打开私密登录表单：{link}。请勿在此回复密码。",
   "notify.body.signInReasonSuffix": "（{reason}）",
   "notify.body.questionAsked": "{bot} 问你：{question}",
+  "notify.action.view": "查看",
+  "notify.titleSeparator": "：",
   "notify.fallback.needsInput": "有待处理的确认请求，点击查看",
   "notify.fallback.taskComplete": "后台任务已完成，点击查看",
   "notify.fallback.reply": "收到一条新回复",
