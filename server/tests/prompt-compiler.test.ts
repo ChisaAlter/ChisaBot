@@ -175,7 +175,13 @@ describe("BotPersonaConfig & TurnContext & Silent tokens", () => {
       false,
     );
     expect(isSilentScheduleReply("`NO_REPLY`")).toBe(false);
-    expect(isSilentScheduleReply("```\n[PASS]\n```")).toBe(false);
+    /*
+     * D6（OpenBot #40124 借鉴）起：整段 code fence 包裹纯净控制值按静默识别——小模型把
+     * 「无更新」写进 fence 是控制值的文本化，不是引用；routine-silent-wrapped-text.test.ts
+     * 正向锁定全部包装形态，这里保留「 fence 外还有话 / 行内反引号引用仍发布」的互补断言。
+     */
+    expect(isSilentScheduleReply("```\n[PASS]\n```")).toBe(true);
+    expect(isSilentScheduleReply("```\n[PASS]\n```\n以上是巡检结果")).toBe(false);
     expect(isSilentScheduleReply("HEARTBEAT_OK：服务器状态正常，CPU 15%")).toBe(
       false,
     );

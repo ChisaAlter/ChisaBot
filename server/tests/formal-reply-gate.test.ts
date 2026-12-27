@@ -11,7 +11,10 @@ import {
   parseSilentControlToken,
   type TurnRetryClaimPort,
 } from "../../shared/reply-gate";
-import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../shared/turn-context";
 import {
   assertModelHolds,
   type StateModel,
@@ -358,12 +361,7 @@ function buildReplyGateModel(
 }
 
 describe("Formal ReplyGate verification (BFS model checker + fast-check)", () => {
-  for (const scenario of [
-    "schedule",
-    "wake_up",
-    "group",
-    "direct",
-  ] as const) {
+  for (const scenario of ["schedule", "wake_up", "group", "direct"] as const) {
     for (const hasTools of [false, true]) {
       test(`BFS proves silent zero-flicker and <=1 retry for ${scenario} (hasTools=${hasTools})`, () => {
         const result = assertModelHolds(
@@ -404,7 +402,10 @@ describe("Formal ReplyGate verification (BFS model checker + fast-check)", () =>
         fc.constantFrom(...silentTokens),
         fc.constantFrom(...silentTriggers),
         fc.boolean(),
-        fc.array(fc.integer({ min: 1, max: 5 }), { minLength: 1, maxLength: 12 }),
+        fc.array(fc.integer({ min: 1, max: 5 }), {
+          minLength: 1,
+          maxLength: 12,
+        }),
         (token, triggerKind, hasTools, cutSizes) => {
           const ctx = turnContextForScenario(triggerKind);
           const buffer = createStreamingReplyGateBuffer({
@@ -467,7 +468,20 @@ describe("Formal ReplyGate verification (BFS model checker + fast-check)", () =>
     fc.assert(
       fc.property(
         fc.constantFrom(...tokens),
-        fc.constantFrom("说明：", "`", "```\n", "当无异常时输出 "),
+        /*
+         * D6（OpenBot #40124 借鉴）收窄了这条属性的前缀空间：原文用 "```\n" 前缀 + "\n```" 后缀
+         * 组合出的恰好是「整段 code fence 包裹纯净控制值」——D6 起这种形态按静默裁决（小模型把
+         * 控制值写进 fence 是「无更新」的文本化，不是引用）。这条属性锁的纪律是「控制值之外还有
+         * 别的话必须原样发布」，所以 fence 前缀固定带上说明文字，使生成的文本永远落在「引用/ prose」
+         * 一侧——这不是放宽测试：整段 fence 的静默判定由 server/tests/routine-silent-wrapped-text.test.ts
+         * 正向锁定，这里锁的是互补的另一半。
+         */
+        fc.constantFrom(
+          "说明：",
+          "`",
+          "当无异常时输出 ",
+          "```\n注意这个标记：",
+        ),
         fc.constantFrom(" 表示跳过。", "` 已配置。", "\n```", "；详情见日志。"),
         fc.constantFrom("schedule", "wake_up", "group") as fc.Arbitrary<
           "schedule" | "wake_up" | "group"

@@ -9,8 +9,65 @@ export const SCHEDULE_DEFAULT_TZ = "Asia/Shanghai";
  * 主动巡检 / 盯盘类定时任务：当机器人检查后发现「暂无新动态 / 无需打扰用户」时，
  * 仅回复完整控制值 ⟦chisabot:silent⟧、HEARTBEAT_OK、NO_REPLY 或 [PASS]，
  * 系统将静默记录运行完成并从对话历史中收起该次空巡检，做到「无事不打扰，有事主动开口」。
+ *
+ * 与 shared/reply-gate.ts 的 `extractSilentControlToken` 同一宽容度（定时任务收尾是终局语义裁决，
+ * 不是流式暂存）：小模型把控制值写进整段 code fence / 假工具调用 / JSON 也按静默识别——否则这种
+ * 文本会原样推给 IM 或留在对话里，把「无事不打扰」变成最吵的一种打扰。判定纪律同样是「整段」：
+ * 控制值之外还写着别的话不算静默。两个函数是同一份逻辑的两份实现（reply-gate 依赖本文件的
+ * SCHEDULE_SILENT_MARKER，反向 import 会成环），判据变化必须两边同步——
+ * server/tests/routine-silent-wrapped-text.test.ts 锁住两边行为一致。
  */
 export function isSilentScheduleReply(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (
+    t === SCHEDULE_SILENT_MARKER ||
+    /^(?:HEARTBEAT_OK|NO_REPLY|\[PASS\])$/i.test(t) ||
+    /^(?:无事不打扰|无需打扰|暂无异常无需打扰)[。.！!]?$/.test(t)
+  ) {
+    return true;
+  }
+  // 整段包装形态（小模型把工具调用写成文本）：code fence / execute({code}) / JSON。
+  if (t.length > 2000) return false;
+  const fence = /^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n?\s*```$/.exec(t);
+  if (fence && isStrictlySilentInner(fence[1] ?? "")) return true;
+  const execute =
+    /^execute\(\s*\{?\s*["']?code["']?\s*:\s*["'`]([\s\S]*?)["'`]\s*\}?\s*\)\s*;?$/i.exec(
+      t,
+    );
+  if (execute && isStrictlySilentInner(execute[1] ?? "")) return true;
+  if (t.startsWith("{") && t.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(t);
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed)
+      ) {
+        const record = parsed as Record<string, unknown>;
+        // 只认单键对象——多出来的键就是「还有别的话」，与整段判定纪律一致。
+        if (Object.keys(record).length === 1) {
+          for (const key of ["action", "status", "result", "reply"]) {
+            const value = record[key];
+            if (typeof value !== "string") continue;
+            if (isStrictlySilentInner(value)) return true;
+            if (
+              /^(?:silent|no_update|nothing_new|no-update)$/i.test(value.trim())
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch {
+      /* ignore: 不是合法 JSON 则不是包装形态 */
+    }
+  }
+  return false;
+}
+
+/** 严格整段控制值判定（isSilentScheduleReply 的内层复核，与 parseSilentControlToken 同判据）。 */
+function isStrictlySilentInner(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
   return (

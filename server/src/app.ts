@@ -112,6 +112,7 @@ import {
   mountAttachmentAndCoworkerRoutes,
 } from "./runtime/app-coworker-routes";
 import { mountStaticApp } from "./runtime/static-app";
+import { cancelSchedulesForDeletedThreads } from "./schedules/service";
 import {
   applySecurityHeaders,
   createPrincipalRateLimiter,
@@ -659,6 +660,21 @@ export function createApp(
         auditStore,
         attachmentDatabase,
         primaryAgentService,
+        // D11 / OpenBot #39691 同族：频道软删时停收尾——停止进行中回合 + 取消挂载例程，
+        // 与单聊线程删除的生命周期处理对齐。缺 localBackend（非 local 运行时模式）时退化为仅盖 deletedAt。
+        localBackend && attachmentDatabase
+          ? {
+              stopActiveTurn: async (threadId) => {
+                await localBackend.control.stop({ threadId }).catch(() => {});
+              },
+              cancelSchedules: (ownerUserId, threadIds) =>
+                cancelSchedulesForDeletedThreads(
+                  attachmentDatabase.$client,
+                  ownerUserId,
+                  threadIds,
+                ),
+            }
+          : undefined,
       ),
     );
   }
