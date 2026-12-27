@@ -80,8 +80,10 @@ function buildAsarFixture(fixtureDir) {
   const appDir = path.join(fixtureDir, "app");
   const subDir = path.join(appDir, "sub");
   const dshSrcDir = path.join(appDir, "runtime", "dsh", "src");
+  const bridgeDir = path.join(appDir, "agent-runtime");
   fs.mkdirSync(subDir, { recursive: true });
   fs.mkdirSync(dshSrcDir, { recursive: true });
+  fs.mkdirSync(bridgeDir, { recursive: true });
 
   fs.writeFileSync(
     path.join(appDir, "package.json"),
@@ -167,6 +169,51 @@ export function expandActiveAttempt() {}
   fs.writeFileSync(
     path.join(dshSrcDir, "readiness.mjs"),
     `export function inspectDshRuntime() { return { ok: true }; }
+`,
+  );
+
+  /*
+   * worker-extract.mjs：与 subagent-bridge.js 的 asar→外部提取链同形。
+   *
+   * OpenBot #41947 的形态：构建产物布局变化后，「按相对路径找 worker」的假设静默失效——
+   * 宿主进程（Electron 主进程，能读 asar）一切正常，被交给外部 node 进程的路径却指向
+   * asar 内部，worker 永远启动不了。这里复现整条链的每一步并逐项断言：
+   *   1. 主进程侧 readFileSync 能读出 asar 内的脚本（Electron 的 asar 补丁只在 Electron 运行时存在）；
+   *   2. 提取落盘到 asar 外临时目录后，内容逐字节一致；
+   *   3. 提取后的路径不再含 .asar——这是外部进程能读到它的前提。
+   */
+  fs.writeFileSync(
+    path.join(bridgeDir, "stdio-worker-fixture.js"),
+    `"use strict";\n// fixture: stands in for subagent-mcp-stdio.js inside the asar\nmodule.exports = 1;\n`,
+  );
+  fs.writeFileSync(
+    path.join(appDir, "worker-extract.mjs"),
+    `import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+const here = dirname(fileURLToPath(import.meta.url));
+const results = [];
+const insideAsar = join(here, "agent-runtime", "stdio-worker-fixture.js");
+let body = "";
+try {
+  body = readFileSync(insideAsar, "utf8");
+  results.push(body.length > 0 ? "asar-readfile:ok" : "asar-readfile:FAIL:empty");
+} catch (error) {
+  results.push("asar-readfile:FAIL:" + error.message);
+}
+try {
+  const tempDir = mkdtempSync(join(tmpdir(), "smoke-extract-"));
+  const extracted = join(tempDir, "stdio-worker-fixture.js");
+  writeFileSync(extracted, body, { mode: 0o600 });
+  const reread = readFileSync(extracted, "utf8");
+  results.push(reread === body ? "extract-roundtrip:ok" : "extract-roundtrip:FAIL:content-mismatch");
+  results.push(extracted.includes(".asar") ? "extract-outside-asar:FAIL:still-inside" : "extract-outside-asar:ok");
+} catch (error) {
+  results.push("extract-roundtrip:FAIL:" + error.message);
+}
+console.log(JSON.stringify(results));
+process.exit(results.some((r) => r.includes("FAIL")) ? 1 : 0);
 `,
   );
 
@@ -292,6 +339,19 @@ function smokePackagedRuntime({ printOnly = false } = {}) {
       "asar 内服务端入口形态（createRequire + dsh 动态 import 链）",
     );
     ok(`asar 服务端入口形态通过：${serverEntries.join(", ")}`);
+
+    // 2.5 worker 提取链形态（subagent-mcp-stdio 同形，OpenBot #41947 的教训）：
+    //     主进程读 asar 内 worker 脚本 → 提取到 asar 外 → 外部进程按该路径读它。
+    //     任何一环断裂，外部 agent 的 MCP 子进程永远启动不了，而宿主侧毫无迹象。
+    const extractResult = runAsarEntry(
+      electronBin,
+      path.join(asarPath, "worker-extract.mjs"),
+    );
+    const extractEntries = assertProbeOk(
+      extractResult,
+      "asar worker 提取链形态（readFileSync → 提取落盘 → asar 外重读）",
+    );
+    ok(`asar worker 提取链形态通过：${extractEntries.join(", ")}`);
 
     // 3. 注入面对照：NODE_OPTIONS=--permission 必须让同一路径失败。
     //    若此处不失败，说明 Node/Electron 行为变化使风险模型失效，冒烟脚本本身需要重估。

@@ -59,6 +59,7 @@ import {
 } from "./preview-shot";
 import { createProfiles, numberFromEnv, VIEWPORT } from "./profiles";
 import { inspectPage } from "./readable-text";
+import { redactDiagnosticText } from "./redaction";
 import {
   EXEC_MAX_TIMEOUT_MS,
   parseExecTimeout,
@@ -918,7 +919,10 @@ serve<StreamData>({
           JSON.stringify({
             type: "screencast-input-error",
             message: message.type,
-            error: String(error),
+            // Playwright 错误文本常引用页面 URL（带签名 query），日志里只留打码后的文本。
+            error: redactDiagnosticText(
+              error instanceof Error ? error.message : error,
+            ),
           }),
         );
         ws.send(
@@ -2407,3 +2411,34 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     void shutDown(signal, 0);
   });
 }
+
+/*
+ * 未捕获异常与未处理拒绝的最后一道记录：容器编排（s6 / restart policy）负责把这个进程拉回来，
+ * 所以这里唯一的职责是让死因进日志——且进日志前必须脱敏。Playwright/CDP 的错误文本常引用
+ * 上游 URL（带签名 query、userinfo）与请求头，原样写出就是把会话凭据存进容器日志。
+ * 不 swallow：uncaughtException 之后进程状态不可信，记录即退出，由重启策略重建干净进程；
+ * unhandledRejection 只记录——它多半来自一条已经输掉的竞速（半死浏览器的 teardown），
+ * 进程本身仍然完好，杀掉它反而把其他 Bot 的浏览器一起拖下水。
+ */
+process.on("uncaughtException", (error: unknown) => {
+  console.error(
+    JSON.stringify({
+      type: "computer-fatal",
+      kind: "uncaughtException",
+      error: redactDiagnosticText(
+        error instanceof Error ? (error.stack ?? error.message) : error,
+      ),
+    }),
+  );
+  process.exit(1);
+});
+process.on("unhandledRejection", (error: unknown) => {
+  console.error(
+    JSON.stringify({
+      type: "computer-unhandled-rejection",
+      error: redactDiagnosticText(
+        error instanceof Error ? (error.stack ?? error.message) : error,
+      ),
+    }),
+  );
+});

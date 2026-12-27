@@ -41,12 +41,14 @@ describe("scripts/smoke-packaged-runtime.js fixture & probe parsing", () => {
       for (const rel of [
         "main.js",
         "spawned.mjs",
+        "worker-extract.mjs",
         "package.json",
         "sub/helper.cjs",
         "sub/mod.mjs",
         "sub/pkg.json",
         "runtime/dsh/src/client.mjs",
         "runtime/dsh/src/readiness.mjs",
+        "agent-runtime/stdio-worker-fixture.js",
       ]) {
         assert.ok(
           fs.existsSync(path.join(appDir, rel)) &&
