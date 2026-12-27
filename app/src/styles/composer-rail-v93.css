@@ -2839,7 +2839,7 @@ html.dark
   --side-w: clamp(190px, 23vw, 230px);
   --chat-composer-bottom-gap: 10px;
   --roster-control-left: 8px;
-  padding: 8px;
+  padding: 0 8px 8px 0;
   background: var(--stage-bg);
 }
 
@@ -2882,6 +2882,23 @@ html[data-desktop] .a-monolith[data-has-workbench] :is(.chat-sidebar-caption, .g
 }
 
 html[data-desktop] .a-monolith[data-has-workbench] :is(button, a, .rail-tabs, .glass-rail-handle) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* 右栏头部在顶栏之后渲染，它的整宽拖动矩形会盖住先渲染的窗口按钮挖孔，
+ * 点击被当成拖窗。头部末尾的 guard 把窗控所在区域再标回 no-drag。 */
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head {
+  position: relative;
+}
+
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head-drag-guard {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--win-ctrls-w, 126px);
+  pointer-events: none;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -3676,7 +3693,8 @@ html .glass-shell .a-monolith[data-preferences] {
   }
 
   .a-monolith[data-settings-window][data-preferences].side-collapsed .page > .ph { padding-left: 32px; }
-  html[data-desktop="darwin"] .a-monolith[data-settings-window][data-preferences].side-collapsed .page > .ph { padding-left: 108px; }
+  /* macOS 红绿灯（hiddenInset）在窗口左上角：左栏收起后页头贴到窗边，标题与返回面包屑要让出红绿灯安全区。 */
+  html[data-desktop="darwin"] .a-monolith[data-preferences].side-collapsed .page > .ph { padding-left: 108px; }
 
   .a-monolith[data-preferences] .page .ph-title {
     font-size: 16px;
