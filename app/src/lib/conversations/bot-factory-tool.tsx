@@ -244,16 +244,17 @@ export function FactoryCard({
       >
         <TurnTimelineNode
           meta={badge}
-          state={
-            running ? "running" : state === "refused" ? "failed" : "done"
-          }
+          state={running ? "running" : state === "refused" ? "failed" : "done"}
           title={title}
         >
           <div className="tl-inset-node" data-surface="inset">
             {(rows ?? [])
               .filter((row) => row.value)
               .map((row) => (
-                <div className="bot-exchange-row flex gap-2 text-xs" key={row.label}>
+                <div
+                  className="bot-exchange-row flex gap-2 text-xs"
+                  key={row.label}
+                >
                   <span className="bot-exchange-k shrink-0 text-[var(--ink-4)]">
                     {row.label}
                   </span>
@@ -491,18 +492,26 @@ type MutationName = Exclude<FactoryToolName, "list_managed_bots">;
 function FactoryMutation({
   name,
   toolCallId,
+  callKey,
   result,
   children,
 }: {
   name: MutationName;
   toolCallId: string;
+  callKey?: string;
   result: string | undefined;
   children: ReactNode;
 }) {
   useAgentsInvalidated(result !== undefined && factorySucceeded(name, result));
   return result === undefined ? (
-    <InlineApproval toolCallId={toolCallId} fallback={children} />
-  ) : children;
+    <InlineApproval
+      callKey={callKey}
+      toolCallId={toolCallId}
+      fallback={children}
+    />
+  ) : (
+    children
+  );
 }
 
 function useFactoryMutation<S extends z.ZodType>({
@@ -518,7 +527,12 @@ function useFactoryMutation<S extends z.ZodType>({
     name,
     parameters,
     render: (props) => (
-      <FactoryMutation name={name} result={props.result} toolCallId={props.toolCallId}>
+      <FactoryMutation
+        name={name}
+        result={props.result}
+        toolCallId={props.toolCallId}
+        callKey={props.callKey}
+      >
         {render(props)}
       </FactoryMutation>
     ),

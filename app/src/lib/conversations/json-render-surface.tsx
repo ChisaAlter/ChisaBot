@@ -5,10 +5,10 @@ import {
   type Spec,
 } from "@json-render/react";
 import { useMemo, useRef } from "react";
-import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
 import { LinkCardStack } from "@/components/rich-previews/link-card";
 import { ImagePile } from "@/components/rich-previews/rich-previews";
+import { useExternalConnection } from "@/hooks";
+import { objectConnectionKey } from "@/lib/connection-key";
 import "@/components/chat/turn-timeline.css";
 import { useConversation } from "@/lib/conversations/conversation";
 import {
@@ -44,11 +44,13 @@ export function JsonRenderSurface({
   streaming,
   title,
   toolCallId,
+  callKey,
 }: {
   spec: Spec;
   streaming: boolean;
   title?: string;
   toolCallId?: string;
+  callKey?: string;
 }) {
   const conversation = useConversation();
   const conversationRef = useRef(conversation);
@@ -65,7 +67,7 @@ export function JsonRenderSurface({
   );
   const answered =
     !streaming && toolCallId && choiceOptions.length > 0
-      ? (conversation?.replyAfter?.(toolCallId) ?? null)
+      ? (conversation?.replyAfter?.(toolCallId, callKey) ?? null)
       : null;
   // 最外层不是 Card、又有字直接落在背景上：整张界面自己当外壳（DESIGN.md §29，shared/json-render/shell.ts）。
   const shell = useMemo(() => needsShell(spec), [spec]);
@@ -165,7 +167,9 @@ export function JsonRenderSurface({
       aria-busy={streaming || undefined}
       aria-label={title || "机器人生成的界面"}
       className={
-        shell ? "jr-surface jr-surface-full jr-card" : "jr-surface jr-surface-full"
+        shell
+          ? "jr-surface jr-surface-full jr-card"
+          : "jr-surface jr-surface-full"
       }
       data-streaming={streaming || undefined}
       data-surface={shell ? "bubble" : undefined}

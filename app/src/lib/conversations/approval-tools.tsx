@@ -47,6 +47,7 @@ export function useComputerToolRenderer<S extends z.ZodType>(tool: {
     const Original = tool.render;
     const Renderer = (props: ToolRenderProps<z.infer<S>>) => (
       <InlineApproval
+        callKey={props.callKey}
         toolCallId={props.toolCallId}
         fallback={Original ? <Original {...props} /> : null}
       />

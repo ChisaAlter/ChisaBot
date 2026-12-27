@@ -10,8 +10,9 @@ type Conversation = {
   /**
    * 这次工具调用之后，用户说的第一句话（CB-090）。对话里的选项卡片靠它在刷新 / 换设备后认出「选过哪一个」：
    * 选项点下去就是以用户身份发出 `ask` 的那句话，所以答案就在对话记录里，不用另存。
+   * 第二个参数是这一行工具调用的唯一行身份（重复 call id 时是 `call_0#2` 这类位置键）。
    */
-  replyAfter?: (toolCallId: string) => string | null;
+  replyAfter?: (toolCallId: string, callKey?: string) => string | null;
 };
 
 const ConversationContext = createContext<Conversation | null>(null);
@@ -22,16 +23,12 @@ export function ConversationProvider({
   children,
 }: {
   ask: (text: string) => void;
-  replyAfter?: (toolCallId: string) => string | null;
+  replyAfter?: (toolCallId: string, callKey?: string) => string | null;
   children: ReactNode;
 }) {
   // Keep context identity stable across unrelated composer renders.
   const value = useMemo(() => ({ ask, replyAfter }), [ask, replyAfter]);
-  return (
-    <ConversationContext value={value}>
-      {children}
-    </ConversationContext>
-  );
+  return <ConversationContext value={value}>{children}</ConversationContext>;
 }
 
 /** The conversation this component is drawn in, if it is drawn in one. */
@@ -69,14 +66,20 @@ function textOf(content: unknown): string {
 export function replyAfterToolCall(
   messages: readonly MessageLike[],
   toolCallId: string,
+  occurrence = 0,
 ): string | null {
   let at = -1;
+  let callOrdinal = 0;
+  let resultOrdinal = 0;
   messages.forEach((message, index) => {
-    if (
-      message.toolCallId === toolCallId ||
-      message.toolCalls?.some((call) => call.id === toolCallId)
-    ) {
-      at = index;
+    if (message.toolCallId === toolCallId) {
+      if (resultOrdinal === occurrence) at = Math.max(at, index);
+      resultOrdinal += 1;
+    }
+    for (const call of message.toolCalls ?? []) {
+      if (call.id !== toolCallId) continue;
+      if (callOrdinal === occurrence) at = Math.max(at, index);
+      callOrdinal += 1;
     }
   });
   if (at < 0) return null;

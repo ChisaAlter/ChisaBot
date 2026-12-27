@@ -1,6 +1,6 @@
 import { IconCircleCheck, IconCircleX, IconLock } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { ToolLine } from "@/components/channels/tool-line";
 import { DecisionCard } from "@/components/chat/decision-card";
@@ -16,6 +16,11 @@ import {
 } from "@/components/ui/dialog";
 import { useExternalConnection } from "@/hooks";
 import type { ToolRenderProps } from "@/lib/chat/renderers";
+import {
+  assignToolCallRequests,
+  resolveToolCallBinding,
+  useToolCallBindings,
+} from "@/lib/chat/tool-call-binding";
 import { client } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
@@ -67,11 +72,23 @@ function SignInCall({
   result,
   status,
   toolCallId,
+  callKey,
 }: ToolRenderProps<{ site: string; reason?: string }>) {
   const visibility = useKeptVisibility();
   const queryClient = useQueryClient();
+  const bindings = useToolCallBindings();
   const waitingRef = useRef(result === undefined);
   waitingRef.current = result === undefined;
+  const { binding, candidates } = useMemo(
+    () =>
+      resolveToolCallBinding(bindings, {
+        ...(callKey ? { callKey } : {}),
+        callId: toolCallId,
+        toolName: "computer_request_sign_in",
+        hasResult: result !== undefined,
+      }),
+    [bindings, callKey, toolCallId, result],
+  );
   const requests = useQuery({
     queryKey: ["passwords", "pending"],
     enabled: result === undefined,
@@ -82,12 +99,17 @@ function SignInCall({
     refetchIntervalInBackground: false,
     queryFn: async () =>
       (await client("/api/sign-in-requests")).json() as Promise<{
-        requests: { id: string; toolCallId?: string }[];
+        requests: {
+          id: string;
+          toolCallId?: string;
+          status?: string;
+          createdAt?: string;
+        }[];
       }>,
   });
   useExternalConnection(
     result === undefined
-      ? `sign-in-vis:${toolCallId}:${objectConnectionKey(visibility)}:${objectConnectionKey(queryClient)}`
+      ? `sign-in-vis:${binding?.key ?? toolCallId}:${objectConnectionKey(visibility)}:${objectConnectionKey(queryClient)}`
       : false,
     () => {
       let wasVisible = visibility.get();
@@ -103,10 +125,24 @@ function SignInCall({
     },
   );
   const outcome = parse(result);
+  const assignedIds = useMemo(() => {
+    if (!binding) return new Set<string>();
+    const pending = (requests.data?.requests ?? [])
+      .filter((request) => typeof request.toolCallId === "string")
+      .map((request) => ({
+        id: request.id,
+        toolCallId: request.toolCallId ?? "",
+        status: request.status ?? "pending",
+        createdAt: request.createdAt,
+      }));
+    const matched =
+      assignToolCallRequests(candidates, pending).byCallKey.get(binding.key) ??
+      [];
+    return new Set(matched.map((request) => request.id));
+  }, [binding, candidates, requests.data?.requests]);
   const requestId =
     outcome.requestId ??
-    requests.data?.requests.find((request) => request.toolCallId === toolCallId)
-      ?.id;
+    requests.data?.requests.find((request) => assignedIds.has(request.id))?.id;
   return (
     <SignInCard
       outcome={outcome}
@@ -135,7 +171,8 @@ export function SignInCard({
   const signedIn = Boolean(outcome.signedIn);
   const displaySite = site || outcome.site || "目标网站";
   const subtitle = running
-    ? reason?.trim() || "在机器人浏览器中完成私有登录，密码与会话不进入对话记录。"
+    ? reason?.trim() ||
+      "在机器人浏览器中完成私有登录，密码与会话不进入对话记录。"
     : (outcome.result ?? outcome.reason) ||
       (signedIn ? "已完成登录，机器人可继续操作。" : "未完成登录。");
 

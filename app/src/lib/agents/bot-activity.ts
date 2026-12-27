@@ -488,17 +488,32 @@ export function activityOf(
   interrupted = false,
 ): BotActivity | null {
   if (!busy) return interrupted ? "interrupted" : null;
-  const answered = new Set<string>();
+  let turnStart = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message.role === "user") break;
-    if (message.role === "tool") {
-      answered.add(message.toolCallId);
-      continue;
+    if (messages[i]?.role === "user") {
+      turnStart = i;
+      break;
     }
-    if (message.role === "assistant" && Array.isArray(message.toolCalls)) {
-      for (const call of message.toolCalls)
-        if (!answered.has(call.id)) return "working";
+  }
+  const resultCounts = new Map<string, number>();
+  for (let i = turnStart + 1; i < messages.length; i++) {
+    const message = messages[i];
+    if (message?.role === "tool") {
+      resultCounts.set(
+        message.toolCallId,
+        (resultCounts.get(message.toolCallId) ?? 0) + 1,
+      );
+    }
+  }
+  const callCounts = new Map<string, number>();
+  for (let i = turnStart + 1; i < messages.length; i++) {
+    const message = messages[i];
+    if (message?.role !== "assistant" || !Array.isArray(message.toolCalls))
+      continue;
+    for (const call of message.toolCalls) {
+      const index = callCounts.get(call.id) ?? 0;
+      callCounts.set(call.id, index + 1);
+      if ((resultCounts.get(call.id) ?? 0) <= index) return "working";
     }
   }
   return "thinking";
@@ -533,7 +548,8 @@ export function deriveBotLiveTelemetry({
     }
   }
 
-  const toolResults = new Map<string, string>();
+  const toolResultQueues = new Map<string, string[]>();
+  const callOccurrences = new Map<string, number>();
   const pendingToolNames: string[] = [];
   const allToolNames: string[] = [];
   const workCalls: WorkCall[] = [];
@@ -550,7 +566,9 @@ export function deriveBotLiveTelemetry({
         typeof message.content === "string"
           ? message.content
           : extractMessageText(message.content);
-      toolResults.set(message.toolCallId, rawContent);
+      const queue = toolResultQueues.get(message.toolCallId);
+      if (queue) queue.push(rawContent);
+      else toolResultQueues.set(message.toolCallId, [rawContent]);
     }
   }
 
@@ -570,7 +588,9 @@ export function deriveBotLiveTelemetry({
       const name = typeof fn?.name === "string" ? fn.name : "";
       if (!name) continue;
       const rawArgs = typeof fn?.arguments === "string" ? fn.arguments : "{}";
-      const result = toolResults.get(call.id);
+      const ordinal = callOccurrences.get(call.id) ?? 0;
+      callOccurrences.set(call.id, ordinal + 1);
+      const result = toolResultQueues.get(call.id)?.[ordinal];
       const hasResult = result !== undefined;
       const stoppedCall = isTurnStopped && workCallInterrupted(result);
 
@@ -819,8 +839,12 @@ export function resolveIslandSummary(
         const detail = topAttention.target?.trim();
         if (topAttention.handOff) {
           return {
-            compactLine: origin ? `请亲自完成「${clipText(origin, 7)}」` : "需要你亲自完成",
-            expandedLine: detail ? `请亲自完成：${clipText(detail, 28)}` : "完成后请标记，也可以拒绝这项操作。",
+            compactLine: origin
+              ? `请亲自完成「${clipText(origin, 7)}」`
+              : "需要你亲自完成",
+            expandedLine: detail
+              ? `请亲自完成：${clipText(detail, 28)}`
+              : "完成后请标记，也可以拒绝这项操作。",
           };
         }
         const compactLine = origin

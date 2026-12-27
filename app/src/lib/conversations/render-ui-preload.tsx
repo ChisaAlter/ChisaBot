@@ -16,6 +16,7 @@ export const JsonRenderSurface = lazyPart<{
   streaming: boolean;
   title?: string;
   toolCallId?: string;
+  callKey?: string;
 }>(
   () => import("./json-render-surface").then((m) => m.JsonRenderSurface),
   () => <RenderUiPlaceholder />,

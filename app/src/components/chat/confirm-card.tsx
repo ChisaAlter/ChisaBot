@@ -26,6 +26,11 @@ import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { continuationError } from "@/lib/chat/continuation";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
+  assignToolCallRequests,
+  resolveToolCallBinding,
+  useToolCallBindings,
+} from "@/lib/chat/tool-call-binding";
+import {
   confirmKeys,
   decideConfirmation,
   retryConfirmation,
@@ -475,39 +480,38 @@ function useChatRunning() {
 /** 一个工具调用下面的确认卡片。 */
 export function ToolCallConfirmCards({
   toolCallId,
+  callKey,
+  toolName,
   answered,
   recent,
 }: {
   toolCallId: string;
+  /** 这一行工具调用的唯一行身份（重复 call id 时是 `call_0#2` 这类位置键）。 */
+  callKey?: string;
+  toolName?: string;
   answered: boolean;
   recent: boolean;
 }) {
-  const ids = useMemo(() => [toolCallId], [toolCallId]);
-  const done = useMemo(
-    () => (answered ? new Set([toolCallId]) : new Set<string>()),
-    [answered, toolCallId],
+  const bindings = useToolCallBindings();
+  const { binding, candidates } = useMemo(
+    () =>
+      resolveToolCallBinding(bindings, {
+        ...(callKey ? { callKey } : {}),
+        callId: toolCallId,
+        ...(toolName ? { toolName } : {}),
+        hasResult: answered,
+      }),
+    [bindings, callKey, toolCallId, toolName, answered],
   );
-  return <ToolConfirmCards answered={done} ids={ids} recent={recent} />;
-}
-
-function ToolConfirmCards({
-  ids,
-  answered,
-  recent,
-}: {
-  ids: readonly string[];
-  answered: ReadonlySet<string>;
-  recent: boolean;
-}) {
   const chat = useConversationScope();
   const threadId = chat?.threadId ?? null;
   const running = useChatRunning();
-  const open = (running || recent) && ids.some((id) => !answered.has(id));
-  const list = useThreadConfirmations(ids.length ? threadId : null, open);
+  const open = (running || recent) && !answered;
+  const list = useThreadConfirmations(threadId, open);
   const queryClient = useQueryClient();
   useExternalConnection(
-    !running && recent && threadId && ids.length > 0
-      ? `${threadId}\0${ids.length}`
+    !running && recent && threadId
+      ? `${threadId}\0${binding?.key ?? toolCallId}`
       : null,
     () => {
       if (threadId) {
@@ -517,8 +521,24 @@ function ToolConfirmCards({
       }
     },
   );
+  const assigned = useMemo(() => {
+    if (!binding) return new Set<string>();
+    const requests = (list.data ?? [])
+      .filter((request) => Boolean(request.toolCallId))
+      .map((request) => ({
+        id: request.id,
+        toolCallId: request.toolCallId ?? "",
+        toolName: request.tool,
+        status: request.status,
+        createdAt: request.createdAt,
+      }));
+    const matched =
+      assignToolCallRequests(candidates, requests).byCallKey.get(binding.key) ??
+      [];
+    return new Set(matched.map((request) => request.id));
+  }, [binding, candidates, list.data]);
   const cards = (list.data ?? [])
-    .filter((request) => request.toolCallId && ids.includes(request.toolCallId))
+    .filter((request) => request.toolCallId && assigned.has(request.id))
     .reverse();
   if (!cards.length) return null;
   return (

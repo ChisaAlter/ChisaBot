@@ -63,9 +63,12 @@ export const ROUTE_PRELOAD_BUDGETS: Readonly<
  * dictionary while keeping ~3% headroom; chat/tasks/workflows/bots budgets are unchanged.
  * Wave 4 added the command palette and voice call sheet/pod keys (~80 keys in both dictionaries),
  * so settings/admin were raised once more to keep the same headroom.
+ * Wave 14 added tool-call row binding for waiting-input cards when model-generated call ids repeat
+ * (approval/confirm/sign-in/render-ui pairing by occurrence); compose was raised once to fit it
+ * while keeping the same ~1% headroom.
  */
 export const FIRST_SCREEN_GZIP_BUDGETS: Readonly<Record<string, number>> = {
-  compose: 960_000,
+  compose: 970_000,
   chat: 1_330_000,
   settings: 730_000,
   admin: 730_000,
@@ -618,7 +621,9 @@ if (import.meta.main) {
       console.error("");
       console.error(formatFirstLoadReport(analyzeFirstLoad(distDir)));
     } catch {
-      console.error("（定位报告生成失败；手动运行 bun run --filter app first-load）");
+      console.error(
+        "（定位报告生成失败；手动运行 bun run --filter app first-load）",
+      );
     }
     process.exit(1);
   }

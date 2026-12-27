@@ -426,19 +426,27 @@ export const OPEN_TOOL_CALL_CREDIT_MS = 15 * 60_000;
  * 碰到 user 说明调用的结果不可能跨过来（结果先于下一轮），同样没有在飞。
  */
 export function openToolCallPending(list: readonly Message[]): boolean {
-  const answered = new Set<string>();
+  const answeredCounts = new Map<string, number>();
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const message = list[i];
     if (!message) continue;
     if (message.role === "tool") {
-      if (typeof message.toolCallId === "string")
-        answered.add(message.toolCallId);
+      if (typeof message.toolCallId === "string") {
+        answeredCounts.set(
+          message.toolCallId,
+          (answeredCounts.get(message.toolCallId) ?? 0) + 1,
+        );
+      }
       continue;
     }
     if (message.role === "assistant") {
-      return (message.toolCalls ?? []).some(
-        (call) => call.id != null && !answered.has(call.id),
-      );
+      const seen = new Map<string, number>();
+      return (message.toolCalls ?? []).some((call) => {
+        if (call.id == null) return false;
+        const index = seen.get(call.id) ?? 0;
+        seen.set(call.id, index + 1);
+        return (answeredCounts.get(call.id) ?? 0) <= index;
+      });
     }
     if (message.role === "user") return false;
   }

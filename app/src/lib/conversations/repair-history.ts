@@ -49,50 +49,76 @@ export function repairUnansweredToolCalls(
    */
   mintId: () => string = newId,
 ): ReadonlyArray<Message> {
-  const called = new Set<string>();
-  /** Answered where a provider can see it: by a result later in the array than the call. */
-  const answered = new Set<string>();
-  /** A real result that arrived before its own call, kept so it can be put back in the right place. */
-  const early = new Map<string, Message>();
-  /** Results that answer nothing where they sit, and so must not be sent where they sit. */
+  type Occurrence = {
+    callId: string;
+    ordinal: number;
+    messageIndex: number;
+  };
+  const calls: Occurrence[] = [];
+  const callsById = new Map<string, Occurrence[]>();
+  messages.forEach((message, messageIndex) => {
+    if (message.role !== "assistant") return;
+    for (const call of message.toolCalls ?? []) {
+      const list = callsById.get(call.id);
+      const ordinal = list?.length ?? 0;
+      const occurrence = { callId: call.id, ordinal, messageIndex };
+      calls.push(occurrence);
+      if (list) list.push(occurrence);
+      else callsById.set(call.id, [occurrence]);
+    }
+  });
+
+  /*
+   * 重复 call id 的调用与结果按出现次序一一配对（DS-Bot #4787/#4806 同族）：第 N 个结果属于第 N 次
+   * 调用，而不是「同 id 只要存在结果就算全部已答」。结果在调用之前到达时仍保留并按位置搬回其后；
+   * 没有对应调用的多余结果、以及第二次出现的多余结果，照旧丢弃。
+   */
+  const resultCounts = new Map<string, number>();
   const misplaced = new Set<Message>();
+  const earlyByCall = new Map<string, Message>();
+  const answeredCall = new Set<string>();
+  const occurrenceKey = (callId: string, ordinal: number) =>
+    `${callId}\0${ordinal}`;
 
-  for (const message of messages) {
-    if (message.role === "assistant") {
-      for (const call of message.toolCalls ?? []) called.add(call.id);
-      continue;
-    }
-    if (!isToolResult(message)) continue;
+  messages.forEach((message, messageIndex) => {
+    if (!isToolResult(message)) return;
     const id = message.toolCallId;
-    if (called.has(id) && !answered.has(id)) {
-      answered.add(id);
-      continue;
+    const ordinal = resultCounts.get(id) ?? 0;
+    resultCounts.set(id, ordinal + 1);
+    const call = callsById.get(id)?.[ordinal];
+    if (!call) {
+      misplaced.add(message);
+      return;
     }
-    // Before its call, or a second result for a call already answered, or answering no call at all.
-    if (!early.has(id)) early.set(id, message);
+    if (messageIndex > call.messageIndex) {
+      answeredCall.add(occurrenceKey(id, ordinal));
+      return;
+    }
+    if (!earlyByCall.has(occurrenceKey(id, ordinal))) {
+      earlyByCall.set(occurrenceKey(id, ordinal), message);
+    }
     misplaced.add(message);
-  }
+  });
 
-  const missing = messages.some(
-    (message) =>
-      message.role === "assistant" &&
-      (message.toolCalls ?? []).some((call) => !answered.has(call.id)),
+  const missing = calls.some(
+    (call) => !answeredCall.has(occurrenceKey(call.callId, call.ordinal)),
   );
   if (!missing && misplaced.size === 0) return messages;
 
   const repaired: Message[] = [];
-  const filled = new Set(answered);
+  const rebuiltCounts = new Map<string, number>();
   for (const message of messages) {
     if (misplaced.has(message)) continue;
     repaired.push(message);
     if (message.role !== "assistant") continue;
-
     for (const call of message.toolCalls ?? []) {
-      if (filled.has(call.id)) continue;
-      // Immediately after the assistant message that made the call, and before any later message:
-      // OpenAI requires the results to follow their calls, and some providers require the order to
-      // match the `tool_calls` array as well.
-      const moved = early.get(call.id);
+      const ordinal = rebuiltCounts.get(call.id) ?? 0;
+      rebuiltCounts.set(call.id, ordinal + 1);
+      const occurrence = callsById.get(call.id)?.[ordinal];
+      if (!occurrence) continue;
+      const key = occurrenceKey(call.id, occurrence.ordinal);
+      if (answeredCall.has(key)) continue;
+      const moved = earlyByCall.get(key);
       repaired.push(
         moved ??
           ({
@@ -102,8 +128,6 @@ export function repairUnansweredToolCalls(
             content: UNANSWERED,
           } as Message),
       );
-      // A duplicated call id may only receive one repair result.
-      filled.add(call.id);
     }
   }
 

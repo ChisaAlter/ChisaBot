@@ -20,12 +20,20 @@ import type { ContinuationView } from "../../../../shared/confirmations";
 import { continuationIsActive } from "./continuation";
 import { useConversationScope } from "./conversation-scope";
 import { type SandboxContent, SandboxSurface } from "./sandbox-surface";
+import {
+  rawCallIdFromKey,
+  resolveToolCallBinding,
+  useToolCallBindings,
+} from "./tool-call-binding";
 
 export type ToolRenderProps<T = Record<string, unknown>> = {
   parameters: Partial<T>;
   args: Partial<T>;
   result?: string;
+  /** 模型生成的原始 call id（可能与同轮另一次调用相同）。 */
   toolCallId: string;
+  /** 这一行工具调用的唯一行身份（重复 call id 时为 `call_0#2` 这类位置键）。 */
+  callKey?: string;
   status: "inProgress" | "executing" | "complete";
 };
 export type RegisteredToolRenderer = {
@@ -126,11 +134,20 @@ function DrawTool({
   }, [toolCall.function.arguments]);
   const args =
     parsed.value && typeof parsed.value === "object" ? parsed.value : {};
+  const bindings = useToolCallBindings();
+  const callKey = toolCall.id;
+  const rawFallback = rawCallIdFromKey(callKey);
+  const { binding } = resolveToolCallBinding(bindings, {
+    callKey,
+    callId: rawFallback,
+  });
+  const toolCallId = binding?.callId ?? rawFallback;
   return createElement(renderer.render, {
     parameters: args,
     args,
     result,
-    toolCallId: toolCall.id,
+    toolCallId,
+    callKey,
     status:
       result !== undefined
         ? "complete"
@@ -206,7 +223,7 @@ function InteractionCard({
 }) {
   const cache = useQueryClient();
   const visibility = useKeptVisibility();
-  const key = ["conversation-interaction", props.toolCallId];
+  const key = ["conversation-interaction", props.callKey ?? props.toolCallId];
   const interaction = useQuery<InteractionState>({
     queryKey: key,
     enabled: props.status !== "inProgress",
@@ -234,7 +251,7 @@ function InteractionCard({
     ((interaction.data?.status !== "answered" && props.result === undefined) ||
       continuationIsActive(interaction.data?.continuation));
   useExternalConnection(
-    `interaction-vis:${props.toolCallId}:${objectConnectionKey(visibility)}:${objectConnectionKey(cache)}`,
+    `interaction-vis:${props.callKey ?? props.toolCallId}:${objectConnectionKey(visibility)}:${objectConnectionKey(cache)}`,
     () => {
       let wasVisible = visibility.get();
       return visibility.subscribe(() => {

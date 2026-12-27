@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { ConfirmCardView } from "@/components/chat/confirm-card";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
@@ -10,6 +10,13 @@ import {
   decideApproval,
 } from "@/lib/approvals";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
+import {
+  assignToolCallRequests,
+  resolveToolCallBinding,
+  type ToolCallBindingRequest,
+  type ToolCallCandidate,
+  useToolCallBindings,
+} from "@/lib/chat/tool-call-binding";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
 import { formatApprovalScopeHint } from "../../../../shared/approval-presentation";
@@ -25,12 +32,15 @@ export { formatApprovalScopeHint };
  */
 export function InlineApproval({
   toolCallId,
+  callKey,
   fallback,
   originTaskTitle,
   replyToExcerpt,
   replyToMessageId,
 }: {
   toolCallId?: string;
+  /** 这一行工具调用的唯一行身份（重复 call id 时是 `call_0#2` 这类位置键）。 */
+  callKey?: string;
   fallback: ReactNode;
   originTaskTitle?: string | null;
   replyToExcerpt?: string | null;
@@ -39,14 +49,46 @@ export function InlineApproval({
   const cache = useQueryClient();
   const threadId = useConversationScope()?.threadId;
   const visibility = useKeptVisibility();
-  const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
+  const inbox = useQuery(
+    approvalInboxOptions({ poll: () => visibility.get() }),
+  );
+  const bindings = useToolCallBindings();
   const [decidedStatus, setDecidedStatus] = useState<
     "approved" | "denied" | null
   >(null);
-  const request = toolCallId
-    ? inbox.data?.requests.find(
+  const { binding, candidates } = useMemo(
+    () =>
+      resolveToolCallBinding(bindings, {
+        ...(callKey ? { callKey } : {}),
+        ...(toolCallId ? { callId: toolCallId } : {}),
+      }),
+    [bindings, callKey, toolCallId],
+  );
+  const assignedIds = useMemo(() => {
+    if (!binding || !toolCallId) return new Set<string>();
+    const requests: ToolCallBindingRequest[] = (inbox.data?.requests ?? [])
+      .filter(
         (candidate) =>
-          candidate.action.toolCallId === toolCallId &&
+          Boolean(candidate.action.toolCallId) &&
+          (!threadId || candidate.action.threadId === threadId),
+      )
+      .map((candidate) => ({
+        id: candidate.id,
+        toolCallId: candidate.action.toolCallId ?? "",
+        toolName: candidate.action.toolRef,
+        args: candidate.action.args,
+        status: candidate.status,
+        createdAt: candidate.createdAt,
+      }));
+    const assigned =
+      assignToolCallRequests(candidates, requests).byCallKey.get(binding.key) ??
+      [];
+    return new Set(assigned.map((candidate) => candidate.id));
+  }, [binding, toolCallId, inbox.data?.requests, threadId, candidates]);
+  const request = toolCallId
+    ? (inbox.data?.requests ?? []).find(
+        (candidate) =>
+          assignedIds.has(candidate.id) &&
           (!threadId || candidate.action.threadId === threadId),
       )
     : undefined;
@@ -102,9 +144,14 @@ export function InlineApproval({
         approveLabel={primaryLabel}
         denyLabel={denyLabel}
         model={{
-          category: tool === "bot/delete_bot" ? "delete"
-            : tool.startsWith("bot/") ? "bot"
-            : payment ? "purchase" : "device",
+          category:
+            tool === "bot/delete_bot"
+              ? "delete"
+              : tool.startsWith("bot/")
+                ? "bot"
+                : payment
+                  ? "purchase"
+                  : "device",
           eyebrow: handOff ? "这一步要你亲自完成" : undefined,
           title: handOff ? `请亲自完成：${what}` : `申请执行：${what}`,
           target,
@@ -137,45 +184,98 @@ export function InlineApproval({
  * outside the fold, one card per waiting call; nothing at all when none is waiting.
  */
 export function PendingApprovals({
+  toolCalls,
   toolCallIds,
   originTaskTitle,
   replyToExcerpt,
   replyToMessageId,
 }: {
-  toolCallIds: readonly string[];
+  /** 该组工具调用（唯一行身份 + 原始 call id）。 */
+  toolCalls?: readonly { callKey?: string; toolCallId: string }[];
+  /** 兼容旧调用：只有原始 call id 时按出现次序配对。 */
+  toolCallIds?: readonly string[];
   originTaskTitle?: string | null;
   replyToExcerpt?: string | null;
   replyToMessageId?: string | null;
 }) {
   const threadId = useConversationScope()?.threadId;
   const visibility = useKeptVisibility();
-  const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
-  const waiting = new Set(
-    (inbox.data?.requests ?? [])
-      .filter((request) => request.status === "pending" && (!threadId || request.action.threadId === threadId))
-      .flatMap((request) =>
-        request.action.toolCallId ? [request.action.toolCallId] : [],
-      ),
+  const inbox = useQuery(
+    approvalInboxOptions({ poll: () => visibility.get() }),
   );
-  const ids = toolCallIds.filter((id) => waiting.has(id));
-  const hasWaiting = ids.length > 0;
-  const lastIds = useRef<string[]>([]);
+  const bindings = useToolCallBindings();
+  const entries = useMemo<readonly { callKey?: string; toolCallId: string }[]>(
+    () =>
+      toolCalls ?? (toolCallIds ?? []).map((toolCallId) => ({ toolCallId })),
+    [toolCalls, toolCallIds],
+  );
+  const resolved = useMemo(
+    () =>
+      entries
+        .map((entry) => {
+          const pair = resolveToolCallBinding(bindings, {
+            ...(entry.callKey ? { callKey: entry.callKey } : {}),
+            callId: entry.toolCallId,
+          });
+          return pair.binding
+            ? { entry, ...pair, binding: pair.binding }
+            : null;
+        })
+        .filter((value): value is NonNullable<typeof value> => value !== null),
+    [entries, bindings],
+  );
+  const waitingKeys = useMemo(() => {
+    const candidates = new Map<string, ToolCallCandidate>();
+    for (const item of resolved) {
+      for (const candidate of item.candidates) {
+        candidates.set(candidate.key, candidate);
+      }
+    }
+    const requests: ToolCallBindingRequest[] = (inbox.data?.requests ?? [])
+      .filter(
+        (request) =>
+          request.status === "pending" &&
+          Boolean(request.action.toolCallId) &&
+          (!threadId || request.action.threadId === threadId),
+      )
+      .map((request) => ({
+        id: request.id,
+        toolCallId: request.action.toolCallId ?? "",
+        toolName: request.action.toolRef,
+        args: request.action.args,
+        status: request.status,
+        createdAt: request.createdAt,
+      }));
+    const assigned = assignToolCallRequests(
+      [...candidates.values()],
+      requests,
+    ).byCallKey;
+    return resolved
+      .filter((item) => assigned.has(item.binding.key))
+      .map((item) => ({
+        key: item.binding.key,
+        toolCallId: item.entry.toolCallId,
+      }));
+  }, [resolved, inbox.data?.requests, threadId]);
+  const hasWaiting = waitingKeys.length > 0;
+  const lastKeys = useRef<readonly { key: string; toolCallId: string }[]>([]);
   if (hasWaiting) {
-    lastIds.current = ids;
+    lastKeys.current = waitingKeys;
   }
   const presence = usePresenceMount(hasWaiting, DURATION_MS.collapse);
-  const shownIds = hasWaiting ? ids : lastIds.current;
-  if (!presence.mounted || shownIds.length === 0) return null;
+  const shown = hasWaiting ? waitingKeys : lastKeys.current;
+  if (!presence.mounted || shown.length === 0) return null;
   return (
     <div className="mt-2 space-y-2">
-      {shownIds.map((id) => (
+      {shown.map((entry) => (
         <InlineApproval
           fallback={null}
-          key={id}
+          key={entry.key}
           originTaskTitle={originTaskTitle}
           replyToExcerpt={replyToExcerpt}
           replyToMessageId={replyToMessageId}
-          toolCallId={id}
+          callKey={entry.key}
+          toolCallId={entry.toolCallId}
         />
       ))}
     </div>
