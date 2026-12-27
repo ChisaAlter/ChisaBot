@@ -5,6 +5,7 @@
 #   request.sh check                  从 GitHub 拉 main，刷新「待更新提交」
 #   request.sh update [--full]        更新到本机镜像 main 的最新提交；依赖变了自动完整构建，--full 强制完整构建
 #   request.sh update-exact <sha>     只更新到指定的 main 头，等待该请求成功
+#   request.sh update-force           同 update，但解除「回滚后 hold」（确认上次失败是环境性故障时用）
 #   request.sh rollback               回滚到上一版
 #   request.sh magpie                 更新自托管 Magpie 网关到镜像标签的当前版本（原地重建，失败自动回退）
 #   request.sh status                 打印当前任务（步骤、最后几行日志）
@@ -19,12 +20,17 @@ ACTION=${1:-}
 MODE=""
 PIN=""
 [ "${2:-}" = "--full" ] && MODE=full
+FORCE=""
 case "$ACTION" in
   update-exact)
     ACTION=update
     PIN=${2:?expected full commit}
     case "$PIN" in *[!0-9a-f]*) exit 64 ;; esac
     [ "${#PIN}" = 40 ] || exit 64 ;;
+  update-force)
+    # 回滚后 hold 的人工解除：确认上次失败是环境性故障时，强制重新部署同一个提交。
+    ACTION=update
+    FORCE=1 ;;
   check|update|rollback|magpie) ;;
   smoke)
     EXPECT=""
@@ -51,7 +57,7 @@ for line in (j.get("log") or [])[-12:]:
     print("  ", line)
 PY
     exit 0 ;;
-  *) echo "用法：$0 check | update [--full] | update-exact <sha> | rollback | magpie | status | smoke" >&2; exit 64 ;;
+  *) echo "用法：$0 check | update [--full] | update-exact <sha> | update-force | rollback | magpie | status | smoke" >&2; exit 64 ;;
 esac
 ID="$ACTION-host-$(date -u +%Y%m%d%H%M%S)-$$"
 ACTOR=$(printf %s "${ACTOR:-host:$(id -un)}" | tr -cd "A-Za-z0-9_.:@-" | cut -c1-60)
@@ -64,8 +70,9 @@ if [ "$ACTION" = update ]; then
   fi
 fi
 TMP="$REQ/.$ID.tmp"
-printf '{"id":"%s","action":"%s","actor":"%s"%s%s}\n' "$ID" "$ACTION" "$ACTOR" \
-  "${EXPECT:+,\"expectCommit\":\"$EXPECT\"}" "${MODE:+,\"mode\":\"$MODE\"}" > "$TMP"
+printf '{"id":"%s","action":"%s","actor":"%s"%s%s%s}\n' "$ID" "$ACTION" "$ACTOR" \
+  "${EXPECT:+,\"expectCommit\":\"$EXPECT\"}" "${MODE:+,\"mode\":\"$MODE\"}" \
+  "${FORCE:+,\"forceRedeploy\":true}" > "$TMP"
 chown 1002:1002 "$TMP" 2>/dev/null || true
 mv "$TMP" "$REQ/$ID.json"
 echo "已排队 ${ID}（$ACTION${MODE:+ $MODE}）。看进度：$0 status，或打开 管理后台 → 系统更新"

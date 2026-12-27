@@ -277,6 +277,47 @@ class Updater(object):
             entry["error"] = error
         self.internal["history"] = ([entry] + self.internal.get("history", []))[:30]
 
+    def update_hold_reason(self, main):
+        """回滚后 hold：目标提交是一次回滚/自动回滚刚退掉的版本时，拒绝重新部署它。
+
+        对照 OpenBot #39574 的思路（不复制代码）：一次更新被回滚说明这个版本在这台机器上
+        健康检查没通过或发布健康门 HOLD；此时「再点一次更新」几乎必然重演同一个失败循环，
+        还每次都真重启容器。hold 只在回滚历史比被退版本的部署历史更新时生效：
+        用户后来手动重新部署过同一个版本并成功，说明那次失败是环境性的，hold 自动解除。
+        无 commit 标签的镜像（初次部署）不参与判定。强制完整构建不清除 hold——hold 针对的
+        是版本内容而不是构建方式。
+        """
+        history = self.internal.get("history", [])
+        if not history:
+            return None
+        first_rollback_idx = None
+        for idx, entry in enumerate(history):
+            if entry.get("action") != "update" or not entry.get("commit"):
+                continue
+            if entry.get("status") in ("rolled_back", "failed"):
+                first_rollback_idx = idx
+                break
+        if first_rollback_idx is None:
+            return None
+        rolled = history[first_rollback_idx]
+        if rolled.get("commit") != main:
+            return None
+        for entry in history[:first_rollback_idx]:
+            if (
+                entry.get("action") == "update"
+                and entry.get("status") == "succeeded"
+                and entry.get("commit") == main
+            ):
+                return None
+        at = rolled.get("at") or ""
+        commit7 = str(main)[:7]
+        return (
+            u"提交 %s 已在 %s 被回滚（状态：%s），为避免重演同一个失败循环，本次更新已被 hold。"
+            u"请修复后推送新的提交再更新；确认是环境性故障、仍要重新部署这个版本时，"
+            u"在请求里带 \"forceRedeploy\": true（request.sh update-force）或清空 %s 的 history 字段后再点更新。"
+            % (commit7, at, rolled.get("status") or "rolled_back", INTERNAL)
+        )
+
     def estimates(self):
         """最近一次成功的快速 / 完整更新各用了多少秒（页面上显示「预计约 N 分钟」）。"""
         out = {}
@@ -719,6 +760,12 @@ class Updater(object):
             full = req.get("mode") == "full" or not (snap.get("current") or {}).get("commit")
             if snap.get("current", {}) and snap["current"].get("commit") == main and not full:
                 return self.reject(req, u"已经是最新版本")
+            hold = self.update_hold_reason(main)
+            if hold and req.get("forceRedeploy") is True:
+                audit({"event": "update_hold_overridden", "id": req["id"], "actor": actor, "target": main})
+                hold = None
+            if hold:
+                return self.reject(req, hold)
             args = ["/bin/bash", os.path.join(U, "update.sh"), "--job", req["id"], "--target", main]
             if full:
                 args.append("--full")

@@ -68,3 +68,49 @@ export function hasControlChar(value: string): boolean {
   }
   return false;
 }
+
+const HIDDEN_CHAR_NAMES: ReadonlyArray<{
+  test: (code: number) => boolean;
+  label: string;
+}> = [
+  { test: (code) => code === 0x20, label: "空格" },
+  { test: (code) => code === 0x0a, label: "换行符" },
+  { test: (code) => code === 0x0d, label: "回车符" },
+  { test: (code) => code === 0x09, label: "制表符" },
+  {
+    test: (code) => code === 0x00a0 || code === 0x202f || code === 0x3000 || (code >= 0x2000 && code <= 0x200a) || code === 0x1680,
+    label: "不可见空格（如不间断空格）",
+  },
+  {
+    test: (code) => (code >= 0x200b && code <= 0x200f) || code === 0x202a || (code >= 0x202b && code <= 0x202e) || code === 0x2060 || code === 0xfeff,
+    label: "零宽字符",
+  },
+  { test: (code) => code < 0x20 || code === 0x7f, label: "控制字符" },
+];
+
+/**
+ * Describe hidden characters that make a credential invalid when pasted:
+ * spaces, line breaks, tabs, non-breaking/unicode spaces, zero-width characters,
+ * and other control characters. Returns null when the value is clean.
+ * Positions are 1-based character indexes so the error can say exactly where.
+ */
+export function describeHiddenCharacters(value: string): string | null {
+  const found = new Map<string, number[]>();
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    for (const { test, label } of HIDDEN_CHAR_NAMES) {
+      if (test(code)) {
+        const positions = found.get(label) ?? [];
+        if (positions.length < 3) positions.push(i + 1);
+        found.set(label, positions);
+        break;
+      }
+    }
+  }
+  if (found.size === 0) return null;
+  const parts: string[] = [];
+  for (const [label, positions] of found) {
+    parts.push(`${label}（第 ${positions.join("、")} 个字符）`);
+  }
+  return parts.join("、");
+}

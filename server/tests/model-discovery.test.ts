@@ -965,4 +965,113 @@ describe("model settings draft discovery", () => {
     expect(keyPool.selectKey(anthropicPid, "t1").key).toBeNull();
     expect(keyPool.selectKey(ollamaPid, "t1").key).toBeNull();
   });
+
+  test("rejects API keys with hidden characters and names the offending character and position", async () => {
+    const service = createService({
+      fetch: mockFetch(async () => new Response("{}")),
+    });
+
+    // 内部隐藏字符（trim 去不掉）：换行、制表符、不间断空格、零宽空格。
+    const newlineKey = ["sk-live", "abc"].join("\n");
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        apiKey: newlineKey,
+      }),
+    ).rejects.toThrow(/换行符（第 8 个字符）/);
+
+    const tabKey = ["sk", "key"].join("\t");
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        apiKey: tabKey,
+      }),
+    ).rejects.toThrow(/制表符（第 3 个字符）/);
+
+    const nbspKey = ["sk-live", "abc"].join(" ");
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        apiKey: nbspKey,
+      }),
+    ).rejects.toThrow(/不可见空格/);
+
+    const zeroWidthKey = ["sk-live", "abc"].join("​");
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        apiKey: zeroWidthKey,
+      }),
+    ).rejects.toThrow(/零宽字符（第 8 个字符）/);
+
+    // 报错必须说真实原因，而不是「检查网络连接」之类的泛文案。
+    try {
+      await service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        apiKey: newlineKey,
+      });
+      throw new Error("should have thrown");
+    } catch (error) {
+      const message = (error as Error).message;
+      expect(message).toContain("隐藏字符");
+      expect(message).not.toContain("网络");
+    }
+  });
+
+  test("rejects hidden characters inside pooled backup keys with the same explicit message", async () => {
+    const service = createService({
+      fetch: mockFetch(async () => new Response("{}")),
+    });
+
+    const dirtyPoolKey = ["sk-pooled", "xyz"].join("\n");
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        pooledKeys: [{ label: "备用", apiKey: dirtyPoolKey }],
+      }),
+    ).rejects.toThrow(/备选 API Key 含有隐藏字符：换行符/);
+  });
+
+  test("accepts keys with leading/trailing whitespace after trimming but rejects oversized keys with a length-specific message", async () => {
+    let seenAuth = "";
+    const service = createService({
+      fetch: (async (_url, init) => {
+        seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+        return new Response(JSON.stringify({ data: [{ id: "gpt-4o" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    const result = await service.discover({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      useApiKey: true,
+      apiKey: "  sk-clean-key  ",
+    });
+    expect(result.ok).toBe(true);
+    expect(seenAuth).toBe("Bearer sk-clean-key");
+
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+        apiKey: "x".repeat(16_385),
+      }),
+    ).rejects.toThrow(/过长/);
+  });
 });

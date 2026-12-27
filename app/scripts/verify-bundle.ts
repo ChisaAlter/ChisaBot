@@ -610,6 +610,16 @@ if (import.meta.main) {
     for (const err of result.errors) {
       console.error(`  - ${err}`);
     }
+    // 谁超了：超预算时当场给出定位报告（F2），不必手工再跑 first-load。
+    try {
+      const { analyzeFirstLoad, formatFirstLoadReport } = await import(
+        "./first-load-report"
+      );
+      console.error("");
+      console.error(formatFirstLoadReport(analyzeFirstLoad(distDir)));
+    } catch {
+      console.error("（定位报告生成失败；手动运行 bun run --filter app first-load）");
+    }
     process.exit(1);
   }
   console.log(
