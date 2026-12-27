@@ -27,6 +27,7 @@ import { wrapSubagentOutputForParent } from "../agents/dsh-subagent-runner";
 import type { AuditInitiator } from "../audit";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceRecord } from "../devices/store";
+import { withHonestArguments } from "../plugins/tool-result-normalize";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import type { LocalAgentCoreDispatch } from "./core-dispatch";
 import {
@@ -935,7 +936,7 @@ export function createLocalAgentTools(deps: LocalAgentToolsDeps) {
       });
     }
 
-    return result;
+    return result.map((tool) => withHonestArguments(tool));
   }
 
   return { tools };

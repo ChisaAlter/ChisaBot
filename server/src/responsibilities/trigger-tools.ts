@@ -142,6 +142,25 @@ export const TRIGGER_TOOLS: readonly McpToolShape[] = Object.freeze([
 export const isTriggerTool = (name: string) =>
   TRIGGER_TOOLS.some((tool) => tool.name === name);
 
+const TRIGGER_KINDS = [
+  "webhook",
+  "github",
+  "linear",
+  "sentry",
+  "pagerduty",
+  "email",
+  "slack",
+] as const;
+const BASE_TRIGGER_ARGS = ["responsibilityId", "kind", "eventTypes", "fieldPath", "fieldEquals"];
+const KIND_TRIGGER_ARGS: Record<(typeof TRIGGER_KINDS)[number], string[]> = {
+  webhook: BASE_TRIGGER_ARGS,
+  github: [...BASE_TRIGGER_ARGS, "repository"],
+  linear: BASE_TRIGGER_ARGS,
+  sentry: BASE_TRIGGER_ARGS,
+  pagerduty: BASE_TRIGGER_ARGS,
+  email: [...BASE_TRIGGER_ARGS, "allowedSenders"],
+  slack: [...BASE_TRIGGER_ARGS, "teamId", "mode", "phrases", "reactions", "channels"],
+};
 const strings = (value: unknown) =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -206,6 +225,17 @@ export async function callTriggerTool(
     const goal = await deps.responsibilities.get(ownerUserId, responsibilityId);
     if (goal.agentId !== agentId) throw new ResponsibilityNotFoundError();
     const kind = str(args.kind);
+    if (!kind || !(TRIGGER_KINDS as readonly string[]).includes(kind))
+      throw new ResponsibilityRefusedError(
+        `kind must be one of ${TRIGGER_KINDS.join(", ")}.`,
+      );
+    const kindTyped = kind as (typeof TRIGGER_KINDS)[number];
+    const ignoredArgs = Object.keys(args).filter(
+      (key) => !KIND_TRIGGER_ARGS[kindTyped].includes(key),
+    );
+    const ignoredNote = ignoredArgs.length
+      ? ` Note: these arguments were ignored and did NOT take effect: ${ignoredArgs.join(", ")}.`
+      : "";
     const fieldPath = str(args.fieldPath);
     const fieldEquals = str(args.fieldEquals);
     const filter = {
@@ -247,7 +277,7 @@ export async function callTriggerTool(
         : trigger.kind === "email" || trigger.kind === "slack"
           ? "It is ready."
           : "Ask the person to paste the provider's signing secret on this responsibility's card on the Responsibilities page. Until then deliveries are refused. Do not ask for the secret in chat.";
-    return `Added a ${trigger.kind} trigger to "${goal.title}" (id: ${trigger.id}). ${where(deps, trigger)}. ${next}`;
+    return `Added a ${trigger.kind} trigger to "${goal.title}" (id: ${trigger.id}). ${where(deps, trigger)}. ${next}${ignoredNote}`;
   }
   if (name === "pause_trigger" || name === "resume_trigger") {
     const trigger = await mine(str(args.id));

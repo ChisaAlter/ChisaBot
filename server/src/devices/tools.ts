@@ -19,6 +19,7 @@ import {
 import { emitToolImage } from "../conversations/tool-images";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { DEFAULT_RESULT_BUDGET, shapeMcpResult } from "../plugins/mcp-shape";
+import { withHonestArguments } from "../plugins/tool-result-normalize";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { sniffImageMediaType, tryLoadSharp } from "../runtime/compat";
 import { sanitizeDesktopSnapshotForModel } from "./desktop-snapshot-store";
@@ -1871,7 +1872,7 @@ export function deviceTools(options: {
 
   // 提示词只挂在 device_list 上：工具被筛掉时提示也跟着消失，不会告诉机器人它没拿到的东西。
   return tools.map((tool) => ({
-    ...tool,
+    ...withHonestArguments(tool),
     ...(tool.name === "device_list" ? { guidance } : {}),
     initiator: options.initiator,
   }));

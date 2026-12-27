@@ -8,6 +8,10 @@ import type { ComponentStore } from "../components/store";
 import type { ComputerGateway } from "../computer/gateway";
 import type { HeadlessTool } from "../computer/headless-tools";
 import type { PluginStore } from "../plugins/store";
+import {
+  droppedToolArgumentFields,
+  withDroppedArgumentNote,
+} from "../plugins/tool-result-normalize";
 import type { createConversationInteractions } from "./interactions";
 
 /** Surface tools are governed at execution time and are available without an open browser. */
@@ -46,7 +50,11 @@ export async function createConversationSurfaceTools(options: {
         parameters: z.toJSONSchema(schema, { io: "input" }),
       },
       ...(effect ? { effect } : {}),
-      execute: async (args, context) => execute(schema.parse(args), context),
+      execute: async (args, context) =>
+        withDroppedArgumentNote(
+          await execute(schema.parse(args), context),
+          droppedToolArgumentFields(schema, args),
+        ),
     });
   if (options.computer) {
     const { gateway, bookmarks, initiator } = options.computer;

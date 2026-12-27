@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { withHonestArguments } from "../plugins/tool-result-normalize";
 import type { GrantedTool } from "../plugins/tools";
 import type { ResponsibilityEngine } from "./engine";
 import {
@@ -84,6 +85,7 @@ export function responsibilityTools(options: {
       },
     };
   }
+  const honest = (list: GrantedTool[]) => list.map((tool) => withHonestArguments(tool));
   const tools = [
     tool(
       "create_responsibility",
@@ -165,7 +167,9 @@ export function responsibilityTools(options: {
       ),
     );
   }
-  return mutating
-    ? tools
-    : tools.filter((tool) => !DUTY_MUTATION_TOOLS.has(tool.name));
+  return honest(
+    mutating
+      ? tools
+      : tools.filter((tool) => !DUTY_MUTATION_TOOLS.has(tool.name)),
+  );
 }

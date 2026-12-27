@@ -16,6 +16,7 @@ import {
 } from "../confirmations/context";
 import { logger } from "../lib/logger";
 import { RedactedWritebackError } from "../lib/redacted-writeback-guard";
+import { withHonestArguments } from "../plugins/tool-result-normalize";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import {
@@ -677,7 +678,7 @@ const REAL_IO: WebIo = {
 };
 
 export function webTools(io: WebIo = REAL_IO): GrantedTool[] {
-  return [
+  const tools: GrantedTool[] = [
     {
       name: "web_search",
       ref: "web/web_search",
@@ -773,6 +774,7 @@ export function webTools(io: WebIo = REAL_IO): GrantedTool[] {
       },
     },
   ];
+  return tools.map((tool) => withHonestArguments(tool));
 }
 
 /**
