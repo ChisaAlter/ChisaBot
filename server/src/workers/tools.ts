@@ -1,7 +1,11 @@
 import type { Message } from "@ag-ui/client";
 import { z } from "zod";
 import type { HeadlessTool } from "../computer/headless-tools";
-import type { GrantedTool } from "../plugins/tools";
+import { withHonestArguments } from "../plugins/tool-result-normalize";
+import {
+  type GrantedTool,
+  REFUSAL_MARKER,
+} from "../plugins/tools";
 import {
   buildOriginMessageCatalog,
   currentTurnOriginContext,
@@ -11,7 +15,7 @@ import {
 import {
   PER_USER_BACKLOG,
   PER_USER_RUNNING,
-  type WorkerPlanStep,
+  type WorkerCancelOutcome,
   type WorkerService,
   type WorkerView,
 } from "./types";
@@ -20,6 +24,17 @@ export function createWorkerTools(
   actions: Pick<WorkerService, "updatePlan">,
   workerId: string,
 ): HeadlessTool[] {
+  const planSchema = z.strictObject({
+    steps: z
+      .array(
+        z.strictObject({
+          text: z.string().trim().min(1).max(40),
+          status: z.enum(["done", "current", "pending", "blocked"]),
+        }),
+      )
+      .min(1)
+      .max(10),
+  });
   return [
     {
       definition: {
@@ -52,10 +67,11 @@ export function createWorkerTools(
         },
       },
       execute: async (args: unknown) => {
-        const steps = (args as { steps?: unknown })?.steps;
-        if (!Array.isArray(steps)) return "steps 需要是数组。";
-        await actions.updatePlan(workerId, steps as WorkerPlanStep[]);
-        return "清单已更新。";
+        const parsed = planSchema.safeParse(args);
+        if (!parsed.success)
+          return `${REFUSAL_MARKER} 步骤清单没有保存：${parsed.error.issues[0]?.message ?? "格式不对"}。每一步需要 text（非空）和 status（done / current / pending / blocked），最多 10 步，不能带其他字段。`;
+        await actions.updatePlan(workerId, parsed.data.steps);
+        return `清单已更新（${parsed.data.steps.length} 步）。`;
       },
     },
   ];
@@ -113,6 +129,9 @@ export function createDelegationTools(
     ...(effect ? { effect } : {}),
     execute: (args: unknown) => execute(args as never),
   });
+  /** What a queued worker is waiting for, so the model does not read "queued" as "stuck". */
+  const queuedReason = () =>
+    `排队中：同时最多 ${PER_USER_RUNNING} 个后台任务在运行，有空位后会自动开始；不是卡住，也不要重复委派。`;
 
   return [
     {
@@ -165,9 +184,15 @@ export function createDelegationTools(
             workerId: started.id,
             title: started.title,
             status: started.status,
+            ...(started.status === "queued"
+              ? { waitReason: queuedReason() }
+              : {}),
             originMessageId: started.originMessageId,
             originMessageExcerpt: started.originMessageExcerpt,
-            note: "已交给后台。用一句话告诉用户你已经开始在后台做、做完会把结果发到这里；不要等待它，也不要编造结果。",
+            note:
+              started.status === "queued"
+                ? "已交给后台，但在排队：告诉用户它会在前面的后台任务结束后自动开始，不要等待，也不要编造结果。"
+                : "已交给后台。用一句话告诉用户你已经开始在后台做、做完会把结果发到这里；不要等待它，也不要编造结果。",
           });
         },
       ),
@@ -198,9 +223,23 @@ export function createDelegationTools(
       z.object({ workerId: z.string() }),
       async (args: { workerId: string }) => {
         try {
-          await actions.cancel(threadId, args.workerId, ownerUserId, {
-            quiet: true,
-          });
+          const outcome: WorkerCancelOutcome | undefined = await actions.cancel(
+            threadId,
+            args.workerId,
+            ownerUserId,
+            { quiet: true },
+          );
+          if (outcome && !outcome.cancelled)
+            return JSON.stringify({
+              cancelled: false,
+              status: outcome.status,
+              note:
+                outcome.status === "done" ||
+                outcome.status === "failed" ||
+                outcome.status === "cancelled"
+                  ? `这个后台任务已经结束（${outcome.status}），没有需要停止的运行。`
+                  : `没有停止成功（${outcome.status}），请告诉用户实际状态。`,
+            });
           return "已停止。";
         } catch (error) {
           return error instanceof Error ? error.message : "停止失败。";
@@ -219,6 +258,15 @@ export function createDelegationTools(
               workerId: item.id,
               title: item.title,
               status: item.status,
+              ...(item.status === "queued"
+                ? { waitReason: queuedReason() }
+                : item.status === "waiting"
+                  ? {
+                      waitReason:
+                        item.step ??
+                        "在等待用户处理（审批 / 核对）；处理完成后会自动继续。",
+                    }
+                  : {}),
               step: item.step,
               plan: item.plan,
               error: item.error,
@@ -227,5 +275,5 @@ export function createDelegationTools(
         ),
       "read",
     ),
-  ];
+  ].map((candidate) => withHonestArguments(candidate));
 }

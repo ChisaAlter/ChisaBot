@@ -8,6 +8,8 @@
  *   contain 16+ digit integers so 64-bit identifiers never lose precision.
  */
 
+import { z } from "zod";
+
 const ESC = String.fromCharCode(0x1b);
 const BEL = String.fromCharCode(0x07);
 const ANSI_CSI_RE = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "g");
@@ -47,4 +49,91 @@ export function compactJsonText(text: string): string {
 export function normalizeToolResultText(text: string): string {
   if (!text) return text;
   return compactJsonText(resolveCarriageReturns(stripAnsi(text)));
+}
+
+
+/**
+ * Names each argument field the tool's schema would drop without a word.
+ *
+ * A plain `z.object` strips unknown keys, so a model that passes `endsAt` or
+ * `status: "paused"` gets the same success answer as one that passed nothing:
+ * it then tells the person the setting was saved. Strict schemas already refuse
+ * the call loudly, so only silently-stripped top-level fields are returned.
+ */
+export function droppedToolArgumentFields(
+  parameters: unknown,
+  args: unknown,
+): string[] {
+  if (!(parameters instanceof z.ZodObject)) return [];
+  if (!args || typeof args !== "object" || Array.isArray(args)) return [];
+  const shape = parameters.shape as Record<string, unknown>;
+  if (!parameters.safeParse(args).success) return [];
+  return Object.keys(args as Record<string, unknown>).filter(
+    (key) => !Object.hasOwn(shape, key),
+  );
+}
+
+const DROPPED_ARGUMENT_NOTE = (fields: readonly string[]) =>
+  `未支持的参数已忽略、没有生效（不要当作已保存）：${fields.join("、")}`;
+
+/** Adds an explicit note to a tool result whenever input fields were silently ignored. */
+export function withDroppedArgumentNote<T>(
+  result: T,
+  fields: readonly string[],
+): T {
+  if (fields.length === 0) return result;
+  if (typeof result === "string") {
+    const trimmed = result.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return JSON.stringify({
+            ...(parsed as Record<string, unknown>),
+            ignoredArguments: [...fields],
+            ignoredArgumentsNote: DROPPED_ARGUMENT_NOTE(fields),
+          }) as T;
+        }
+        return `${result}\n（${DROPPED_ARGUMENT_NOTE(fields)}）` as T;
+      } catch {
+        // not JSON; fall through to the plain-text note
+      }
+    }
+    return `${result}\n（${DROPPED_ARGUMENT_NOTE(fields)}）` as T;
+  }
+  if (
+    result &&
+    typeof result === "object" &&
+    !Array.isArray(result) &&
+    !(result instanceof Uint8Array)
+  ) {
+    return {
+      ...(result as Record<string, unknown>),
+      ignoredArguments: [...fields],
+      ignoredArgumentsNote: DROPPED_ARGUMENT_NOTE(fields),
+    } as T;
+  }
+  return result;
+}
+
+/**
+ * Wraps one tool so its declared schema and its result agree: any argument
+ * field the schema would strip is named in the result instead of vanishing.
+ */
+export function withHonestArguments<
+  T extends {
+    parameters?: unknown;
+    execute: (...args: never[]) => unknown;
+  },
+>(tool: T): T {
+  const captured = tool.parameters;
+  const run = tool.execute;
+  return {
+    ...tool,
+    execute: (async (...args: unknown[]) => {
+      const fields = droppedToolArgumentFields(captured, args[0]);
+      const result = await (run as (...a: unknown[]) => unknown)(...args);
+      return withDroppedArgumentNote(result, fields);
+    }) as T["execute"],
+  };
 }
