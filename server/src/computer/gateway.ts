@@ -24,7 +24,11 @@ import {
 } from "../../../shared/command-timeout";
 import { urlHost } from "../../../shared/net/url-host";
 import { getHarnessFlags } from "../admin/harness-settings";
-import { type ApprovalGate, currentApprovalContext } from "../approvals/types";
+import {
+  boundaryRuling,
+  type PermissionDecisionGate,
+} from "../approvals/decision";
+import { currentApprovalContext } from "../approvals/types";
 import {
   type AuditInitiator,
   type AuditStore,
@@ -153,7 +157,11 @@ export type ActionActor = {
 };
 
 export type ComputerGatewayOptions = {
-  approvalGate?: ApprovalGate;
+  /**
+   * 统一判定入口（`approvals/decision.ts`：边界 → 确认 → 审批）。网关自己只算第 1 层边界
+   * （`action_policy`，`evaluateActionPolicy`），把裁决交给这个入口，再让它走确认层与审批层。
+   */
+  approvalGate?: PermissionDecisionGate;
   provider: ComputerProvider;
   auditStore: AuditStore;
   /** Absent denies everything. See evaluateActionPolicy. */
@@ -790,7 +798,7 @@ export function createComputerGateway(
           ...(internalSync ? { internalSync: true } : {}),
         },
         continuation,
-      });
+      }, boundaryRuling(decision));
       result =
         approval && "replay" in approval
           ? (approval.replay as T)

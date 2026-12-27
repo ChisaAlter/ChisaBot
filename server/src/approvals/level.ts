@@ -1,3 +1,10 @@
+import {
+  APPROVAL_LEVEL_WORDS,
+  type ApprovalLevelWord,
+  approvalLevelWord,
+  legacyApprovalLevel,
+} from "../../../shared/bot-permission";
+
 /**
  * Approval levels and how they flow down a delegation.
  *
@@ -5,16 +12,31 @@
  * is always highest, an explicit rule can override the level, and the level decides what happens
  * when no rule matches. Levels only ever rise when work is delegated (`max(own, inherited)`), and
  * the inherited value is capped by what the target engine can actually enforce.
+ *
+ * 权限词汇的唯一来源是 `shared/bot-permission.ts`：这里内部只认规范词 `ApprovalLevelWord`
+ * （`level.ask` / `level.edits` / `level.auto` / `level.full`）；`ApprovalLevel` 是存储
+ * （`agents.configuration.approvalLevel`）、forwarded props 与旧 API 上的旧词边界写法，已弃用。
  */
+/** @deprecated 旧词（存储 / forwarded props / API 边界）；判定用 `ApprovalLevelWord`。 */
 export const APPROVAL_LEVELS = ["ask", "edits", "auto", "full"] as const;
 export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
 export type ApprovalLevelSource = "own" | "chief" | "engine_cap";
 
-const RANK: Record<ApprovalLevel, number> = {
-  ask: 0,
-  edits: 1,
-  auto: 2,
-  full: 3,
+export type { ApprovalLevelWord };
+
+const RANK: Record<ApprovalLevelWord, number> = {
+  "level.ask": 0,
+  "level.edits": 1,
+  "level.auto": 2,
+  "level.full": 3,
+};
+
+/** 旧词深度的次序（`ask` 最严，`full` 最宽），与规范词同序。 */
+const LEGACY_RANK: Record<ApprovalLevel, number> = {
+  ask: RANK["level.ask"],
+  edits: RANK["level.edits"],
+  auto: RANK["level.auto"],
+  full: RANK["level.full"],
 };
 
 export function isApprovalLevel(value: unknown): value is ApprovalLevel {
@@ -27,9 +49,7 @@ export function isApprovalLevel(value: unknown): value is ApprovalLevel {
 export function isApprovalLevelSource(
   value: unknown,
 ): value is ApprovalLevelSource {
-  return (
-    value === "own" || value === "chief" || value === "engine_cap"
-  );
+  return value === "own" || value === "chief" || value === "engine_cap";
 }
 
 export function parseApprovalLevel(
@@ -39,15 +59,27 @@ export function parseApprovalLevel(
   return isApprovalLevel(value) ? value : fallback;
 }
 
-export function levelRank(level: ApprovalLevel): number {
-  return RANK[level];
+/** 规范词（边界解析旧词；`ask` → `level.ask`）。判定只认这个。 */
+export function levelWord(value: unknown): ApprovalLevelWord {
+  return approvalLevelWord(value) ?? "level.ask";
+}
+
+/** 规范词 → 旧词（写存储、写 forwarded props）。 */
+export function levelLegacy(word: ApprovalLevelWord): ApprovalLevel {
+  return legacyApprovalLevel(word);
+}
+
+export function levelRank(level: ApprovalLevelWord | ApprovalLevel): number {
+  return RANK[levelWord(level)];
 }
 
 export function maxApprovalLevel(
-  left: ApprovalLevel,
-  right: ApprovalLevel,
+  left: ApprovalLevel | ApprovalLevelWord,
+  right: ApprovalLevel | ApprovalLevelWord,
 ): ApprovalLevel {
-  return RANK[left] >= RANK[right] ? left : right;
+  const leftWord = levelWord(left);
+  const rightWord = levelWord(right);
+  return levelLegacy(RANK[leftWord] >= RANK[rightWord] ? leftWord : rightWord);
 }
 
 /**
@@ -65,15 +97,17 @@ export const ENGINE_APPROVAL_CAPS: Readonly<
 };
 
 export function engineCap(
-  level: ApprovalLevel,
+  level: ApprovalLevel | ApprovalLevelWord,
   engine: string | undefined,
 ): ApprovalLevel {
   const supported = engine ? ENGINE_APPROVAL_CAPS[engine] : undefined;
-  if (!supported || supported.length === 0) return level;
-  const allowed = supported.filter((entry) => RANK[entry] <= RANK[level]);
+  if (!supported || supported.length === 0)
+    return levelLegacy(levelWord(level));
+  const target = RANK[levelWord(level)];
+  const allowed = supported.filter((entry) => LEGACY_RANK[entry] <= target);
   return allowed.length > 0
     ? allowed.reduce((best, entry) =>
-        RANK[entry] > RANK[best] ? entry : best,
+        LEGACY_RANK[entry] > LEGACY_RANK[best] ? entry : best,
       )
     : "ask";
 }
@@ -107,7 +141,7 @@ export function assignmentLevel(input: AssignmentLevelInput): AssignmentLevel {
     input.eligible !== false && input.inherited ? input.inherited : undefined;
   const raised = inherited ? maxApprovalLevel(own, inherited) : own;
   const source: ApprovalLevelSource =
-    inherited && RANK[inherited] > RANK[own] ? "chief" : "own";
+    inherited && LEGACY_RANK[inherited] > LEGACY_RANK[own] ? "chief" : "own";
   const capped = engineCap(raised, input.engine);
   return {
     level: capped,
@@ -142,3 +176,6 @@ export function engineForProfile(profile: {
 }): string {
   return profile.endpoint ? "remote-ag-ui" : "native";
 }
+
+/** 规范词的完整清单（测试与文档用）。 */
+export { APPROVAL_LEVEL_WORDS };

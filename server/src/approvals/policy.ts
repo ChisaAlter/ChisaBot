@@ -4,7 +4,11 @@ import {
   AUTHORITY,
   type ProvenanceAuthority,
 } from "../../../shared/provenance";
-import type { ApprovalLevel, ApprovalLevelSource } from "./level";
+import {
+  type ApprovalLevel,
+  type ApprovalLevelSource,
+  levelWord,
+} from "./level";
 import type {
   ApprovalCandidate,
   ApprovalPolicyOutcome,
@@ -511,25 +515,26 @@ export async function decideAction(input: {
     Boolean(input.approvalLevel) &&
     !(input.askBeforeChanges && input.approvalLevelSource !== "own");
   if (levelApplies && input.approvalLevel) {
+    // 判定只认规范词：旧词（ask/edits/auto/full）在边界经 `levelWord` 映射一次。
+    const word = levelWord(input.approvalLevel);
     const allowed =
       candidate.effect === "read" ||
-      input.approvalLevel === "auto" ||
-      input.approvalLevel === "full" ||
-      (input.approvalLevel === "edits" &&
-        isFileWriteToolRef(candidate.toolRef));
+      word === "level.auto" ||
+      word === "level.full" ||
+      (word === "level.edits" && isFileWriteToolRef(candidate.toolRef));
     outcome = allowed
       ? {
           behaviour: "allow",
           source: review ? "auto_review" : "default",
           reason: review
             ? review.reason
-            : `Approval level ${input.approvalLevel} allows this.`,
+            : `Approval level ${word} allows this.`,
           ...(review ? { review } : {}),
         }
       : {
           behaviour: "ask",
           source: "default",
-          reason: `Approval level ${input.approvalLevel} asks before this kind of action.`,
+          reason: `Approval level ${word} asks before this kind of action.`,
           ...(review ? { review } : {}),
         };
   } else if (input.askBeforeChanges && candidate.effect !== "read") {

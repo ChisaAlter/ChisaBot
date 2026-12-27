@@ -1,4 +1,8 @@
 import {
+  type ConfirmCategoryWord,
+  confirmCategoryWord,
+} from "../../../shared/bot-permission";
+import {
   CONFIRM_CATEGORY_INFO,
   type ConfirmCategory,
   type ConfirmDetail,
@@ -78,14 +82,16 @@ export function flattenForMatch(value: unknown, depth = 0): string {
 export type RuleLike = {
   id: string;
   category: ConfirmCategory;
-  mode: ConfirmMode;
+  /** 规范词（`confirm.ask` / `confirm.auto`）；读自库行的旧词（ask / auto）经 `confirmCategoryWord` 解析。 */
+  mode: ConfirmCategoryWord | ConfirmMode;
   keywords: string[];
 };
 
 export type DecideInput = {
   category: ConfirmCategory;
   text: string;
-  pref: ConfirmMode | undefined;
+  /** 规范词或旧词（库里的 `chisabot_confirm_prefs.mode`）。 */
+  pref: ConfirmCategoryWord | ConfirmMode | undefined;
   rules: readonly RuleLike[];
   /** 回合是否已接触外部非受信内容；为 true 时高风险类别强制升格为逐次人工确认。 */
   tainted?: boolean;
@@ -104,17 +110,19 @@ const TAINT_ESCALATED_CATEGORIES: ReadonlySet<ConfirmCategory> = new Set([
  * 设备/电脑操作、付款与管理动作强制升格为先问我；其余情况按关键词规则（「先问我」压过「直接做」）或类别偏好决策。
  */
 export function decideMode(input: DecideInput): {
-  mode: ConfirmMode;
+  mode: ConfirmCategoryWord;
   source: "safety" | "rule" | "preference" | "default";
   ruleId?: string;
 } {
+  const ASK: ConfirmCategoryWord = "confirm.ask";
+  const AUTO: ConfirmCategoryWord = "confirm.auto";
   if (CONFIRM_CATEGORY_INFO[input.category].locked)
-    return { mode: "ask", source: "safety" };
+    return { mode: ASK, source: "safety" };
   if (
     input.tainted === true &&
     TAINT_ESCALATED_CATEGORIES.has(input.category)
   ) {
-    return { mode: "ask", source: "safety" };
+    return { mode: ASK, source: "safety" };
   }
   const text = input.text.toLowerCase();
   const hits = input.rules.filter(
@@ -126,12 +134,13 @@ export function decideMode(input: DecideInput): {
           keyword.trim() && text.includes(keyword.trim().toLowerCase()),
       ),
   );
-  const ask = hits.find((rule) => rule.mode === "ask");
-  if (ask) return { mode: "ask", source: "rule", ruleId: ask.id };
-  const auto = hits.find((rule) => rule.mode === "auto");
-  if (auto) return { mode: "auto", source: "rule", ruleId: auto.id };
-  if (input.pref) return { mode: input.pref, source: "preference" };
-  return { mode: "ask", source: "default" };
+  const ask = hits.find((rule) => confirmCategoryWord(rule.mode) === ASK);
+  if (ask) return { mode: ASK, source: "rule", ruleId: ask.id };
+  const auto = hits.find((rule) => confirmCategoryWord(rule.mode) === AUTO);
+  if (auto) return { mode: AUTO, source: "rule", ruleId: auto.id };
+  const pref = confirmCategoryWord(input.pref);
+  if (pref) return { mode: pref, source: "preference" };
+  return { mode: ASK, source: "default" };
 }
 
 const clip = (text: string, max: number) =>

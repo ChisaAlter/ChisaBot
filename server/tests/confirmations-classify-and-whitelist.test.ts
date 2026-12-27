@@ -286,7 +286,7 @@ describe("confirmations/classify.ts unit tests", () => {
         ],
         tainted: false,
       }),
-    ).toEqual({ mode: "ask", source: "safety" });
+    ).toEqual({ mode: "confirm.ask", source: "safety" });
 
     expect(
       decideMode({
@@ -298,7 +298,7 @@ describe("confirmations/classify.ts unit tests", () => {
         ],
         tainted: false,
       }),
-    ).toEqual({ mode: "ask", source: "safety" });
+    ).toEqual({ mode: "confirm.ask", source: "safety" });
 
     // Tainted high-risk categories escalate to ask even with auto pref/rules
     expect(
@@ -311,7 +311,7 @@ describe("confirmations/classify.ts unit tests", () => {
         ],
         tainted: true,
       }),
-    ).toEqual({ mode: "ask", source: "safety" });
+    ).toEqual({ mode: "confirm.ask", source: "safety" });
 
     // Device category escalates to ask / safety when turn is tainted, even with auto pref/rules
     expect(
@@ -329,7 +329,7 @@ describe("confirmations/classify.ts unit tests", () => {
         ],
         tainted: true,
       }),
-    ).toEqual({ mode: "ask", source: "safety" });
+    ).toEqual({ mode: "confirm.ask", source: "safety" });
 
     // Untainted device category preserves auto preference
     expect(
@@ -340,7 +340,7 @@ describe("confirmations/classify.ts unit tests", () => {
         rules: [],
         tainted: false,
       }),
-    ).toEqual({ mode: "auto", source: "preference" });
+    ).toEqual({ mode: "confirm.auto", source: "preference" });
 
     // Ask rule overrides auto rule when both match
     expect(
@@ -364,7 +364,7 @@ describe("confirmations/classify.ts unit tests", () => {
         ],
         tainted: false,
       }),
-    ).toEqual({ mode: "ask", source: "rule", ruleId: "r-ask" });
+    ).toEqual({ mode: "confirm.ask", source: "rule", ruleId: "r-ask" });
 
     // Empty keyword rules are ignored; fallback to default ask when pref is undefined
     expect(
@@ -377,12 +377,12 @@ describe("confirmations/classify.ts unit tests", () => {
         ],
         tainted: false,
       }),
-    ).toEqual({ mode: "ask", source: "default" });
+    ).toEqual({ mode: "confirm.ask", source: "default" });
   });
 });
 
 describe("confirmations/classify.ts fast-check properties", () => {
-  test("locked categories always return { mode: 'ask', source: 'safety' }", () => {
+  test("locked categories always return { mode: 'confirm.ask', source: 'safety' }", () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...LOCKED_CATEGORIES),
@@ -406,14 +406,14 @@ describe("confirmations/classify.ts fast-check properties", () => {
             rules: [autoOverrideRule, ...rules],
             tainted,
           });
-          expect(decision).toEqual({ mode: "ask", source: "safety" });
+          expect(decision).toEqual({ mode: "confirm.ask", source: "safety" });
         },
       ),
       { numRuns: 150 },
     );
   });
 
-  test("tainted high-risk categories always return { mode: 'ask', source: 'safety' }", () => {
+  test("tainted high-risk categories always return { mode: 'confirm.ask', source: 'safety' }", () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...TAINT_ESCALATED_CATEGORIES),
@@ -438,7 +438,7 @@ describe("confirmations/classify.ts fast-check properties", () => {
             rules: [matchingAutoRule, ...rules],
             tainted: true,
           });
-          expect(decision).toEqual({ mode: "ask", source: "safety" });
+          expect(decision).toEqual({ mode: "confirm.ask", source: "safety" });
         },
       ),
       { numRuns: 150 },
@@ -466,7 +466,7 @@ describe("confirmations/classify.ts fast-check properties", () => {
             tainted: false,
           });
           expect(decision).toEqual({
-            mode: "ask",
+            mode: "confirm.ask",
             source: "rule",
             ruleId: "ask-1",
           });

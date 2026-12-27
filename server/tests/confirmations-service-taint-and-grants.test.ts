@@ -379,7 +379,7 @@ describe("confirmations/service.ts taint, grants, wrap, and route guards (PGlite
       "message",
       "email_send alice",
     );
-    expect(untaintedMode.mode).toBe("auto");
+    expect(untaintedMode.mode).toBe("confirm.auto");
     expect(untaintedMode.source).toBe("rule");
 
     const untaintedCheck = await confirmations.check({
@@ -403,7 +403,7 @@ describe("confirmations/service.ts taint, grants, wrap, and route guards (PGlite
         "message",
         "email_send alice",
       );
-      expect(taintedMode).toEqual({ mode: "ask", source: "safety" });
+      expect(taintedMode).toEqual({ mode: "confirm.ask", source: "safety" });
 
       const taintedCheck = await confirmations.check({
         ownerUserId: userId,

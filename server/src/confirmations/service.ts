@@ -2,11 +2,16 @@ import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import type { ConfirmCategoryWord } from "../../../shared/bot-permission";
 import {
+  BOT_DEVICE_ACCESS_WORDS,
   BOT_PERMISSION_INFO,
   BOT_PERMISSION_MODES,
+  type BotDeviceAccessWord,
   type BotPermissionMode,
   type BotPermissionView,
+  botDeviceAccessWord,
+  legacyBotDeviceAccess,
 } from "../../../shared/bot-permission";
 import {
   CONFIRM_CATEGORIES,
@@ -20,7 +25,12 @@ import {
   type ConfirmRequestView,
   type ConfirmRuleView,
   type ConfirmStatus,
+  confirmCategoryWord,
 } from "../../../shared/confirmations";
+import {
+  candidateConfirmationLayer,
+  createPermissionDecision,
+} from "../approvals/decision";
 import {
   currentApprovalContext,
   parseApprovalContinuation,
@@ -402,8 +412,15 @@ export type DemotedWorkerConfirmResume = (input: {
 
 export type DeviceConfirmHook = DeviceConfirmLink;
 
-/** 设备「询问」能力这一次怎么处理：auto = 按审批偏好直接做；full = 机器人完全访问（连允许文件夹以外也直接加）；ask = 问。 */
-export type DeviceDecision = "auto" | "ask" | "full";
+/**
+ * 设备「询问」能力这一次怎么处理（规范词，见 `shared/bot-permission.ts`）：
+ * - `device.allow` = 机器人开了完全访问（连允许文件夹以外也直接加）；`device.ask` = 机器人设成了请求批准；
+ * - 没设过机器人档位时按「操作你的电脑」偏好：`confirm.auto` = 直接做，`confirm.ask` = 问。
+ *
+ * 设备 hub 的 `DeviceConfirmLink.before` 仍是旧词（auto / ask / full）——那是对 hub 的边界，
+ * 在这里由 `hubDeviceDecision()` 映射，hub 不需要改。
+ */
+export type DeviceDecision = BotDeviceAccessWord | ConfirmCategoryWord;
 
 /** 机器人权限（输入框的「请求批准 / 完全访问」）：这个人能不能改这个机器人。由 index.ts 接上机器人资料（看得到 = 能改自己的那份）。 */
 export type BotAccess = (
@@ -487,10 +504,11 @@ export function createConfirmations(
   const ensure = () => ensureConfirmationTables(sql);
 
   // ── 机器人权限（请求批准 / 完全访问）─────────────────────────────
+  /** 库里存的是旧词（`chisabot_bot_permissions.mode` 的 ask / full），读出来立刻映射成规范词。 */
   async function storedBotMode(
     owner: string,
     agentId: string,
-  ): Promise<{ mode: BotPermissionMode; updatedAt: string } | null> {
+  ): Promise<{ mode: BotDeviceAccessWord; updatedAt: string } | null> {
     if (!agentId) return null;
     const rows = await sql.unsafe<
       { mode: string; updated_at: Date | string }[]
@@ -499,31 +517,35 @@ export function createConfirmations(
       [owner, agentId],
     );
     const row = rows[0];
-    if (!row || !(BOT_PERMISSION_MODES as readonly string[]).includes(row.mode))
-      return null;
-    return {
-      mode: row.mode as BotPermissionMode,
-      updatedAt: iso(row.updated_at),
-    };
+    if (!row) return null;
+    const word = (BOT_DEVICE_ACCESS_WORDS as readonly string[]).includes(
+      row.mode,
+    )
+      ? (row.mode as BotDeviceAccessWord)
+      : botDeviceAccessWord(row.mode);
+    if (!word) return null;
+    return { mode: word, updatedAt: iso(row.updated_at) };
   }
   async function botPermission(
     owner: string,
     agentId: string,
   ): Promise<BotPermissionView> {
     const stored = await storedBotMode(owner, agentId);
-    if (stored)
+    if (stored) {
+      const legacy = legacyBotDeviceAccess(stored.mode);
       return {
         agentId,
-        mode: stored.mode,
-        stored: stored.mode,
+        mode: legacy,
+        stored: legacy,
         updatedAt: stored.updatedAt,
       };
+    }
     const pref = (await prefRows(owner)).find(
       (p) => p.category === "device",
     )?.mode;
     return {
       agentId,
-      mode: pref === "auto" ? "full" : "ask",
+      mode: confirmCategoryWord(pref) === "confirm.auto" ? "full" : "ask",
       stored: null,
       updatedAt: null,
     };
@@ -535,34 +557,42 @@ export function createConfirmations(
       "SELECT agent_id, mode, updated_at FROM chisabot_bot_permissions WHERE owner_user_id = $1 ORDER BY updated_at DESC LIMIT 500",
       [owner],
     );
-    return rows
-      .filter((row) =>
-        (BOT_PERMISSION_MODES as readonly string[]).includes(row.mode),
-      )
-      .map((row) => ({
-        agentId: row.agent_id,
-        mode: row.mode as BotPermissionMode,
-        stored: row.mode as BotPermissionMode,
-        updatedAt: iso(row.updated_at),
-      }));
+    return rows.flatMap((row) => {
+      const word = botDeviceAccessWord(row.mode);
+      if (!word) return [];
+      const legacy = legacyBotDeviceAccess(word);
+      return [
+        {
+          agentId: row.agent_id,
+          mode: legacy,
+          stored: legacy,
+          updatedAt: iso(row.updated_at),
+        },
+      ];
+    });
   }
   async function setBotPermission(
     actor: { id: string; role?: string },
     agentId: string,
-    input: { mode: BotPermissionMode; acknowledged?: boolean },
+    input: {
+      mode: BotPermissionMode | BotDeviceAccessWord;
+      acknowledged?: boolean;
+    },
   ): Promise<BotPermissionView> {
-    if (!(BOT_PERMISSION_MODES as readonly string[]).includes(input.mode))
-      throw new BotPermissionError("没有这个档位。");
+    // 请求边界接受旧词（网页发的 ask / full）与规范词（device.ask / device.allow），落库写旧词。
+    const word = botDeviceAccessWord(input.mode);
+    if (!word) throw new BotPermissionError("没有这个档位。");
+    const legacy = legacyBotDeviceAccess(word);
     if (!botAccess || !(await botAccess(actor, agentId).catch(() => false)))
       throw new BotPermissionError("找不到这个机器人。", 404);
     // 打开完全访问必须是用户在网页上的确认框里点过「开启」（不靠前端自觉）。
-    if (input.mode === "full" && input.acknowledged !== true)
+    if (word === "device.allow" && input.acknowledged !== true)
       throw new BotPermissionError("打开完全访问需要先确认。");
     const before = await botPermission(actor.id, agentId);
     await sql.unsafe(
       `INSERT INTO chisabot_bot_permissions (owner_user_id, agent_id, mode, updated_at, updated_by) VALUES ($1, $2, $3, now(), $1)
        ON CONFLICT (owner_user_id, agent_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now(), updated_by = EXCLUDED.updated_by`,
-      [actor.id, agentId, input.mode],
+      [actor.id, agentId, legacy],
     );
     const after = await botPermission(actor.id, agentId);
     if (
@@ -604,21 +634,32 @@ export function createConfirmations(
     tainted?: boolean,
   ): Promise<DeviceDecision> {
     const stored = await storedBotMode(owner, agentId);
-    if (stored?.mode === "ask") return "ask";
-    if (stored?.mode === "full") {
+    if (stored?.mode === "device.ask") return "device.ask";
+    if (stored?.mode === "device.allow") {
       const decision = decideMode({
         category: "device",
         text,
-        pref: "auto",
-        rules: (await rules(owner)).filter((r) => r.mode === "ask"),
+        pref: "confirm.auto",
+        rules: (await rules(owner)).filter(
+          (r) => confirmCategoryWord(r.mode) === "confirm.ask",
+        ),
         tainted: tainted ?? isTurnTainted(),
       });
-      return decision.mode === "ask" &&
+      return decision.mode === "confirm.ask" &&
         (decision.source === "rule" || decision.source === "safety")
-        ? "ask"
-        : "full";
+        ? "device.ask"
+        : "device.allow";
     }
     return (await modeFor(owner, "device", text, tainted)).mode;
+  }
+
+  /** 对设备 hub（`DeviceConfirmLink.before`）的旧词边界：auto / ask / full。 */
+  function hubDeviceDecision(
+    decision: DeviceDecision,
+  ): "auto" | "ask" | "full" {
+    if (decision === "device.allow") return "full";
+    if (decision === "confirm.auto") return "auto";
+    return "ask";
   }
 
   // ── 偏好与规则 ─────────────────────────────────────────────
@@ -969,8 +1010,8 @@ export function createConfirmations(
         input.matchText,
         input.tainted,
       );
-      if (device === "full") return { ok: true, via: "bot" };
-      if (device === "auto") return { ok: true, via: "preference" };
+      if (device === "device.allow") return { ok: true, via: "bot" };
+      if (device === "confirm.auto") return { ok: true, via: "preference" };
     } else {
       const decision = await modeFor(
         input.ownerUserId,
@@ -978,7 +1019,7 @@ export function createConfirmations(
         input.matchText,
         input.tainted,
       );
-      if (decision.mode === "auto")
+      if (decision.mode === "confirm.auto")
         return {
           ok: true,
           via: decision.source === "rule" ? "rule" : "preference",
@@ -1531,15 +1572,17 @@ export function createConfirmations(
     linkable: () =>
       Boolean(currentConfirmTurn()?.threadId) && currentConfirmInteractive(),
     async before(input) {
-      return deviceDecision(
-        input.ownerUserId,
-        input.botId,
-        [
-          input.operation,
-          input.operationLabel,
-          input.summary,
-          flattenForMatch(input.args),
-        ].join(" "),
+      return hubDeviceDecision(
+        await deviceDecision(
+          input.ownerUserId,
+          input.botId,
+          [
+            input.operation,
+            input.operationLabel,
+            input.summary,
+            flattenForMatch(input.args),
+          ].join(" "),
+        ),
       );
     },
     async opened(input) {
@@ -1841,11 +1884,11 @@ export function createConfirmations(
       "用户说「以后 X 不用问我」或「X 要先问我」时，调用 approval_preference_save（text 用原话），然后一句话告诉用户记下了。付款购买一律先问，不能改。",
       `当前偏好：${prefList.map((p) => `${p.label}=${CONFIRM_MODE_LABEL[p.mode]}${p.locked ? "（固定）" : ""}`).join("；")}。`,
     ];
-    if (bot?.mode === "full")
+    if (bot?.mode === "device.allow")
       lines.push(
         "【你的权限：完全访问】用户在输入框里给你开了完全访问：在用户电脑上运行命令、读写文件这类「操作你的电脑」的事不再问，直接做（付款购买、对外发消息、删除照上面的偏好）。用户想收回时让他在输入框左下角改回「请求批准」。",
       );
-    else if (bot?.mode === "ask")
+    else if (bot?.mode === "device.ask")
       lines.push(
         "【你的权限：请求批准】用户把你设成了请求批准：在用户电脑上运行命令、改写文件、安装软件这类事，每次都会出确认卡片等用户点头（上面「操作你的电脑」的偏好对你不生效）。",
       );
@@ -2151,8 +2194,11 @@ export function createConfirmations(
 export type Confirmations = ReturnType<typeof createConfirmations>;
 
 /**
- * 生产 `approvalGate` 接线助手：在进入审批偏好引擎前，按机器人 `ask / full` 档位
- * 与页面按钮/付款窗口执行实时确认拦截；`internalSync` 的内部字节同步豁免确认弹窗。
+ * @deprecated 请直接用 `approvals/decision.ts` 的 `createPermissionDecision()`（统一判定入口：
+ * 边界 `action_policy` → 确认 `confirmations` → 审批 `approvals`）。
+ *
+ * 这里只是那套组合的旧名字：确认层用 `candidateConfirmationLayer()`（按机器人档位与页面按钮 /
+ * 付款窗口做实时确认拦截，`internalSync` 的内部字节同步豁免确认弹窗），然后交给 `nextGate`（审批层）。
  */
 export function createComputerConfirmGate<
   TCandidate extends {
@@ -2181,75 +2227,26 @@ export function createComputerConfirmGate<
   fallbackContext?: () =>
     | { threadId?: string | null; toolCallId?: string | null }
     | undefined;
-}): (candidate: TCandidate) => Promise<TResult | undefined> {
-  return async (candidate) => {
-    const continuation = candidate.continuation ?? options.fallbackContext?.();
-    if (!options.isRecheck() && candidate.toolRef === "computer_click") {
-      const target = (candidate.target ?? {}) as {
-        pageUrl?: string;
-        element?: { role?: string; name?: string };
-      };
-      const outcome = await options.confirmations.pageAction({
-        ownerUserId: candidate.actorId,
-        agentId: candidate.botId,
-        threadId: continuation?.threadId ?? null,
-        element: target.element ?? null,
-        pageUrl: target.pageUrl ?? null,
-      });
-      if (outcome && !outcome.ok) throw options.refuse(outcome.message);
-    }
-    if (
-      !options.isRecheck() &&
-      (candidate.toolRef === "computer_run_command" ||
-        candidate.toolRef === "computer_write_file")
-    ) {
-      const target = (candidate.target ?? {}) as {
-        filePath?: string;
-        internalSync?: boolean;
-      };
-      if (!target.internalSync) {
-        const args = (candidate.args ?? {}) as {
-          command?: string;
-          path?: string;
-          filePath?: string;
-          contents?: string;
-          append?: boolean;
-        };
-        const outcome = await options.confirmations.computerAction({
-          ownerUserId: candidate.actorId,
-          agentId: candidate.botId,
-          threadId: continuation?.threadId ?? null,
-          toolCallId: continuation?.toolCallId ?? null,
-          toolName: candidate.toolRef,
-          command: typeof args.command === "string" ? args.command : undefined,
-          filePath:
-            target.filePath ??
-            (typeof args.path === "string" ? args.path : args.filePath),
-          contents:
-            typeof args.contents === "string" ? args.contents : undefined,
-          append: args.append === true ? true : undefined,
-          scope: candidate.scope,
-        });
-        if (outcome && !outcome.ok) throw options.refuse(outcome.message);
-      }
-    }
-    if (
-      !options.isRecheck() &&
-      !options.isTainted() &&
-      candidate.toolRef.startsWith("computer_") &&
-      candidate.effect !== "read"
-    ) {
-      const threadId = continuation?.threadId;
-      const pageUrl = (candidate.target as { pageUrl?: string } | undefined)
-        ?.pageUrl;
-      if (
-        threadId &&
-        (await options.confirmations
-          .purchaseConfirmed(candidate.actorId, threadId, pageUrl)
-          .catch(() => false))
-      )
-        return undefined;
-    }
-    return options.nextGate(candidate);
-  };
+}): (
+  candidate: TCandidate,
+  boundary?: import("../approvals/decision").BoundaryRuling,
+) => Promise<TResult | undefined> {
+  const fallbackContext = options.fallbackContext;
+  const confirm = candidateConfirmationLayer(options.confirmations, {
+    isRecheck: options.isRecheck,
+    isTainted: options.isTainted,
+  });
+  return createPermissionDecision<TCandidate, TResult>({
+    confirm: (candidate: TCandidate) => {
+      // 旧调用方的 fallbackContext（没有 continuation 时从当前确认上下文取线程）保留：把它的
+      // threadId / toolCallId 补进候选动作，确认层读的还是同一份 continuation。
+      const continuation = candidate.continuation ?? fallbackContext?.();
+      return confirm({
+        ...candidate,
+        ...(continuation ? { continuation } : {}),
+      } as TCandidate);
+    },
+    approve: options.nextGate,
+    refuse: options.refuse,
+  });
 }
