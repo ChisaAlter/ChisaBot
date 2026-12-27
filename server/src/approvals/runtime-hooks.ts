@@ -57,6 +57,11 @@ import { createWorkQueue, DEFAULT_MAX_ATTEMPTS } from "../work/queue";
 import type { WorkerService } from "../workers/types";
 import { createApprovedActionExecutor } from "./execute";
 import {
+  type ApprovalLevel,
+  approvalLevelFromForwardedProps,
+  levelRank,
+} from "./level";
+import {
   type ApprovalQuestions,
   createApprovalQuestions,
   type PersonQuestion,
@@ -68,7 +73,12 @@ import {
   createApprovalService,
 } from "./service";
 import { createApprovalStore } from "./store";
-import { ApprovalRefusedError, setDefaultApprovalGate } from "./types";
+import {
+  type ApprovalAction,
+  ApprovalRefusedError,
+  parseApprovalContinuation,
+  setDefaultApprovalGate,
+} from "./types";
 export type DeliveryNotificationSender = (
   scope: DeliveryScope,
   input: {
@@ -478,10 +488,7 @@ export function createApprovalRuntimeLoops(deps: {
             runId,
           );
         } else {
-          await approvalQuestions.clearAnsweredForRun(
-            row.owner_user_id,
-            runId,
-          );
+          await approvalQuestions.clearAnsweredForRun(row.owner_user_id, runId);
         }
       })().catch(() => undefined);
     },
@@ -506,6 +513,36 @@ export function createApprovalRuntimeLoops(deps: {
           ...(signInService ? { signIn: signInService } : {}),
         })
       : [];
+  };
+
+  /**
+   * 审批期间管理员可能把 Bot 的审批档位调得更严（例如 auto → ask）：
+   * 重放执行时用当前档位覆盖保存时的旧档位，只有更严才覆盖，避免旧档位自动放行。
+   */
+  const revalidateApprovalLevel = async (
+    action: ApprovalAction,
+  ): Promise<ApprovalAction> => {
+    try {
+      const actor = await actorFor(action.actorId);
+      const profile = await agentProfileStore.get(actor, action.botId);
+      const current: ApprovalLevel = profile?.approvalLevel ?? "ask";
+      const snapshot = parseApprovalContinuation(action.continuation);
+      const saved: ApprovalLevel =
+        snapshot.approvalLevel ??
+        approvalLevelFromForwardedProps(snapshot.forwardedProps) ??
+        "ask";
+      if (levelRank(current) >= levelRank(saved)) return action;
+      return {
+        ...action,
+        continuation: {
+          ...snapshot,
+          approvalLevel: current,
+          approvalLevelSource: "own" as const,
+        },
+      };
+    } catch {
+      return action;
+    }
   };
 
   const executeApprovedAction = createApprovedActionExecutor({
@@ -643,8 +680,9 @@ export function createApprovalRuntimeLoops(deps: {
                 )
               : null;
             if (refusal) throw new ApprovalRefusedError(refusal);
-            return approvalService.validateReentry(action, () =>
-              executeApprovedAction(action),
+            const checked = await revalidateApprovalLevel(action);
+            return approvalService.validateReentry(checked, () =>
+              executeApprovedAction(checked),
             );
           },
           execute: async (action) => {
@@ -655,7 +693,7 @@ export function createApprovalRuntimeLoops(deps: {
                 )
               : null;
             if (refusal) throw new ApprovalRefusedError(refusal);
-            return executeApprovedAction(action);
+            return executeApprovedAction(await revalidateApprovalLevel(action));
           },
           continue: async ({
             continuation: snapshot,
@@ -667,7 +705,11 @@ export function createApprovalRuntimeLoops(deps: {
               await database.$client.unsafe(
                 `UPDATE chisabot_tool_operations SET status='completed',result=$2::text::jsonb,updated_at=now()
                 WHERE owner_user_id=$1 AND status='waiting_approval' AND (session_id||':'||turn_number||':'||step_number||':'||call_id)=$3`,
-                [input.ownerUserId, JSON.stringify(result), snapshot.toolCallId],
+                [
+                  input.ownerUserId,
+                  JSON.stringify(result),
+                  snapshot.toolCallId,
+                ],
               );
               if (
                 await dshJournal.continuationRefusal(
@@ -772,7 +814,9 @@ export function createApprovalRuntimeLoops(deps: {
             owner: approvalOwner,
           }))
         )
-          throw new Error("The approval work lease was lost before completion.");
+          throw new Error(
+            "The approval work lease was lost before completion.",
+          );
       } catch (error) {
         const reason = reasonWithoutStatement(error);
         if (abandon && item.attempts >= DEFAULT_MAX_ATTEMPTS) {

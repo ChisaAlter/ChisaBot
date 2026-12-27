@@ -313,6 +313,7 @@ export function createChatHistoryImportService(deps: {
             await tx.insert(localThreads).values({
               id: threadId,
               ownerUserId: actor.id,
+              organizationId: actor.organizationId ?? null,
               agentId,
               name: conv.title,
               archived: false,

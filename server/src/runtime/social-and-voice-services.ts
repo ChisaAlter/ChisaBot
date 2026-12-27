@@ -208,6 +208,9 @@ export async function createSocialAndVoiceServices(deps: {
       return {
         id: actor.id,
         role: actor.role === "admin" ? "admin" : "user",
+        ...(actor.organizationId
+          ? { organizationId: actor.organizationId }
+          : {}),
       };
     },
     adapters: {

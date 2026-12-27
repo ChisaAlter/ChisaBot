@@ -42,6 +42,20 @@ import type { BrowserCompanionService } from "./browser-companion";
 import type { DeviceHub } from "./hub";
 import type { CompanionRouteBridge, CompanionSendAttachment } from "./routes";
 
+/**
+ * 默认 Bot 的兜底只在自己的 Bot 里找：可见列表还包括他人的公开 Bot，
+ * 取第一个（profiles[0]）会把用户引到别人的 Bot 上。
+ */
+export function pickOwnedDefaultBot(
+  profiles: readonly {
+    id: string;
+    ownerUserId: string | null;
+  }[],
+  actorId: string,
+): string | undefined {
+  return profiles.find((profile) => profile.ownerUserId === actorId)?.id;
+}
+
 function extractCompanionTextDocument(bytes: Buffer): string {
   const full = bytes.toString("utf8");
   if (full.length <= MAX_EXTRACTED_CHARACTERS) return full;
@@ -157,7 +171,7 @@ export function createCompanionRouteBridge(deps: {
     }
     if (!resolvedBotId) {
       const profiles = await agentProfileStore.list(actor, false);
-      resolvedBotId = profiles[0]?.id;
+      resolvedBotId = pickOwnedDefaultBot(profiles, actor.id);
     }
     if (!resolvedBotId) {
       return {
@@ -246,7 +260,7 @@ export function createCompanionRouteBridge(deps: {
       const defaultBotId =
         primary?.primaryAgent?.id ??
         prefs?.mainBotId ??
-        profiles[0]?.id ??
+        pickOwnedDefaultBot(profiles, actor.id) ??
         null;
       const pendingApprovals = deviceHub.listApprovals(device.ownerUserId);
       return {

@@ -1062,6 +1062,7 @@ export function createWorkerService(
         `demote:${input.parentThreadId}:${input.demotedFromRunId}`;
       const existingByRun = await repo.findByDemotedFromRunId?.(
         input.demotedFromRunId,
+        input.ownerUserId,
       );
       if (existingByRun) {
         if (existingByRun.status === "staging") {
@@ -1129,6 +1130,7 @@ export function createWorkerService(
       if (!inserted) {
         const raced = await repo.findByDemotedFromRunId?.(
           input.demotedFromRunId,
+          input.ownerUserId,
         );
         if (raced && raced.status === "staging") {
           return toStagingWorkerRecord(raced);
@@ -1306,7 +1308,10 @@ export function createWorkerService(
           : null;
       const runStart = async (): Promise<WorkerView> => {
         if (dispatchKey && repo.findByDispatchKey) {
-          const existing = await repo.findByDispatchKey(dispatchKey);
+          const existing = await repo.findByDispatchKey(
+            dispatchKey,
+            input.ownerUserId,
+          );
           if (
             existing &&
             existing.owner_user_id === input.ownerUserId &&
@@ -1329,7 +1334,10 @@ export function createWorkerService(
         const inserted = await repo.insertQueued(queuedInput);
         if (!inserted) {
           if (dispatchKey && repo.findByDispatchKey) {
-            const existing = await repo.findByDispatchKey(dispatchKey);
+            const existing = await repo.findByDispatchKey(
+              dispatchKey,
+              input.ownerUserId,
+            );
             if (
               existing &&
               existing.owner_user_id === input.ownerUserId &&

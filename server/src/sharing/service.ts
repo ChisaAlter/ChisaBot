@@ -39,6 +39,8 @@ import {
 export type SharingActor = {
   id: string;
   role: "admin" | "user";
+  /** 当前组织上下文：带着它，Bot 访问过滤才会按组织隔离。 */
+  organizationId?: string;
 };
 
 export type SharingDatabase = {

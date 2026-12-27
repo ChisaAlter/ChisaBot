@@ -30,8 +30,14 @@ export type AdoptedToolOperationRow = {
 export type WorkerRepository = {
   ensureTables(): Promise<void>;
   findById(id: string): Promise<WorkerRow | null>;
-  findByDispatchKey?(dispatchKey: string): Promise<WorkerRow | null>;
-  findByDemotedFromRunId?(runId: string): Promise<WorkerRow | null>;
+  findByDispatchKey?(
+    dispatchKey: string,
+    ownerUserId?: string,
+  ): Promise<WorkerRow | null>;
+  findByDemotedFromRunId?(
+    runId: string,
+    ownerUserId?: string,
+  ): Promise<WorkerRow | null>;
   countActiveForOwner(ownerUserId: string): Promise<number>;
   insertQueued(input: {
     id: string;
@@ -202,18 +208,18 @@ export function createPgWorkerRepository(database: Database): WorkerRepository {
       return rows[0] ?? null;
     },
 
-    async findByDispatchKey(dispatchKey) {
+    async findByDispatchKey(dispatchKey, ownerUserId) {
       const rows = await sql.unsafe<WorkerRow[]>(
-        "SELECT * FROM chisabot_workers WHERE dispatch_key = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1",
-        [dispatchKey],
+        "SELECT * FROM chisabot_workers WHERE dispatch_key = $1 AND status <> 'cancelled' AND ($2::text IS NULL OR owner_user_id = $2) ORDER BY created_at DESC LIMIT 1",
+        [dispatchKey, ownerUserId ?? null],
       );
       return rows[0] ?? null;
     },
 
-    async findByDemotedFromRunId(runId) {
+    async findByDemotedFromRunId(runId, ownerUserId) {
       const rows = await sql.unsafe<WorkerRow[]>(
-        "SELECT * FROM chisabot_workers WHERE demoted_from_run_id = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1",
-        [runId],
+        "SELECT * FROM chisabot_workers WHERE demoted_from_run_id = $1 AND status <> 'cancelled' AND ($2::text IS NULL OR owner_user_id = $2) ORDER BY created_at DESC LIMIT 1",
+        [runId, ownerUserId ?? null],
       );
       return rows[0] ?? null;
     },
