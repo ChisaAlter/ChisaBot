@@ -2773,6 +2773,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           cron: whenFields.cron,
         }),
         async (args) => {
+          if (input.firing)
+            return `${REFUSAL_MARKER} 定时任务运行的时候不能修改别的定时任务。`;
           const {
             id,
             title,
@@ -2813,6 +2815,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         "删除一个定时任务（不再运行，不能撤销；只是暂时不要就用 schedule_update paused=true）。",
         z.strictObject({ id: z.string().min(1) }),
         async (args) => {
+          if (input.firing)
+            return `${REFUSAL_MARKER} 定时任务运行的时候不能删除别的定时任务。`;
           const row = await need(owner, args.id);
           await remove(owner, row.id);
           return `已删除定时任务「${row.title}」。`;
@@ -2823,6 +2827,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         "跳过一个定时任务的下一次运行（之后照常）；一次性提醒跳过 = 这次不提醒了。",
         z.strictObject({ id: z.string().min(1) }),
         async (args) => {
+          if (input.firing)
+            return `${REFUSAL_MARKER} 定时任务运行的时候不能跳过别的定时任务。`;
           const s = await skipNext(owner, args.id);
           return s.kind === "once"
             ? `已跳过「${s.title}」，这次不提醒了。`
