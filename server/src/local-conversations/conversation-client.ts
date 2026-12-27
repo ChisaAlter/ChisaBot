@@ -4,13 +4,15 @@ import {
   lockBackgroundAccount,
   reportCapacityState,
 } from "../conversations/capacity";
+import {
+  createRecoveryPersistenceRetry,
+  type RecoveryPersistenceRetry,
+} from "../conversations/recovery-persistence-retry";
 import { createDshRunJournal } from "../conversations/run-journal";
-import { logger } from "../lib/logger";
 import {
   hasOrganizationMembersTable,
   organizationValueSql,
 } from "../organizations/sql";
-import { publicErrorMessage } from "../public-error";
 import {
   type ConversationStore,
   type LeaseIdentity,
@@ -27,7 +29,20 @@ import {
   toLocalHistoryMessage,
 } from "./message-preparation";
 export class LocalConversationClient {
-  constructor(private readonly store: ConversationStore) {}
+  /**
+   * 收尾保存（closeInterruptedRun 写收尾事件与消息快照）失败必须重试到成功为止
+   * （OpenBot #41967 同类）：sweep 把 run 标成 interrupted 后下一轮 SQL 不再匹配，
+   * 失败一次不重试就是永久丢失——侧线程永远停在「Thinking」。
+   */
+  private readonly persistenceRetry: RecoveryPersistenceRetry;
+
+  constructor(
+    private readonly store: ConversationStore,
+    persistenceRetry?: RecoveryPersistenceRetry,
+  ) {
+    this.persistenceRetry =
+      persistenceRetry ?? createRecoveryPersistenceRetry();
+  }
 
   async getThread(identity: ThreadIdentity) {
     return record(await this.store.ownedMeta(identity));
@@ -156,22 +171,28 @@ export class LocalConversationClient {
     );
     let closed = 0;
     for (const run of runs) {
-      try {
-        if (
-          await closeInterruptedRun(
+      // 失败进 2s 起步双倍退避到 60s 的后台重试直到保存成功（OpenBot #41967 同类）；
+      // sweep 把 run 标成 interrupted 后下一轮 SQL 不再匹配，失败不重试就是永久丢失。
+      // 同步计数只记首次即成功的；重试是幂等的同一动作。
+      let firstTry = true;
+      let firstSucceeded = false;
+      await this.persistenceRetry.persistUntilSaved({
+        key: `close-interrupted-run:${run.run_id}`,
+        action: "close-interrupted-run",
+        runId: run.run_id,
+        run: async () => {
+          const didClose = await closeInterruptedRun(
             this.store.database,
             run.thread_id,
             run.run_id,
-          )
-        )
-          closed++;
-      } catch (error) {
-        logger.warn(
-          "closing interrupted run failed",
-          run.run_id,
-          publicErrorMessage(error),
-        );
-      }
+          );
+          if (firstTry) {
+            firstSucceeded = didClose;
+            firstTry = false;
+          }
+        },
+      });
+      if (firstSucceeded) closed++;
     }
     return { threads: threads.length, runs: runs.length, closed };
   }
@@ -231,22 +252,28 @@ export class LocalConversationClient {
     );
     let closed = 0;
     for (const run of runs) {
-      try {
-        if (
-          await closeInterruptedRun(
+      // 失败进 2s 起步双倍退避到 60s 的后台重试直到保存成功（OpenBot #41967 同类）；
+      // sweep 把 run 标成 interrupted 后下一轮 SQL 不再匹配，失败不重试就是永久丢失。
+      // 同步计数只记首次即成功的；重试是幂等的同一动作。
+      let firstTry = true;
+      let firstSucceeded = false;
+      await this.persistenceRetry.persistUntilSaved({
+        key: `close-interrupted-run:${run.run_id}`,
+        action: "close-interrupted-run",
+        runId: run.run_id,
+        run: async () => {
+          const didClose = await closeInterruptedRun(
             this.store.database,
             run.thread_id,
             run.run_id,
-          )
-        )
-          closed++;
-      } catch (error) {
-        logger.warn(
-          "closing swept interrupted run failed",
-          run.run_id,
-          publicErrorMessage(error),
-        );
-      }
+          );
+          if (firstTry) {
+            firstSucceeded = didClose;
+            firstTry = false;
+          }
+        },
+      });
+      if (firstSucceeded) closed++;
     }
     return { threads: threads.length, runs: runs.length, closed };
   }

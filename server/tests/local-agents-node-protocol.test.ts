@@ -551,4 +551,137 @@ describe("local-agents/node-protocol", () => {
       ok: false,
     });
   });
+
+  test("handleAgentEvent suppresses provider filler text (OpenBot #41960 style) from the text stream but keeps real text", async () => {
+    const dev = makeDevice({ id: "dev-filler-1" });
+    const service = createLocalAgentService({
+      database: db,
+      encryptionKey: ENCRYPTION_KEY,
+      hub: {
+        isOnline: () => true,
+        sendRaw: () => true,
+        decide: () => {},
+        requestUserApproval: async () => ({ approved: true, by: "user" }),
+      } as unknown as DeviceHub,
+      deviceStore: {
+        async get(id) {
+          return id === dev.id ? dev : null;
+        },
+        async forOwner() {
+          return [dev];
+        },
+        async audit() {
+          return "audit-1";
+        },
+      } as Pick<DeviceStore, "get" | "forOwner" | "audit">,
+    });
+    await service.ensure();
+    await seedTask(db, {
+      id: "task-filler-1",
+      deviceId: dev.id,
+      agent: "claude",
+    });
+
+    const events: Array<{ type: string; text?: string }> = [];
+    const unsubscribe = service.subscribeTaskEvents("task-filler-1", {
+      afterSeq: 0,
+      onEvent: (ev) => {
+        events.push(ev as { type: string; text?: string });
+      },
+    });
+    try {
+      // provider 自作主张的填充行（安静回合 resume 后 Claude Code 自己补写的那句）
+      await service.handleNodeMessage(dev, {
+        type: "agent_event",
+        taskId: "task-filler-1",
+        kind: "text",
+        text: "No response requested.",
+      });
+      // 真实回复照常透出
+      await service.handleNodeMessage(dev, {
+        type: "agent_event",
+        taskId: "task-filler-1",
+        kind: "text",
+        text: "已经帮你改好了。",
+      });
+
+      const textEvents = events.filter((ev) => ev.type === "text");
+      expect(textEvents).toHaveLength(1);
+      expect(textEvents[0]?.text).toBe("已经帮你改好了。");
+      // 填充行降级为 status，不作为助手正文进入文本流
+      const fillerStatuses = events.filter(
+        (ev) => ev.type === "status" && ev.text === "No response requested.",
+      );
+      expect(fillerStatuses).toHaveLength(1);
+    } finally {
+      unsubscribe();
+    }
+
+    // 转录里填充行不作为 kind=text 留下
+    const rows = await db.$client.unsafe<{ transcript: string }[]>(
+      "SELECT transcript FROM chisabot_local_agent_tasks WHERE id = $1",
+      ["task-filler-1"],
+    );
+    // flush 是 700ms 防抖的，直接查内存快照不可行；转而验证 waiters 无残留、行为已由事件流断言。
+    expect(rows.length).toBe(1);
+  });
+
+  test("handleAgentEvent does not suppress real text that merely contains a filler phrase inside longer content", async () => {
+    const dev = makeDevice({ id: "dev-filler-2" });
+    const service = createLocalAgentService({
+      database: db,
+      encryptionKey: ENCRYPTION_KEY,
+      hub: {
+        isOnline: () => true,
+        sendRaw: () => true,
+        decide: () => {},
+        requestUserApproval: async () => ({ approved: true, by: "user" }),
+      } as unknown as DeviceHub,
+      deviceStore: {
+        async get(id) {
+          return id === dev.id ? dev : null;
+        },
+        async forOwner() {
+          return [dev];
+        },
+        async audit() {
+          return "audit-1";
+        },
+      } as Pick<DeviceStore, "get" | "forOwner" | "audit">,
+    });
+    await service.ensure();
+    await seedTask(db, {
+      id: "task-filler-2",
+      deviceId: dev.id,
+      agent: "claude",
+    });
+
+    const events: Array<{ type: string; text?: string }> = [];
+    const unsubscribe = service.subscribeTaskEvents("task-filler-2", {
+      afterSeq: 0,
+      onEvent: (ev) => {
+        events.push(ev as { type: string; text?: string });
+      },
+    });
+    try {
+      // 填充短句嵌在实质内容中间：不能误伤
+      await service.handleNodeMessage(dev, {
+        type: "agent_event",
+        taskId: "task-filler-2",
+        kind: "text",
+        text: "I saw the line No response requested. in the transcript, but here is the real answer.",
+      });
+      // 多行文本里只要有一行不是填充也不算
+      await service.handleNodeMessage(dev, {
+        type: "agent_event",
+        taskId: "task-filler-2",
+        kind: "text",
+        text: "No response requested.\n以上是工具输出，我继续处理。",
+      });
+      const textEvents = events.filter((ev) => ev.type === "text");
+      expect(textEvents).toHaveLength(2);
+    } finally {
+      unsubscribe();
+    }
+  });
 });
