@@ -2,10 +2,13 @@ import type {
   MemoryReviewAction,
   MemoryReviewBatchView,
 } from "../../../shared/memory-notes";
+import { backgroundCognitionInputBudgetTokens } from "../../../shared/model-scenario-routing";
+import { estimateTokens } from "../../../shared/workflows";
 import {
   applyMemoryReview,
   buildMemoryReviewPrompt,
   buildReviewTranscript,
+  fitMemoryReviewPrompt,
   getMemoryReviewThreadState,
   getStoredInstructionFingerprint,
   INSTRUCTION_DRIFT_TRANSCRIPT,
@@ -58,6 +61,16 @@ export type MemoryReviewSweepOptions = {
   maxThreadsPerSweep?: number;
   timeoutMs?: number;
   retryMs?: number;
+  /**
+   * 后台认知窗口预算：解析 keeper 预算、辅助模型上下文窗口与输入硬上限。
+   * 提供后每次复盘按 min(keeper, auxiliary) 封顶 ceiling 装 prompt，超预算先 shrink 转录窗口，
+   * 仍放不下就 abort（不调用模型、不推进水位线）。未提供时保持旧行为。
+   */
+  resolveInputBudget?: () => Promise<{
+    keeperTokens: number;
+    auxiliaryContextWindowTokens?: number | null;
+    inputCeilingTokens?: number;
+  } | null>;
   log?: (line: string) => void;
 };
 
@@ -70,6 +83,8 @@ export type MemoryReviewSweepReport = {
   gated: string[];
   /** 常驻指令/角色指纹变化、触发了一次对照复盘的 owner（DS-Bot #4183 漂移触发 tidy）。 */
   drifted: string[];
+  /** 窗口预算不足而 abort（未调用模型、未推进水位线）的线程。 */
+  aborted: string[];
 };
 
 export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
@@ -96,6 +111,7 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
       failed: [],
       gated: [],
       drifted: [],
+      aborted: [],
     };
     let processed = 0;
     for (const owner of owners) {
@@ -182,11 +198,46 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           owner.ownerUserId,
           thread.agentId,
         ).catch(() => ({ userInstructions: null, botRole: null }));
-        const prompt = buildMemoryReviewPrompt({
-          notes,
-          transcript: merged.transcript,
-          instructions,
-        });
+        let fitted: ReturnType<typeof fitMemoryReviewPrompt> = null;
+        const budgetInput = options.resolveInputBudget
+          ? await options.resolveInputBudget().catch(() => null)
+          : null;
+        if (budgetInput) {
+          const budgetTokens =
+            backgroundCognitionInputBudgetTokens(budgetInput);
+          fitted = fitMemoryReviewPrompt({
+            messages,
+            fromIndex,
+            carry: state?.signalCarry ?? null,
+            notes,
+            instructions,
+            budgetTokens,
+          });
+          if (!fitted) {
+            report.aborted.push(thread.id);
+            options.log?.(
+              JSON.stringify({
+                type: "memory-review-aborted",
+                threadId: thread.id,
+                reason: "insufficient_input_budget",
+                budgetTokens,
+              }),
+            );
+            continue;
+          }
+        }
+        const prompt = fitted
+          ? fitted.prompt
+          : buildMemoryReviewPrompt({
+              notes,
+              transcript: merged.transcript,
+              instructions,
+            });
+        const effectiveTranscript = fitted
+          ? fitted.transcript
+          : merged.transcript;
+        const effectiveSignals = fitted ? fitted.signals : merged.signals;
+        const effectiveNextIndex = fitted ? fitted.nextIndex : nextIndex;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -217,8 +268,8 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           // signalCarry：本窗口有信号但没产出任何动作时把证据攒到下一窗口（最多滚 3 窗）；
           // 产出了动作 = 证据已消费，清空。
           const carry = nextSignalCarry({
-            signals: merged.signals,
-            transcript: merged.transcript,
+            signals: effectiveSignals,
+            transcript: effectiveTranscript,
             producedActions: actions.length > 0,
             prior: null,
           });
@@ -226,7 +277,7 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
             ownerUserId: owner.ownerUserId,
             threadId: thread.id,
             agentId: thread.agentId,
-            reviewedMessageCount: nextIndex,
+            reviewedMessageCount: effectiveNextIndex,
             at: new Date(now()),
             signalCarry: carry,
           });
@@ -290,12 +341,38 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const notes = await loadReviewNotes(options.sql, ownerUserId, null);
-      const prompt = buildMemoryReviewPrompt({
+      let notes = await loadReviewNotes(options.sql, ownerUserId, null);
+      const budgetInput = options.resolveInputBudget
+        ? await options.resolveInputBudget().catch(() => null)
+        : null;
+      let prompt = buildMemoryReviewPrompt({
         notes,
         transcript: INSTRUCTION_DRIFT_TRANSCRIPT,
         instructions,
       });
+      if (budgetInput) {
+        const budgetTokens = backgroundCognitionInputBudgetTokens(budgetInput);
+        // 预算不足时先 shrink 现有记忆条数；仍放不下就跳过这次漂移复盘。
+        while (estimateTokens(prompt) > budgetTokens && notes.length > 0) {
+          notes = notes.slice(0, Math.floor(notes.length / 2));
+          prompt = buildMemoryReviewPrompt({
+            notes,
+            transcript: INSTRUCTION_DRIFT_TRANSCRIPT,
+            instructions,
+          });
+        }
+        if (estimateTokens(prompt) > budgetTokens) {
+          options.log?.(
+            JSON.stringify({
+              type: "memory-review-aborted",
+              ownerUserId,
+              reason: "insufficient_input_budget",
+              budgetTokens,
+            }),
+          );
+          return;
+        }
+      }
       const raw = await options.complete(prompt, {
         ownerUserId,
         signal: controller.signal,

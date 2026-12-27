@@ -53,5 +53,60 @@ export async function collectThreadSessionRefs(
     );
     for (const row of rows) add(row.session_id, null);
   }
+  // 核心会话账本（provider/core 连续性的数据库副本）：DSH 目标的 external/candidate 会话也可能
+  // 由 runtime binding 之外的路径写入（last-known runner），同样纳入穿透清理。
+  if (await tablePresent("chisabot_thread_core_sessions")) {
+    const rows = await sql.unsafe<
+      {
+        external_session_id: string | null;
+        candidate_session_id: string | null;
+      }[]
+    >(
+      `SELECT external_session_id, candidate_session_id
+       FROM chisabot_thread_core_sessions
+       WHERE thread_id = $1 AND canonical_target = 'native:dsh'`,
+      [threadId],
+    );
+    for (const row of rows) {
+      add(row.external_session_id, null);
+      add(row.candidate_session_id, null);
+    }
+  }
   return [...refs.values()];
+}
+
+/**
+ * provider session 的数据库副本清理（OpenBot #42176 借鉴，只借思路）：
+ * 已结束线程的 core 会话账本行不区分 canonical_target —— 不能只清 `native:dsh`/`native:builtin`
+ * 而让 `instance:*`（Codex / Claude 及其他外部 provider）的副本永远残留。三张表都按 thread_id
+ * 删除，覆盖所有核心目标与所有写入者；缺表时跳过（老库/局部单测）。
+ */
+export const THREAD_CORE_SESSION_TABLES = [
+  "chisabot_thread_core_sessions",
+  "chisabot_run_core_bindings",
+  "chisabot_run_commit_witnesses",
+] as const;
+
+export async function deleteThreadCoreSessionCopies(
+  sql: SqlExecutor,
+  threadIds: readonly string[],
+): Promise<number> {
+  const ids = [
+    ...new Set(threadIds.filter((id) => typeof id === "string" && id)),
+  ];
+  if (ids.length === 0) return 0;
+  let removed = 0;
+  for (const table of THREAD_CORE_SESSION_TABLES) {
+    const [row] = await sql.unsafe<{ present: boolean }[]>(
+      "SELECT to_regclass($1) IS NOT NULL AS present",
+      [`public.${table}`],
+    );
+    if (row?.present !== true) continue;
+    const deleted = await sql.unsafe<{ id: string }[]>(
+      `DELETE FROM ${table} WHERE thread_id = ANY($1::text[]) RETURNING thread_id AS id`,
+      [ids],
+    );
+    removed += Array.isArray(deleted) ? deleted.length : 0;
+  }
+  return removed;
 }

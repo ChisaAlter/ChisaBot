@@ -58,6 +58,7 @@ import { logger } from "../lib/logger";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
 import { STALE_LOCK_SWEEP_MS } from "../local-conversations/run-support";
+import type { ReviewBudgetResolver } from "../memory-notes/review-runtime";
 import { startRuntimeMemoryReviewSweep } from "../memory-notes/review-runtime";
 import type { SignInService } from "../passwords/service";
 import {
@@ -104,6 +105,7 @@ export async function startBackgroundSweeps(deps: {
   alertChannels?: AlertChannels;
   memoryNotes?: MemoryNotesService;
   memoryReviewModel?: ModelCompleter;
+  memoryReviewInputBudget?: ReviewBudgetResolver;
   approvalService: ApprovalService;
   approvalQueue: WorkQueue;
   authoriseQuestion: (question: PersonQuestion) => Promise<void>;
@@ -161,6 +163,7 @@ export async function startBackgroundSweeps(deps: {
     alertChannels,
     memoryNotes,
     memoryReviewModel,
+    memoryReviewInputBudget: reviewBudget,
     approvalService,
     approvalQueue,
     authoriseQuestion,
@@ -741,16 +744,15 @@ export async function startBackgroundSweeps(deps: {
         }
       }, 60_000)
     : undefined;
-
   const memoryReviewLoop =
     memoryNotes && memoryReviewModel
       ? startRuntimeMemoryReviewSweep({
           database,
           memoryNotes,
           memoryReviewModel,
+          ...(reviewBudget ? { resolveInputBudget: reviewBudget } : {}),
         })
       : undefined;
-
   const lockSweep = config.releaseLocksOnStart
     ? repeatWithBackoff({
         delaysMs: [STALE_LOCK_SWEEP_MS],

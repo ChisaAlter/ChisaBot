@@ -1,3 +1,4 @@
+import { MEMORY_REVIEW_LIMITS } from "../../../shared/memory-notes";
 import {
   type ModelScenarioRoutingConfig,
   resolveScenarioRoute,
@@ -30,7 +31,11 @@ import {
 import { createAgentModelService } from "../agents/model-selection";
 import type { AgentProfileStore } from "../agents/profile-store";
 import { createPgRoutingLogStorage } from "../agents/routing-log";
-import { createScenarioCompleter } from "../agents/scenario-connection";
+import {
+  createBackgroundCognitionCompleter,
+  createScenarioCompleter,
+  resolveBackgroundCognitionChain,
+} from "../agents/scenario-connection";
 import { createPgScenarioRouteLogStorage } from "../agents/scenario-route-log";
 import { readRunningBuild } from "../build-info";
 import { createComposerAiSuggester } from "../composer/ai-suggestions";
@@ -499,14 +504,34 @@ export function createModelRuntimeStack(deps: {
       kind: "summary",
       scenario: "memoryExtraction",
     });
-  const memoryReviewModel = createScenarioCompleter({
+  const memoryReviewModel = createBackgroundCognitionCompleter({
     scenario: "memoryExtraction",
-    consumer: "memory",
     routing: scenarioRouting,
     baseConnection: resolveRuntimeConnection,
     completerFor: makeMemoryReviewCompleter,
     log: logScenarioRouteEvent,
   });
+  const memoryReviewInputBudget = async () => {
+    const config = await scenarioRouting.config().catch(() => null);
+    const chain = resolveBackgroundCognitionChain(
+      config,
+      "memoryExtraction",
+    ).chain;
+    const modelId =
+      chain[0] ?? (await resolveRuntimeConnection()).model.defaultModel;
+    const [override, catalog] = await Promise.all([
+      contextPolicyStore.get(modelId).catch(() => null),
+      modelCatalog.list().catch(() => null),
+    ]);
+    const auxiliaryContextWindowTokens =
+      override?.contextWindowTokens ??
+      catalog?.models.find((entry) => entry.id === modelId)?.contextWindow ??
+      null;
+    return {
+      keeperTokens: MEMORY_REVIEW_LIMITS.maxTranscriptChars,
+      auxiliaryContextWindowTokens,
+    };
+  };
 
   const midTurnTriageModel = createTriageScenarioCompleter({
     routing: scenarioRouting,
@@ -711,6 +736,7 @@ export function createModelRuntimeStack(deps: {
     chooseSkills,
     reviewModel,
     memoryReviewModel,
+    memoryReviewInputBudget,
     midTurnTriageModel,
     triageClassifier,
     usageBreakdownService,

@@ -608,3 +608,47 @@ export function resolveScenarioDryRun(
     trace,
   };
 }
+
+/* ─────────────────────── 后台认知任务窗口预算 ─────────────────────── */
+
+/**
+ * 后台认知任务（空闲记忆复盘等）的输入 token 硬上限：窗口取
+ * `min(keeper 预算, auxiliary 模型上下文窗口)` 后，再被这个 ceiling 封顶。
+ * 预算不足时由消费方先 shrink（缩小转录窗口），仍放不下就 abort，不向模型发送。
+ */
+export const BACKGROUND_COGNITION_INPUT_CEILING_TOKENS = 6_000;
+
+export type BackgroundCognitionWindowInput = {
+  /** Keeper 侧允许的输入 token 预算（记忆复盘转录上限）。 */
+  keeperTokens: number;
+  /** 辅助模型自身的上下文窗口；未知或非正数视为不限制。 */
+  auxiliaryContextWindowTokens?: number | null;
+  /** 本次调用的输入硬上限；缺省用 BACKGROUND_COGNITION_INPUT_CEILING_TOKENS。 */
+  inputCeilingTokens?: number;
+};
+
+/**
+ * 解析后台认知任务的有效输入 token 预算：
+ * `min(keeper, auxiliary)`，再被 inputCeiling 封顶，最低为 1。
+ */
+export function backgroundCognitionInputBudgetTokens(
+  input: BackgroundCognitionWindowInput,
+): number {
+  const keeper =
+    Number.isFinite(input.keeperTokens) && input.keeperTokens > 0
+      ? Math.floor(input.keeperTokens)
+      : 0;
+  const auxiliary =
+    typeof input.auxiliaryContextWindowTokens === "number" &&
+    Number.isFinite(input.auxiliaryContextWindowTokens) &&
+    input.auxiliaryContextWindowTokens > 0
+      ? Math.floor(input.auxiliaryContextWindowTokens)
+      : Number.POSITIVE_INFINITY;
+  const ceiling =
+    typeof input.inputCeilingTokens === "number" &&
+    Number.isFinite(input.inputCeilingTokens) &&
+    input.inputCeilingTokens > 0
+      ? Math.floor(input.inputCeilingTokens)
+      : BACKGROUND_COGNITION_INPUT_CEILING_TOKENS;
+  return Math.max(1, Math.min(keeper || ceiling, auxiliary, ceiling));
+}

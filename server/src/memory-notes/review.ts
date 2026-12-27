@@ -15,6 +15,7 @@ import {
   normalizeMemoryReviewConfig,
   SUBJECT_KINDS,
 } from "../../../shared/memory-notes";
+import { estimateTokens } from "../../../shared/workflows";
 import { MEMORY_REVIEW_SCHEMA_SQL } from "../db/runtime-tables/memory-review";
 import { sha256Hex } from "../lib/runtime-helpers";
 import {
@@ -35,7 +36,6 @@ function assertReviewMemoryInput(
   assertSafeMemoryInput(fields);
   if (kind !== "daily") assertNoRepoNoise(fields);
 }
-
 
 /**
  * 空闲后自动记忆复盘（memory-review，借鉴 DS-Bot MEM-02 + DoroBot M-02 思路）。
@@ -344,9 +344,7 @@ export function detectReviewSignals(text: string): ReviewSignalKind[] {
 }
 
 /** 一段 transcript 里出现过的全部信号种类；空数组 = 无信号，复盘应跳过 LLM 调用。 */
-export function transcriptSignals(
-  transcript: string,
-): ReviewSignalKind[] {
+export function transcriptSignals(transcript: string): ReviewSignalKind[] {
   const kinds = new Set<ReviewSignalKind>();
   for (const line of transcript.split("\n")) {
     // transcript 行形如「用户：…」/「助手：…」；信号只看用户说的。
@@ -374,10 +372,12 @@ export function mergeSignalCarry(input: {
   carry: ReviewSignalCarry | null;
 }): { transcript: string; signals: ReviewSignalKind[] } {
   const signals = new Set(input.signals);
-  if (!input.carry) return { transcript: input.transcript, signals: [...signals] };
+  if (!input.carry)
+    return { transcript: input.transcript, signals: [...signals] };
   if (signals.size === 0) {
     for (const kind of input.carry.kinds) signals.add(kind);
-    if (signals.size === 0) return { transcript: input.transcript, signals: [] };
+    if (signals.size === 0)
+      return { transcript: input.transcript, signals: [] };
     const excerpt = input.carry.excerpt.slice(0, SIGNAL_CARRY_EXCERPT_LIMIT);
     return {
       transcript: `（上一窗口的未完成证据）\n${excerpt}\n（本窗口新增）\n${input.transcript}`,
@@ -642,7 +642,7 @@ export async function setStoredInstructionFingerprint(
 
 /** 指令漂移时的复核对话（没有新消息也要跑一次：旧记忆可能和新指令打架）。 */
 export const INSTRUCTION_DRIFT_TRANSCRIPT =
-  "（系统提示）用户的常驻指令或机器人角色说明刚刚更新。请对照「现有记忆」：与新的常驻指令/角色说明相冲突、重复或已经过时的条目用 update/delete 修正；没有就输出 {\"actions\":[]}。";
+  '（系统提示）用户的常驻指令或机器人角色说明刚刚更新。请对照「现有记忆」：与新的常驻指令/角色说明相冲突、重复或已经过时的条目用 update/delete 修正；没有就输出 {"actions":[]}。';
 
 export async function loadReviewNotes(
   sql: ReviewSql,
@@ -711,12 +711,86 @@ export function buildMemoryReviewPrompt(input: {
     "现有记忆：",
     noteLines.length > 0 ? noteLines.join("\n") : "（暂无）",
     ...(instructionLines.length
-      ? ["", "常驻指令与角色说明（不要重复记为记忆）：", instructionLines.join("\n\n")]
+      ? [
+          "",
+          "常驻指令与角色说明（不要重复记为记忆）：",
+          instructionLines.join("\n\n"),
+        ]
       : []),
     "",
     "新增对话：",
     input.transcript,
   ].join("\n");
+}
+
+/** 后台认知窗口预算下，转录窗口允许压缩到的最小字符数；再小就 abort，不调用模型。 */
+export const MEMORY_REVIEW_MIN_TRANSCRIPT_CHARS = 240;
+
+export type FittedMemoryReviewPrompt = {
+  prompt: string;
+  transcript: string;
+  nextIndex: number;
+  signals: ReviewSignalKind[];
+  tokens: number;
+};
+
+/**
+ * 在给定输入 token 预算内装配复盘 prompt（后台认知窗口 fencing）：
+ * 先按默认上限构建；超预算时二分收缩转录窗口（shrink）；连最小窗口都放不下
+ * （笔记/指令开销已超预算）则返回 null，由调用方 abort 且不推进水位线。
+ */
+export function fitMemoryReviewPrompt(input: {
+  messages: readonly ReviewMessage[];
+  fromIndex: number;
+  carry: ReviewSignalCarry | null;
+  notes: readonly ReviewNoteRow[];
+  instructions?: ReviewInstructionContext;
+  budgetTokens: number;
+  maxTranscriptChars?: number;
+}): FittedMemoryReviewPrompt | null {
+  const ceiling =
+    input.maxTranscriptChars ?? MEMORY_REVIEW_LIMITS.maxTranscriptChars;
+  const build = (maxChars: number): FittedMemoryReviewPrompt => {
+    const { transcript: rawTranscript, nextIndex } = buildReviewTranscript(
+      input.messages,
+      input.fromIndex,
+      maxChars,
+    );
+    const merged = mergeSignalCarry({
+      transcript: rawTranscript,
+      signals: transcriptSignals(rawTranscript),
+      carry: input.carry,
+    });
+    const prompt = buildMemoryReviewPrompt({
+      notes: input.notes,
+      transcript: merged.transcript,
+      instructions: input.instructions,
+    });
+    return {
+      prompt,
+      transcript: merged.transcript,
+      nextIndex,
+      signals: merged.signals,
+      tokens: estimateTokens(prompt),
+    };
+  };
+  const full = build(ceiling);
+  if (full.tokens <= input.budgetTokens) return full;
+  if (ceiling <= MEMORY_REVIEW_MIN_TRANSCRIPT_CHARS) return null;
+  let best: FittedMemoryReviewPrompt | null = null;
+  let lo = MEMORY_REVIEW_MIN_TRANSCRIPT_CHARS;
+  let hi = ceiling;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const candidate = build(mid);
+    if (candidate.tokens <= input.budgetTokens) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
 }
 
 // ── 解析模型输出 ────────────────────────────────────────────────────────────
