@@ -10,6 +10,7 @@ import {
   FOCUS_VISIBLE_MATCHES_ALLOWLIST,
   findBareConsoleViolations,
   findBuiltInThemeAccentContrastViolations,
+  findCanonicalTokenRedefinitionViolations,
   findChatDirAutoViolations,
   findClipboardBypassViolations,
   findComposerSlotViolations,
@@ -765,6 +766,79 @@ describe("Rule 25: full-matrix skin contrast", () => {
         (v) => v.message.includes("lower baseline floor"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("Rule 35: canonical design tokens single source", () => {
+  test("flags redefinition outside tokens.css and allows tokens.css itself", () => {
+    const bad = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); --chat-content-w: 744px; }",
+    );
+    expect(bad).toHaveLength(2);
+    expect(bad[0]?.rule).toBe("Rule 35 (canonical-design-tokens)");
+
+    const good = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/tokens.css",
+      ":root { --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1); }",
+    );
+    expect(good).toEqual([]);
+
+    const unrelated = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --glass-collapse-ms: var(--dur-collapse); }",
+    );
+    expect(unrelated).toEqual([]);
+  });
+
+  test("honours the scoped workbench composer gap allowlist", () => {
+    const allowed = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-composer-bottom-gap: 10px; }",
+    );
+    expect(allowed).toEqual([]);
+    const forked = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-content-w: 700px; }",
+    );
+    expect(forked).toHaveLength(1);
+  });
+});
+
+
+describe("Rule 35: canonical design tokens single source", () => {
+  test("flags redefinition outside tokens.css and allows tokens.css itself", () => {
+    const bad = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1); --chat-content-w: 744px; }",
+    );
+    expect(bad).toHaveLength(2);
+    expect(bad[0]?.rule).toBe("Rule 35 (canonical-design-tokens)");
+
+    const good = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/tokens.css",
+      ":root { --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1); }",
+    );
+    expect(good).toEqual([]);
+
+    const unrelated = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles.css",
+      ":root { --glass-collapse-ms: var(--dur-collapse); }",
+    );
+    expect(unrelated).toEqual([]);
+  });
+
+  test("honours the scoped workbench composer gap allowlist", () => {
+    const allowed = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-composer-bottom-gap: 10px; }",
+    );
+    expect(allowed).toEqual([]);
+    const forked = findCanonicalTokenRedefinitionViolations(
+      "app/src/styles/composer-rail-v93.css",
+      ".x { --chat-content-w: 700px; }",
+    );
+    expect(forked).toHaveLength(1);
   });
 });
 

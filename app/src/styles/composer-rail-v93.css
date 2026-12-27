@@ -710,7 +710,7 @@ html.dark .lg-switch[aria-checked="true"] .lg-switch-thumb {
 }
 
 /* ==========================================================================================
- * 2. 悬浮水晶输入框（736px 与对话列严格等宽对齐、16px 底空隙、纯色护幕与壁纸安全区）
+ * 2. 悬浮水晶输入框（744px 与对话列严格等宽对齐、16px 底空隙、纯色护幕与壁纸安全区）
  * ========================================================================================== */
 
 .a-monolith .chat-composer-box:not([data-docked]) {
@@ -805,10 +805,10 @@ html[data-canvas="wallpaper"]
   content: none;
 }
 
-/* .composer-frame 承载容器查询与 736px 等宽约束（绝不挂在带 backdrop-filter 的 .glass-composer 上） */
+/* .composer-frame 承载容器查询与 744px 等宽约束（绝不挂在带 backdrop-filter 的 .glass-composer 上） */
 .a-monolith .chat-composer-box:not([data-docked]) .composer-frame {
   pointer-events: auto;
-  max-width: var(--chat-composer-w, 736px);
+  max-width: var(--chat-composer-w,744px);
   margin: 0 auto;
   width: 100%;
   container-type: inline-size;
@@ -816,7 +816,7 @@ html[data-canvas="wallpaper"]
 
 /* 输入框上方的通知列与 .composer-frame 共用同一条 744px 内容列与中心线。 */
 .a-monolith .chat-composer-box > .chat-notice-column {
-  width: min(100%, var(--chat-composer-w, 744px));
+  width: min(100%, var(--chat-composer-w,744px));
   margin-inline: auto;
   display: flex;
   flex-direction: column;
@@ -2822,9 +2822,6 @@ html.dark
   --chat-user-bg-solid: var(--chat-soft);
   --chat-user-border: transparent;
   --chat-user-shadow: none;
-  --chat-content-w: var(--chat-composer-w, 744px);
-  --chat-composer-w: 744px;
-  --chat-reading-lh: 1.79;
 }
 
 .glass-shell .a-monolith[data-has-workbench],
@@ -3975,7 +3972,7 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-
 /* ── 待发队列条（QueueDock）与非排队转后台/状态浮层（零焦点边框、零布局动画、零 backdrop 泛滥） ── */
 .queue-dock {
   pointer-events: auto;
-  width: min(100%, var(--chat-content-w, 736px));
+  width: min(100%, var(--chat-content-w,744px));
   margin: 0 auto 8px;
   border-radius: 12px;
   display: flex;

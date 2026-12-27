@@ -29,6 +29,8 @@
 - hover 用 `--hover-wash` / `--hover` 等洗底令牌，accent 保持稀有；焦点环统一 `--focus`（解析为 `--accent-ring`）。
 - 全矩阵对比度：主题从 `tokens.css` 的 `html[data-theme]` 块动态发现；`--ink-1..4` 在全部表面 ≥ 4.5:1；状态色在主要表面 ≥ 4.5:1；`--accent-ink` 在全部表面 ≥ 4.5:1；`--accent` 与焦点环在全部表面 ≥ 3.0:1；相邻表面可分辨度 ≥ 1.03:1（存量缺口记录在 `scripts/surface-contrast-baseline.json`，地板只能降低，改善后需运行 `bun scripts/check-arch.ts --write-surface-baseline` 收紧）。非手机断点的 `@media` 覆盖不并入基础令牌。
 - 样式债棘轮：硬编码色、非阶梯圆角、`type: "spring"`、`cubic-bezier()`、`!important`、`z-index >= 45` 的裸值（含 TSX 的 `z-[...]` / `zIndex` / `!important`）按文件冻结在 `scripts/style-debt-baseline.json`，只减不增；基线带校验和，只能通过 `--write-style-debt` 降低。
+- 文字角色用语义墨色别名：`--text-heading` / `--text-body` / `--text-muted` / `--text-caption` / `--text-disabled` / `--text-on-accent`（`= --ink-N` 的别名，定义于 tokens.css）；表面角色用 `--surface-card` / `--surface-panel` / `--surface-inset` / `--surface-control`。组件与页面写角色别名，不直写 `--ink-N` 字面量或 `light-dark()` 字面量；`--muted-foreground` 等 shadcn 桥接令牌已解析到 `--text-muted`。
+- 几何 / 动效令牌（`--chat-content-w`、`--chat-composer-w`、`--chat-reading-*`、`--dur-*`、`--ease-*`、`--rise-*`、`--scale-*`）唯一定义于 `tokens.css`；其它样式表重定义会被 Rule 35 拦下（减少动态 / 性能模式的合法归零与白名单内的组件契约除外）。
 
 ## §3 字号与排版
 

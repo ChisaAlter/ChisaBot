@@ -1,5 +1,4 @@
 import {
-  IconAlertTriangle,
   IconArrowLeft,
   IconChevronLeft,
   IconPlugConnectedX,
@@ -7,6 +6,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import type * as React from "react";
 import { buttonVariants } from "@/components/ui/button";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { cn } from "@/lib/utils";
 
 /*
@@ -38,8 +38,8 @@ export function DeviceCrumbs({ label = "设备" }: { label?: string }) {
 }
 
 /**
- * 设备页的错误卡（O6）：外观同 ErrorCard（sg-errcard），但标题是 h2——页面标题是 h1，
- * 原来的 h4 让标题层级跳了两级。
+ * 设备页的错误卡（O6）：就是 ErrorCard，标题层级 h2——页面标题是 h1，
+ * 默认的 h4 会让标题层级跳两级。
  */
 export function DeviceErrorCard({
   title,
@@ -51,14 +51,13 @@ export function DeviceErrorCard({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="sg-errcard" data-testid="device-error-card" role="alert">
-      <IconAlertTriangle className="sg-errcard-ic size-[18px]" />
-      <div className="min-w-0 flex-1">
-        <h2 className="m-0 break-words text-sm font-semibold [overflow-wrap:anywhere]">{title}</h2>
-        {description ? <p className="break-words [overflow-wrap:anywhere]">{description}</p> : null}
-        {action}
-      </div>
-    </div>
+    <ErrorCard
+      action={action}
+      data-testid="device-error-card"
+      description={description}
+      headingLevel={2}
+      title={title}
+    />
   );
 }
 

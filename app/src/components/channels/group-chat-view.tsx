@@ -1229,7 +1229,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         data-group-chat-channel={channel.id}
         ref={sectionRef}
       >
-        <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-[calc(var(--topbar-h,44px)+var(--safe-t,0px)+8px)] md:pt-3">
+        <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,744px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-[calc(var(--topbar-h,44px)+var(--safe-t,0px)+8px)] md:pt-3">
           <header
             className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
             data-surface="bubble"
@@ -1325,7 +1325,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
               className="[overflow-anchor:auto]"
               ref={viewportRef}
             >
-              <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
+              <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,744px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
                 {groupQuery.isPending ? (
                   <PageSkeleton rows={4} />
                 ) : groupQuery.error ? (
@@ -1432,7 +1432,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
           ref={composerWrapRef}
         >
           <form
-            className="relative mx-auto flex w-full max-w-[var(--chat-composer-w,736px)] flex-col gap-2.5 rounded-[20px] p-3"
+            className="relative mx-auto flex w-full max-w-[var(--chat-composer-w,744px)] flex-col gap-2.5 rounded-[20px] p-3"
             data-surface="panel"
             onSubmit={handleSubmit}
           >
