@@ -232,6 +232,7 @@ export function createPluginPolicyStore(deps: PluginPolicyStoreDeps) {
         args: vendorArgs,
         target: { serverId, toolName, url: row.url, effect },
         continuation: currentApprovalContext(),
+        externalMcp: true,
       });
       if (approval && "replay" in approval) {
         return {

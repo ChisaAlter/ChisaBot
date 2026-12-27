@@ -166,11 +166,23 @@ function flatten(value: unknown, depth = 0): string {
 const NOT_ACCOUNT_ACTIONS =
   /^(computer_(write_file|read_file|list_files|run_command)|host\/)/;
 
+/**
+ * 按 ref 的内置工具豁免只对 ChisaBot 自家工具生效：外部 MCP 工具的 ref 是 `<serverId>/<toolName>`，撞上内置前缀
+ * （host/、memory/、bot/、devices/write_file…）也不能被当成内置工具跳过安全底线、自动复核或审批级别。
+ */
+function builtinRefExempt(candidate: ApprovalCandidate): boolean {
+  return candidate.externalMcp !== true;
+}
+
 export function safetyRequirement(
   candidate: ApprovalCandidate,
 ): { id: string; reason: string } | undefined {
   if (candidate.effect === "read") return undefined;
-  if (NOT_ACCOUNT_ACTIONS.test(candidate.toolRef)) return undefined;
+  if (
+    builtinRefExempt(candidate) &&
+    NOT_ACCOUNT_ACTIONS.test(candidate.toolRef)
+  )
+    return undefined;
   const words = [
     candidate.toolRef,
     candidate.scope,
@@ -189,8 +201,9 @@ export function reviewable(candidate: ApprovalCandidate): boolean {
   if (candidate.effect === "read") return false;
   // ChisaBot's own memory and Bot-settings tools only. Matched anywhere in the ref, "settings" also
   // exempted vendor tools such as `composio/GITHUB_UPDATE_REPOSITORY_SETTINGS`.
-  return !/^memory\/|^bot\/[^/]*(settings|preferences)/i.test(
-    candidate.toolRef,
+  return (
+    !builtinRefExempt(candidate) ||
+    !/^memory\/|^bot\/[^/]*(settings|preferences)/i.test(candidate.toolRef)
   );
 }
 
@@ -416,7 +429,9 @@ export async function decideAction(input: {
     category &&
     category !== "none" &&
     !review.failedClosed &&
-    !NOT_ACCOUNT_ACTIONS.test(candidate.toolRef)
+    !(
+      builtinRefExempt(candidate) && NOT_ACCOUNT_ACTIONS.test(candidate.toolRef)
+    )
   )
     return {
       behaviour: "hand_off",
@@ -521,7 +536,9 @@ export async function decideAction(input: {
       candidate.effect === "read" ||
       word === "level.auto" ||
       word === "level.full" ||
-      (word === "level.edits" && isFileWriteToolRef(candidate.toolRef));
+      (word === "level.edits" &&
+        builtinRefExempt(candidate) &&
+        isFileWriteToolRef(candidate.toolRef));
     outcome = allowed
       ? {
           behaviour: "allow",

@@ -93,6 +93,11 @@ export type ApprovalCandidate = {
   args: unknown;
   target?: unknown;
   continuation?: ApprovalContinuation;
+  /**
+   * 外部 MCP / 连接器工具（`plugins/store.ts` 的 `callTool` 置 true）：其 ref 是 `<serverId>/<toolName>`，可能与内置工具同名，
+   * 所以不享受按 ref 的内置豁免（安全底线、自动复核、`level.edits` 的文件写放行）。
+   */
+  externalMcp?: boolean;
 };
 export type ApprovalAction = ApprovalCandidate & {
   runId: string;

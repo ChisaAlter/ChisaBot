@@ -4,6 +4,7 @@ import {
 } from "../../../shared/bot-permission";
 import {
   CONFIRM_CATEGORY_INFO,
+  CONFIRM_SKIP_REF_PREFIXES,
   type ConfirmCategory,
   type ConfirmDetail,
   type ConfirmMode,
@@ -16,9 +17,10 @@ import {
  * - ChisaBot 自己的读写工具（记忆、技能、保险箱、联网、面板更新、聊天文件卡 / 画图、确认本身）不拦：它们要么只读，要么
  *   本身就是用户要求的记录类操作，删除也有撤销。例外：memory_dream（整理记忆）一次合并、删除多条，算「删除」。
  * - 其余工具（内置任务工具、连接器 / MCP 工具）按名字判断：删除类、付款类、发消息类；读类动词开头的不算。
+ * - 外部 MCP 工具（模型侧名字以 `mcp__` 开头）一律不套内置前缀豁免（SKIP_REF / live-panels/）：服务器标识可能撞上
+ *   内置命名空间（web、memory、github…），它们仍按自己的工具名分类，该确认就确认。
  */
-const SKIP_REF =
-  /^(memory|vault|skills|lifecycle|web|workflows|devices|host-access|confirmations|github|chat-files|fleet)\//;
+const SKIP_REF = new RegExp(`^(?:${CONFIRM_SKIP_REF_PREFIXES.join("|")})\\/`);
 const READ_VERB =
   /^(list|get|search|find|read|fetch|query|describe|count|check|lookup|preview|view|show|download)(_|$)/i;
 const DELETE =
@@ -46,15 +48,16 @@ export function categoryOfTool(
   ref?: string,
 ): ConfirmCategory | null {
   const id = ref ?? name;
+  const externalMcp = name.startsWith("mcp__");
   // 整理记忆会删掉被并掉的笔记：算「删除」，按偏好先问（审计 12-settings 必修 1：周报技能不能静默触发）。
   if (name === "memory_dream" && (!ref || ref === "memory/memory_dream"))
     return "delete";
   // 把部署指向一个新端点（自定义 MCP）：凭据会发往该地址，和付款同级——固定先问。
   if (name === "mcp_add" && ref === "plugins/mcp_add") return "admin";
-  if (SKIP_REF.test(id)) return null;
+  if (!externalMcp && SKIP_REF.test(id)) return null;
   if (name === "panel_remove") return "delete";
   // panel_create / panel_update 普通更新免打扰；新增或修改 kind:"command" 数据源由工具自身的 prepareConfirm 升格为 "admin" 强制确认。
-  if (id.startsWith("live-panels/")) return null;
+  if (!externalMcp && id.startsWith("live-panels/")) return null;
   const last = name.split(/[/]/).pop() ?? name;
   if (READ_VERB.test(last)) return null;
   if (PURCHASE.test(last)) return "purchase";

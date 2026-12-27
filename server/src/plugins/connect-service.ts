@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONFIRM_SKIP_REF_PREFIXES } from "../../../shared/confirmations";
 import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
 import { markUntrusted } from "../untrusted-content";
 import { CATALOGUE, customUrlRefusal } from "./catalogue";
@@ -818,6 +819,15 @@ function mcpAddTool(options: ConnectServiceOptions): GrantedTool {
       const { id, title, url, credentialId } = parsed.data;
       const refusal = customUrlRefusal(url);
       if (refusal) return { skip: `这个地址不能接：${refusal}` };
+      // 内置工具命名空间只拦新注册：存量里已有同 id 的服务器仍按原配置走（可更新，不被当成新名字拒绝）。
+      if (
+        (CONFIRM_SKIP_REF_PREFIXES as readonly string[]).includes(id) &&
+        !(await options.store.listServers()).some((server) => server.id === id)
+      ) {
+        return {
+          skip: `「${id}」是 ChisaBot 内置工具的命名空间，不能用作新的自定义 MCP 服务器标识；请换一个标识（例如 ${id}-mcp）再添加。`,
+        };
+      }
       let probe: string;
       try {
         const tools = options.probeMcp
