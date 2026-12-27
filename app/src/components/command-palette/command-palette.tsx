@@ -1,18 +1,13 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
-  IconAlarm,
   IconArrowLeft,
-  IconBell,
-  IconBrain,
   IconCommand,
   IconCornerDownLeft,
   IconEyeOff,
   IconKeyboard,
   IconListCheck,
   IconMessagePlus,
-  IconPlug,
   IconPlus,
-  IconPuzzle,
   IconSearch,
   IconSparkles,
   IconSunMoon,
@@ -64,11 +59,6 @@ const ACTION_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   "privacy-mask": IconEyeOff,
   "back-to-chat": IconArrowLeft,
   "open-tasks": IconListCheck,
-  "open-schedules": IconAlarm,
-  "open-skills": IconPuzzle,
-  "open-memory": IconBrain,
-  "open-notifications": IconBell,
-  "open-connected-accounts": IconPlug,
 };
 
 const OPTION_ID_PREFIX = "command-palette-option-";
@@ -173,21 +163,6 @@ export function CommandPalette() {
           break;
         case "open-tasks":
           void navigate({ to: "/tasks" });
-          break;
-        case "open-schedules":
-          void navigate({ to: "/settings/schedules" });
-          break;
-        case "open-skills":
-          void navigate({ to: "/settings/skills" });
-          break;
-        case "open-memory":
-          void navigate({ to: "/settings/memory" });
-          break;
-        case "open-notifications":
-          void navigate({ to: "/settings/notifications" });
-          break;
-        case "open-connected-accounts":
-          void navigate({ to: "/settings/connected-accounts" });
           break;
       }
     },

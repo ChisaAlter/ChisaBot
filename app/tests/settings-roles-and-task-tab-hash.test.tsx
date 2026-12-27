@@ -37,12 +37,12 @@ describe("settings registry member visibility and search filtering", () => {
     accountsUi: true,
   };
 
-  test("exposes share and workflows in group=bots for non-admin members while keeping admin pages gated", () => {
+  test("exposes share and workflows for non-admin members while keeping admin pages gated", () => {
     const pages = visiblePages(memberWithWorkflows);
     const share = pages.find((p) => p.id === "share");
     const workflows = pages.find((p) => p.id === "workflows");
 
-    expect(share?.group).toBe("bots");
+    expect(share?.group).toBe("me");
     expect(workflows?.group).toBe("bots");
 
     // Admin-only pages remain hidden for non-admin members.
@@ -50,10 +50,13 @@ describe("settings registry member visibility and search filtering", () => {
       expect(pages.some((p) => p.id === adminId)).toBe(false);
     }
 
+    const meGroup = navGroups(memberWithWorkflows).find(
+      (g) => g.group.id === "me",
+    );
+    expect(meGroup?.pages.some((p) => p.id === "share")).toBe(true);
     const botsGroup = navGroups(memberWithWorkflows).find(
       (g) => g.group.id === "bots",
     );
-    expect(botsGroup?.pages.some((p) => p.id === "share")).toBe(true);
     expect(botsGroup?.pages.some((p) => p.id === "workflows")).toBe(true);
 
     // Workflows still respects the extra="workflows" deployment flag.
