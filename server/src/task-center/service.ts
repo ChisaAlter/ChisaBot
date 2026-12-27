@@ -1574,7 +1574,11 @@ export function createTaskCenter(
         WHERE status IN ('queued','waiting_dependencies') AND error IS DISTINCT FROM '依赖任务失败或已取消，请处理依赖后继续。' AND EXISTS(SELECT 1 FROM chisabot_task_center_tasks d WHERE d.id=ANY(t.dependencies) AND d.owner_user_id=t.owner_user_id AND d.status IN ('failed','cancelled'))`);
     });
   }
-  /** `skipped` means the next due task went to the Outbox instead; the sweep keeps claiming. */
+  /**
+   * `skipped` means the next due task went to the Outbox instead; the sweep keeps claiming.
+   * 边界（docs/queue-and-scheduling.md）：这里领取的是任务状态转换（queued → planning/running），
+   * 租约与依赖/计划/审批语义绑定，所以自管而不套 work_items；租约时间取数据库 now()。
+   */
   async function claim(): Promise<TaskCenterTask | "skipped" | null> {
     let requested: TaskCenterDecision | null = null;
     const claimed = await sql.begin(

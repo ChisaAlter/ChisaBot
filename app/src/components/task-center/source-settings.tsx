@@ -315,6 +315,8 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
           100,
           serverPolicy.maxSurfacedPerDay,
         ),
+        maxWakeUpsPerDay: serverPolicy.maxWakeUpsPerDay,
+        maxWakeUpsPending: serverPolicy.maxWakeUpsPending,
       }
     : null;
 

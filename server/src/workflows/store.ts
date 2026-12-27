@@ -419,7 +419,10 @@ export function createWorkflowStore(database: Database) {
         .returning({ id: workflowRuns.id });
       return rows.length > 0;
     },
-    /** 原子占位：queued → running，抢到的才执行；返回抢到后的运行，没抢到返回 null。 */
+    /**
+     * 原子占位：queued → running，抢到的才执行；返回抢到后的运行，没抢到返回 null。
+     * 边界（docs/queue-and-scheduling.md）：这是运行编排的占位，不是通用队列；心跳与恢复自管。
+     */
     async claimRun(id: string): Promise<StoredRun | null> {
       const [row] = await database
         .update(workflowRuns)

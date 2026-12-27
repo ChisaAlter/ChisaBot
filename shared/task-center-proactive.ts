@@ -154,6 +154,12 @@ export const proactiveBudgetPolicySchema = z.strictObject({
   maxTriageCallsPerDay: z.number().int().min(0).max(500),
   maxTokensPerDay: z.number().int().min(0).max(2_000_000),
   maxSurfacedPerDay: z.number().int().min(0).max(100),
+  /**
+   * 机器人延时唤醒（schedule_follow_up）的额度，与任务中心 surface/triage 共用同一本账：
+   * 同一个主人、同一个机器人一天的唤醒与待触发上限在这里，不再另设互不可见的第二套。
+   */
+  maxWakeUpsPerDay: z.number().int().min(0).max(200),
+  maxWakeUpsPending: z.number().int().min(0).max(50),
 });
 export type TaskProactiveBudgetPolicy = z.infer<
   typeof proactiveBudgetPolicySchema
@@ -165,11 +171,17 @@ export type TaskProactiveBudgetPolicyPatch = z.infer<
   typeof proactiveBudgetPolicyPatchSchema
 >;
 
+/**
+ * 默认值与原散落在 wake-up.ts 的硬编码一致（每日 20、待触发 5），行为不变，
+ * 只是从现在起与 surface/triage 同在一本 policy 里可见、可配。
+ */
 export const DEFAULT_PROACTIVE_BUDGET_POLICY: TaskProactiveBudgetPolicy = {
   triageEnabled: true,
   maxTriageCallsPerDay: 40,
   maxTokensPerDay: 120_000,
   maxSurfacedPerDay: 12,
+  maxWakeUpsPerDay: 20,
+  maxWakeUpsPending: 5,
 };
 
 export type TaskProactiveBudgetUsage = {
@@ -181,18 +193,32 @@ export type TaskProactiveBudgetUsage = {
   suppressedHits: number;
 };
 
+/**
+ * 延时唤醒的用量。不从 budget_usage 表读——唤醒的账本就是 work_items 行本身
+ * （排一个一行、跑完一行仍在），实时 count 出来，永远与队列一致，不存在两套账对不上的窗口。
+ */
+export type TaskWakeUpBudgetUsage = {
+  pending: number;
+  today: number;
+};
+
 export type TaskProactiveBudgetStatus = {
   policy: TaskProactiveBudgetPolicy;
   usage: TaskProactiveBudgetUsage;
   remainingTriageCalls: number;
   remainingTokens: number;
   remainingSurfaced: number;
+  wakeUps: TaskWakeUpBudgetUsage;
+  remainingWakeUpsToday: number;
+  remainingWakeUpsPending: number;
 };
 
 export type ProactiveBudgetBlockReason =
   | "triage_calls_exhausted"
   | "tokens_exhausted"
-  | "surfaced_exhausted";
+  | "surfaced_exhausted"
+  | "wakeups_today_exhausted"
+  | "wakeups_pending_exhausted";
 
 export type BudgetCheckResult =
   | { allowed: true }
@@ -420,6 +446,7 @@ export function evaluateProactiveBudget(
 export function buildBudgetStatus(
   policy: TaskProactiveBudgetPolicy,
   usage: TaskProactiveBudgetUsage,
+  wakeUps: TaskWakeUpBudgetUsage = { pending: 0, today: 0 },
 ): TaskProactiveBudgetStatus {
   return {
     policy,
@@ -433,5 +460,31 @@ export function buildBudgetStatus(
       0,
       policy.maxSurfacedPerDay - usage.surfacedCount,
     ),
+    wakeUps,
+    remainingWakeUpsToday: Math.max(
+      0,
+      policy.maxWakeUpsPerDay - wakeUps.today,
+    ),
+    remainingWakeUpsPending: Math.max(
+      0,
+      policy.maxWakeUpsPending - wakeUps.pending,
+    ),
   };
+}
+
+/**
+ * 判定一次延时唤醒是否还在额度内。pending/today 必须是在持锁的同一事务里数出来的，
+ * 否则并发 schedule 会各自拿着锁前的计数双双通过上限。
+ */
+export function evaluateWakeUpBudget(
+  policy: TaskProactiveBudgetPolicy,
+  usage: TaskWakeUpBudgetUsage,
+): BudgetCheckResult {
+  if (usage.pending >= policy.maxWakeUpsPending) {
+    return { allowed: false, reason: "wakeups_pending_exhausted" };
+  }
+  if (usage.today >= policy.maxWakeUpsPerDay) {
+    return { allowed: false, reason: "wakeups_today_exhausted" };
+  }
+  return { allowed: true };
 }

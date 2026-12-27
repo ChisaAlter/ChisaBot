@@ -2140,6 +2140,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
 
   /**
    * 一遍扫描：到点的任务，比较交换 next_run_at（同一条语句里插运行记录），抢到的才触发。返回触发了哪些。
+   * 边界：幂等靠 next_run_at 比较交换（不是通用队列），扫描节奏统一由 work/loop 的 repeatWithBackoff 驱动；
+   * 见 docs/queue-and-scheduling.md。
    */
   async function sweep(): Promise<{ fired: string[]; skipped: string[] }> {
     const report = { fired: [] as string[], skipped: [] as string[] };
