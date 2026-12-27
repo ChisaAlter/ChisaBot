@@ -27,6 +27,8 @@ ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS scenario text NOT NUL
 ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS duration_ms bigint NOT NULL DEFAULT 0;
 ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'ok';
 ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS error_kind text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_user_agent_created
+  ON chisabot_usage_events (owner_user_id, agent_id, created_at DESC);
 ${USAGE_EVENTS_CACHE_TIMING_MIGRATION_SQL}
 `;
 

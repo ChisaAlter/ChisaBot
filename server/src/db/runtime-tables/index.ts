@@ -41,6 +41,7 @@ import {
   EXTERNAL_API_SCHEMA_SQL,
   ensureExternalApiTables,
 } from "./external-api";
+import { ensureGroupMessageIndexes } from "./group-messages";
 import { ensureGroupTodosTable, GROUP_TODOS_SCHEMA_SQL } from "./group-todo";
 import {
   ensureLocalAgentInstancesTables,
@@ -134,6 +135,10 @@ export {
   ensureExternalApiTables,
 } from "./external-api";
 export {
+  ensureGroupMessageIndexes,
+  GROUP_MESSAGES_INDEXES_SQL,
+} from "./group-messages";
+export {
   ensureGroupTodosTable,
   GROUP_TODOS_SCHEMA_SQL,
 } from "./group-todo";
@@ -215,6 +220,7 @@ export async function ensureAllRuntimeTables(
   await ensureChannelSharesTable(client);
   await ensureContinuationGuardTable(client);
   await ensureGroupTodosTable(client);
+  await ensureGroupMessageIndexes(client);
   await ensureExternalApiTables(client);
   await ensurePromptTemplatesTable(client);
   await client.unsafe(MCP_GLOBAL_GRANTS_SCHEMA_SQL);

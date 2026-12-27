@@ -575,6 +575,21 @@ export function resolveServerUrl(
  * reviewed list declined to call it a write. Guessing permissively is recoverable only in those two
  * cases; everywhere else the answer is a write.
  */
+/**
+ * 审核过的写工具清单按 entry 索引一次（DS-Bot #4472 同族，只借思路不复制代码）：每个工具调用的
+ * classifyTool 都在热路径上，`writeTools.includes` 线性扫换成 Set 查表。
+ */
+const reviewedWriteToolSets = new WeakMap<CatalogueEntry, Set<string>>();
+
+function reviewedWriteTools(entry: CatalogueEntry): Set<string> {
+  let set = reviewedWriteToolSets.get(entry);
+  if (!set) {
+    set = new Set(entry.writeTools);
+    reviewedWriteToolSets.set(entry, set);
+  }
+  return set;
+}
+
 export function classifyTool(
   entry: CatalogueEntry | null,
   toolName: string,
@@ -602,7 +617,7 @@ export function classifyTool(
   if (!advertised) return "write";
   // The reviewed list outranks the column, and only in this direction: a name a person reviewed as a
   // write stays a write whatever the listing recorded about it.
-  if (entry?.writeTools.includes(toolName)) return "write";
+  if (entry && reviewedWriteTools(entry).has(toolName)) return "write";
   // Anything the column holds settles the rest. `typeof` rather than truthiness so the empty string
   // is treated as the value it is instead of as an absence of one.
   if (typeof recorded === "string")

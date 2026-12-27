@@ -20,7 +20,7 @@
  */
 
 import type { Message } from "@ag-ui/client";
-import { and, asc, desc, eq, isNull, min, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, min, or, sql } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -276,6 +276,13 @@ export class GroupRefusedError extends Error {
 
 export type GroupStore = {
   list(channelId: string): Promise<GroupMessage[]>;
+  /**
+   * 频道里是否已有某个入站来源（sourceMessageId 或消息 id）的 Bot 回复。
+   *
+   * OpenBot #42212 同族（只借思路不复制代码）：启动/去重检查走索引单行查询，不再读整段
+   * 频道历史（含已完成消息）逐条比对——长历史频道上每个排队回合都会摊这份扫描。
+   */
+  hasSourceMessage(channelId: string, sourceKey: string): Promise<boolean>;
   thread(
     ownerUserId: string,
     channelId: string,
@@ -353,6 +360,23 @@ export function createGroupStore(
         .orderBy(desc(groupMessages.createdAt), desc(groupMessages.id))
         .limit(200);
       return rows.reverse();
+    },
+    async hasSourceMessage(channelId, sourceKey) {
+      const rows = await database
+        .select({ id: groupMessages.id })
+        .from(groupMessages)
+        .where(
+          and(
+            eq(groupMessages.channelId, channelId),
+            isNotNull(groupMessages.agentId),
+            or(
+              eq(groupMessages.id, sourceKey),
+              sql`${groupMessages.details}->>'sourceMessageId' = ${sourceKey}`,
+            ),
+          ),
+        )
+        .limit(1);
+      return rows.length > 0;
     },
     async thread(ownerUserId, channelId, agentId) {
       const scope = and(
@@ -1163,14 +1187,7 @@ export function createGroupConversations(deps: {
     if (triggerMode === "skip") {
       return;
     }
-    const existingMessages = await deps.store.list(turn.channelId);
-    if (
-      existingMessages.some(
-        (msg) =>
-          msg.agentId &&
-          (msg.id === sourceKey || msg.details.sourceMessageId === sourceKey),
-      )
-    ) {
+    if (await deps.store.hasSourceMessage(turn.channelId, sourceKey)) {
       rememberBounded(processedSourceKeys, dedupKey);
       return;
     }
@@ -1239,6 +1256,7 @@ export function createGroupConversations(deps: {
         : [],
     );
     const runId = runIdFor(id);
+    const existingMessages = await deps.store.list(turn.channelId);
     const consents = deps.listenForConsent?.(turn.ownerUserId, agentId);
     // Partial text, written at most this often, so the transcript shows the reply as it arrives.
     let latest: string | null = null;
@@ -1778,14 +1796,7 @@ export function createGroupConversations(deps: {
         );
       if (body.agentId && !bots.some((bot) => bot.id === body.agentId))
         throw new GroupRefusedError("That Bot is not in this conversation.");
-      const existingTranscript = await deps.store.list(channel);
-      if (
-        existingTranscript.some(
-          (msg) =>
-            Boolean(msg.agentId) &&
-            (msg.id === sourceId || msg.details.sourceMessageId === sourceId),
-        )
-      ) {
+      if (await deps.store.hasSourceMessage(channel, sourceId)) {
         return { id: body.id, queued: false, deduplicated: true };
       }
       // A chip addresses one Bot; `@Name`s in the text address those Bots in the order written;

@@ -111,6 +111,11 @@ export type ListUsageEventsOptions = {
   beforeId?: string;
   untilIso?: string;
   limit?: number;
+  /**
+   * 限定某个机器人（agent_id）的用量——DS-Bot #4413 的 slot 过滤同族。
+   * 走 `idx_chisabot_usage_events_user_agent_created` 索引，仍在窗口内做有界游标分页。
+   */
+  agentId?: string;
 };
 
 export type UsageBreakdownStorage = {
@@ -627,6 +632,11 @@ export function createPgUsageBreakdownStorage(
         params.push(untilIso);
         conditions.push(`created_at <= $${params.length}`);
       }
+      const agentId = options?.agentId?.trim();
+      if (agentId) {
+        params.push(agentId);
+        conditions.push(`agent_id = $${params.length}`);
+      }
       let limitClause = "";
       if (
         typeof options?.limit === "number" &&
@@ -730,6 +740,8 @@ export function createMemoryUsageBreakdownStorage(options?: {
       const filtered = rows
         .filter((row) => {
           if (row.ownerUserId !== ownerUserId) return false;
+          if (options?.agentId?.trim() && row.agentId !== options.agentId.trim())
+            return false;
           const createdMs = Date.parse(row.createdAt);
           if (createdMs < cutoffMs) return false;
           if (hasBefore) {
@@ -783,7 +795,12 @@ async function listUsageEventsPaged(
   storage: UsageBreakdownStorage,
   ownerUserId: string,
   sinceIso: string,
-  options: { untilIso?: string; maxEvents: number; pageSize?: number },
+  options: {
+    untilIso?: string;
+    agentId?: string;
+    maxEvents: number;
+    pageSize?: number;
+  },
 ): Promise<{ events: UsageEventRecord[]; truncated: boolean }> {
   const pageSize = Math.max(1, options.pageSize ?? 5_000);
   const events: UsageEventRecord[] = [];
@@ -795,6 +812,7 @@ async function listUsageEventsPaged(
     const limit = remaining <= pageSize ? remaining + 1 : pageSize;
     const page = await storage.listEventsSince(ownerUserId, sinceIso, {
       ...(options.untilIso ? { untilIso: options.untilIso } : {}),
+      ...(options.agentId ? { agentId: options.agentId } : {}),
       ...(beforeIso ? { beforeIso } : {}),
       ...(beforeId ? { beforeId } : {}),
       limit,
@@ -813,6 +831,12 @@ async function listUsageEventsPaged(
     beforeId = last.id;
   }
   return { events, truncated };
+}
+
+/** 可选机器人过滤参数：去空白、截断 128 字符；空串视为不筛选。 */
+function normalizeAgentFilter(raw?: string): string | undefined {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  return trimmed ? trimmed.slice(0, 128) : undefined;
 }
 
 function resolveUntilIso(untilRaw?: string): string | undefined {
@@ -888,12 +912,17 @@ export function createUsageBreakdownService(
           : nowFn() - days * 86_400_000;
         const sinceIso = new Date(effSinceMs).toISOString();
         const untilIso = resolveUntilIso(untilRaw);
+        const agentId = normalizeAgentFilter(context.req.query("agentId"));
         try {
           const { events, truncated } = await listUsageEventsPaged(
             storage,
             targetUserId,
             sinceIso,
-            { ...(untilIso ? { untilIso } : {}), maxEvents: 50_000 },
+            {
+              ...(untilIso ? { untilIso } : {}),
+              ...(agentId ? { agentId } : {}),
+              maxEvents: 50_000,
+            },
           );
           return context.json({
             analytics: buildUsageAnalytics(events),
@@ -902,6 +931,7 @@ export function createUsageBreakdownService(
               sinceIso,
               eventCount: events.length,
               truncated,
+              ...(agentId ? { agentId } : {}),
             },
           });
         } catch {
@@ -931,9 +961,11 @@ export function createUsageBreakdownService(
           ? new Date(beforeMs).toISOString()
           : undefined;
         const sinceIso = new Date(nowFn() - 90 * 86_400_000).toISOString();
+        const agentId = normalizeAgentFilter(context.req.query("agentId"));
         try {
           const events = await storage.listEventsSince(targetUserId, sinceIso, {
             ...(beforeIso ? { beforeIso } : {}),
+            ...(agentId ? { agentId } : {}),
             limit: limit + 1,
           });
           const page = events.slice(0, limit);
@@ -970,6 +1002,7 @@ export function createUsageBreakdownService(
           : nowFn() - days * 86_400_000;
         const sinceIso = new Date(effSinceMs).toISOString();
         const untilIso = resolveUntilIso(untilRaw);
+        const agentId = normalizeAgentFilter(context.req.query("agentId"));
         try {
           const safeSlug = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "");
           const filename = hasCustomSince
@@ -995,6 +1028,7 @@ export function createUsageBreakdownService(
                     sinceIso,
                     {
                       ...(untilIso ? { untilIso } : {}),
+                      ...(agentId ? { agentId } : {}),
                       ...(beforeIso ? { beforeIso } : {}),
                       ...(beforeId ? { beforeId } : {}),
                       limit: pageSize,
