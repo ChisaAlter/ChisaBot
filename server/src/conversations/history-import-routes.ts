@@ -19,9 +19,14 @@ import {
  */
 
 function actorOf(c: { var: AppVariables }): AgentActor {
+  const actor = c.var.actor;
   return {
-    id: c.var.actor.id,
-    role: c.var.actor.role === "admin" ? "admin" : "user",
+    id: actor.id,
+    role: actor.role === "admin" ? "admin" : "user",
+    // 组织上下文不能丢：丢了 agentProfileStore 的组织过滤就会失效（跨组织选 Bot）。
+    ...(actor.organizationId ? { organizationId: actor.organizationId } : {}),
+    ...(actor.orgRole ? { orgRole: actor.orgRole } : {}),
+    ...(actor.permissions ? { permissions: actor.permissions } : {}),
   };
 }
 

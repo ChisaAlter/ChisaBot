@@ -367,6 +367,11 @@ function stopChildProcessTree(child, platform, hasCustomSpawn) {
  */
 const MCP_SESSION_IDLE_TIMEOUT_DEFAULT_MS = 2 * 60_000;
 const MCP_SESSION_CLOSE_GRACE_MS = 800;
+// 本地 MCP 服务首次启动（npx 冷启动、首次下载依赖）可能很久才吐第一字节：
+// 初始化阶段用「有输出就续期的空闲看门狗」保活，而不是直接套用调用超时；
+// 完全没有输出的死进程在空闲窗口后回收，绝对上限兜底，下次调用会重新拉起。
+const MCP_SESSION_INIT_IDLE_TIMEOUT_MS = 15_000;
+const MCP_SESSION_INIT_MAX_TIMEOUT_MS = 120_000;
 
 function stableStringify(value) {
   if (Array.isArray(value)) {
@@ -449,12 +454,18 @@ class McpSessionPool {
       return existing;
     }
     if (existing) this.destroy(key, existing);
-    let creating = this.creates.get(key);
-    if (!creating) {
-      creating = Promise.resolve()
-        .then(factory)
+    let entry = this.creates.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const entryRef = {
+        promise: null,
+        cancel: (error) => controller.abort(error),
+      };
+      entry = entryRef;
+      entryRef.promise = Promise.resolve()
+        .then(() => factory(controller.signal))
         .then((session) => {
-          this.creates.delete(key);
+          if (this.creates.get(key) === entryRef) this.creates.delete(key);
           if (!session.alive) {
             throw new Error("本地 MCP 服务启动后立即退出。");
           }
@@ -463,12 +474,22 @@ class McpSessionPool {
           return session;
         })
         .catch((error) => {
-          this.creates.delete(key);
+          if (this.creates.get(key) === entryRef) this.creates.delete(key);
           throw error;
         });
-      this.creates.set(key, creating);
+      this.creates.set(key, entryRef);
     }
-    return creating;
+    return entry.promise;
+  }
+
+  /** 放弃一次未完成的会话创建：中止启动、清掉创建记录，下一次调用重新拉起。 */
+  cancelCreating(key, error) {
+    const entry = this.creates.get(key);
+    if (!entry) return;
+    this.creates.delete(key);
+    try {
+      entry.cancel?.(error);
+    } catch {}
   }
 
   touch(session) {
@@ -519,6 +540,9 @@ function createPooledMcpSession({
   sanitizedEnv,
   runner,
   platform,
+  initIdleTimeoutMs = MCP_SESSION_INIT_IDLE_TIMEOUT_MS,
+  initMaxTimeoutMs = MCP_SESSION_INIT_MAX_TIMEOUT_MS,
+  signal,
 }) {
   return new Promise((resolve, reject) => {
     const stderrRing = new StderrRingBuffer(MAX_STDERR_BYTES);
@@ -531,7 +555,8 @@ function createPooledMcpSession({
       detached: platform !== "win32",
     });
 
-    let nextId = 1;
+    // initialize 固定用 id=1，业务请求从 2 开始，避免和握手请求撞号。
+    let nextId = 2;
     let initialized = false;
     let lineBuffer = "";
     const pending = new Map();
@@ -610,10 +635,76 @@ function createPooledMcpSession({
 
     const failAll = (error) => {
       session.alive = false;
+      clearInitTimers();
       for (const [, entry] of [...pending]) {
         entry.reject(error);
       }
     };
+
+    const initIdleMs = Math.max(
+      1,
+      Number(initIdleTimeoutMs) || MCP_SESSION_INIT_IDLE_TIMEOUT_MS,
+    );
+    const initMaxMs = Math.max(
+      initIdleMs,
+      Number(initMaxTimeoutMs) || MCP_SESSION_INIT_MAX_TIMEOUT_MS,
+    );
+    let initIdleTimer = null;
+    let initMaxTimer = null;
+    const clearInitTimers = () => {
+      clearTimeout(initIdleTimer);
+      clearTimeout(initMaxTimer);
+      initIdleTimer = null;
+      initMaxTimer = null;
+    };
+    const failInit = (error) => {
+      if (initialized) return;
+      clearInitTimers();
+      session.alive = false;
+      try {
+        session.close();
+      } catch {}
+      reject(error);
+    };
+    // 首字节延迟保活：stdout / stderr 只要还有输出（例如 npx 首次下载的进度）就续期，
+    // 只有完全静默的初始化才会被看门狗回收；绝对上限兜底防止无限挂起。
+    const bumpInitActivity = () => {
+      if (initialized) return;
+      clearTimeout(initIdleTimer);
+      initIdleTimer = setTimeout(
+        () =>
+          failInit(
+            new Error(
+              `本地 MCP 服务初始化超过 ${initIdleMs}ms 没有任何输出。`,
+            ),
+          ),
+        initIdleMs,
+      );
+      initIdleTimer.unref?.();
+    };
+    const onInitAbort = () => failInit(new Error("本地 MCP 调用已取消。"));
+    if (signal) {
+      if (signal.aborted) {
+        failInit(new Error("本地 MCP 调用已取消。"));
+        return;
+      }
+      signal.addEventListener?.("abort", onInitAbort, { once: true });
+    }
+    const finishInit = () => {
+      clearInitTimers();
+      if (signal) signal.removeEventListener?.("abort", onInitAbort);
+    };
+    bumpInitActivity();
+    initMaxTimer = setTimeout(
+      () =>
+        failInit(
+          new Error(
+            `本地 MCP 服务初始化超过 ${initMaxMs}ms 仍未就绪。`,
+          ),
+        ),
+      initMaxMs,
+    );
+    initMaxTimer.unref?.();
 
     const handleJsonLine = (rawLine) => {
       const line = rawLine.trim();
@@ -630,12 +721,14 @@ function createPooledMcpSession({
           const initError = new Error(
             msg.error.message || JSON.stringify(msg.error),
           );
+          clearInitTimers();
           failAll(initError);
           session.close();
           reject(initError);
           return;
         }
         initialized = true;
+        finishInit();
         session.writeRpc({ jsonrpc: "2.0", method: "notifications/initialized" });
         resolve(session);
         return;
@@ -653,6 +746,7 @@ function createPooledMcpSession({
     };
 
     child.stdout?.on?.("data", (chunk) => {
+      bumpInitActivity();
       const text =
         typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
       stdoutBytes += Buffer.byteLength(text, "utf8");
@@ -672,7 +766,10 @@ function createPooledMcpSession({
       for (const line of lines) handleJsonLine(line);
     });
 
-    child.stderr?.on?.("data", (chunk) => stderrRing.append(chunk));
+    child.stderr?.on?.("data", (chunk) => {
+      bumpInitActivity();
+      stderrRing.append(chunk);
+    });
     child.stdin?.on?.("error", () => {});
     child.on?.("error", (error) => {
       failAll(error);
@@ -731,6 +828,8 @@ async function callLocalMcp({
   toolName,
   toolArgs,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  initIdleTimeoutMs = MCP_SESSION_INIT_IDLE_TIMEOUT_MS,
+  initMaxTimeoutMs = MCP_SESSION_INIT_MAX_TIMEOUT_MS,
   signal,
   spawnImpl,
   platform = process.platform,
@@ -773,18 +872,59 @@ async function callLocalMcp({
 
   if (shouldReuse) {
     const key = mcpSessionKeyOf({ file, argv, cwd, sanitizedEnv });
-    const session = await pool.get(key, () =>
-      createPooledMcpSession({
-        key,
-        pool,
-        file,
-        argv,
-        cwd,
-        sanitizedEnv,
-        runner,
-        platform,
-      }),
+    const initIdleMs = Math.max(
+      1,
+      Number(initIdleTimeoutMs) || MCP_SESSION_INIT_IDLE_TIMEOUT_MS,
     );
+    const initMaxMs = Math.max(
+      initIdleMs,
+      Number(initMaxTimeoutMs) || MCP_SESSION_INIT_MAX_TIMEOUT_MS,
+    );
+    // 等会话创建也要能取消：Stop 时立刻放弃；被放弃/超时的创建从池里清掉，下一次调用重新拉起。
+    const session = await new Promise((resolveSession, rejectSession) => {
+      let settled = false;
+      const onWaitAbort = () => {
+        if (settled) return;
+        settled = true;
+        pool.cancelCreating?.(key, new Error("本地 MCP 调用已取消。"));
+        rejectSession(new Error("本地 MCP 调用已取消。"));
+      };
+      if (signal?.aborted) {
+        rejectSession(new Error("本地 MCP 调用已取消。"));
+        return;
+      }
+      signal?.addEventListener?.("abort", onWaitAbort, { once: true });
+      pool
+        .get(key, (creationSignal) =>
+          createPooledMcpSession({
+            key,
+            pool,
+            file,
+            argv,
+            cwd,
+            sanitizedEnv,
+            runner,
+            platform,
+            initIdleTimeoutMs: initIdleMs,
+            initMaxTimeoutMs: initMaxMs,
+            signal: creationSignal,
+          }),
+        )
+        .then(
+          (ready) => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener?.("abort", onWaitAbort);
+            resolveSession(ready);
+          },
+          (error) => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener?.("abort", onWaitAbort);
+            rejectSession(error);
+          },
+        );
+    });
     try {
       const method = action === "list_tools" ? "tools/list" : "tools/call";
       const params =
@@ -831,8 +971,27 @@ async function callLocalMcp({
       detached: platform !== "win32",
     });
 
+    const initIdleMs = Math.max(
+      1,
+      Number(initIdleTimeoutMs) || MCP_SESSION_INIT_IDLE_TIMEOUT_MS,
+    );
+    const initMaxMs = Math.max(
+      initIdleMs,
+      Number(initMaxTimeoutMs) || MCP_SESSION_INIT_MAX_TIMEOUT_MS,
+    );
+    let timer;
+    let initIdleTimer;
+    let initMaxTimer;
+    const clearInitTimers = () => {
+      clearTimeout(initIdleTimer);
+      clearTimeout(initMaxTimer);
+      initIdleTimer = undefined;
+      initMaxTimer = undefined;
+    };
     const cleanup = () => {
       clearTimeout(timer);
+      timer = undefined;
+      clearInitTimers();
       if (signal && typeof signal.removeEventListener === "function") {
         signal.removeEventListener("abort", onAbort);
       }
@@ -859,9 +1018,41 @@ async function callLocalMcp({
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    const timer = setTimeout(() => {
-      fail(new Error(`调用本地 MCP 服务超时（${effectiveTimeoutMs}ms）。`));
-    }, effectiveTimeoutMs);
+    // 一次性的启动路径同样把「初始化」与「调用」分开计时：首字节前按输出续期保活，
+    // 初始化完成后才开始算调用超时。
+    const bumpInitActivity = () => {
+      if (settled || sentActionRequest) return;
+      clearTimeout(initIdleTimer);
+      initIdleTimer = setTimeout(
+        () =>
+          fail(
+            new Error(
+              `本地 MCP 服务初始化超过 ${initIdleMs}ms 没有任何输出。`,
+            ),
+          ),
+        initIdleMs,
+      );
+      initIdleTimer.unref?.();
+    };
+    const armCallTimer = () => {
+      clearInitTimers();
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        fail(new Error(`调用本地 MCP 服务超时（${effectiveTimeoutMs}ms）。`));
+      }, effectiveTimeoutMs);
+      timer.unref?.();
+    };
+    bumpInitActivity();
+    initMaxTimer = setTimeout(
+      () =>
+        fail(
+          new Error(
+            `本地 MCP 服务初始化超过 ${initMaxMs}ms 仍未就绪。`,
+          ),
+        ),
+      initMaxMs,
+    );
+    initMaxTimer.unref?.();
 
     const writeRpc = (payload) => {
       if (settled || !child.stdin || child.stdin.destroyed) return;
@@ -890,6 +1081,7 @@ async function callLocalMcp({
           return;
         }
         sentActionRequest = true;
+        armCallTimer();
         writeRpc({ jsonrpc: "2.0", method: "notifications/initialized" });
         if (action === "list_tools") {
           writeRpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
@@ -923,6 +1115,7 @@ async function callLocalMcp({
 
     const consumeStdout = (chunk) => {
       if (settled) return;
+      bumpInitActivity();
       const text =
         typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
       totalStdoutBytes += Buffer.byteLength(text, "utf8");
@@ -955,6 +1148,7 @@ async function callLocalMcp({
     });
 
     child.stderr?.on?.("data", (chunk) => {
+      bumpInitActivity();
       stderrRing.append(chunk);
     });
 

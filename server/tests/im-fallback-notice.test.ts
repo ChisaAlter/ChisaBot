@@ -177,6 +177,25 @@ describe("R3-2.1 failover visibility on headless surfaces", () => {
     expect(res.replyText).toBe("回答正文");
   });
 
+  test("auto-triggered schedule turn gets the same failover chain and notice on IM", async () => {
+    resetModelCooldowns();
+    const runTurn = buildRunner(makeFallbackTrigger());
+    const res = await runTurn({
+      ownerUserId: "u-owner",
+      routineId: "schedule:sr-auto",
+      agentId: "bot-fb",
+      threadId: "th-schedule-fb",
+      instruction: "定时巡检",
+      initiator: { kind: "routine", id: "schedule:sr-auto" },
+      forwardedProps: {
+        chisabotSchedule: { id: "sch-auto", runId: "sr-auto" },
+        chisabotIm: { connectionId: "im_x", platform: "feishu" },
+      },
+    });
+    expect(res.replyText).toContain("回答正文");
+    expect(res.replyText).toContain("已改用");
+  });
+
   test("no fallback, no notice on im surface", async () => {
     resetModelCooldowns();
     const runTurn = buildRunner();

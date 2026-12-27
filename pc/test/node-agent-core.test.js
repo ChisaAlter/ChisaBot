@@ -222,4 +222,69 @@ describe("createNodeAgent", () => {
       agent.stop();
     }
   });
+  it("announces a PC local approval wait so the server does not count it against the call timeout", async () => {
+    const sockets = [];
+    const FakeWs = makeFakeWebSocketClass(sockets);
+    const seen = [];
+    const approveRequests = [];
+    const agent = createNodeAgent({
+      serverUrl: "https://bot.example.com",
+      getToken: () => "cbd_approval_token",
+      ops: {
+        run: async () => ({ ok: true }),
+        platform: "win32",
+        features: ["shell"],
+      },
+      local: () => ({ paused: false, forceLocalApproval: true }),
+      approve: async (req) => {
+        approveRequests.push(req);
+        seen.push(sockets[0].sent.map((m) => m.type));
+        return "approve";
+      },
+      WebSocket: FakeWs,
+      silenceMs: 0,
+      unrefTimers: true,
+    });
+
+    try {
+      agent.start();
+      await waitMs(5);
+      sockets[0].open();
+      sockets[0].receive({
+        type: "welcome",
+        device: {
+          id: "dev_approval",
+          capabilities: { shell: "allow" },
+          paused: false,
+        },
+      });
+      sockets[0].receive({
+        type: "call",
+        id: "call-1",
+        operation: "shell",
+        args: { command: "echo hi" },
+        botName: "ChisaBot",
+        timeoutMs: 30_000,
+      });
+      await waitUntil(() =>
+        sockets[0].sent.some(
+          (m) => m.type === "result" && m.id === "call-1",
+        ),
+      );
+      const types = sockets[0].sent
+        .filter((m) => m.id === "call-1")
+        .map((m) => m.type);
+      assert.deepEqual(types, [
+        "local_approval_pending",
+        "local_approval_done",
+        "result",
+      ]);
+      assert.ok(seen[0].includes("local_approval_pending"));
+      assert.equal(approveRequests[0]?.remainingMs, 120_000);
+    } finally {
+      agent.stop();
+    }
+  });
 });
+
+

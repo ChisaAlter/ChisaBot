@@ -660,6 +660,13 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
 
     const store: GroupStore = {
       list: async () => [...messages],
+      hasSourceMessage: async (channelId, sourceKey) =>
+        messages.some(
+          (m) =>
+            m.channelId === channelId &&
+            Boolean(m.agentId) &&
+            (m.id === sourceKey || m.details?.sourceMessageId === sourceKey),
+        ),
       thread: async (_owner, _ch, agentId) => `th-group-${agentId}`,
       submit: async (turn) => {
         submittedTurns.push(turn);

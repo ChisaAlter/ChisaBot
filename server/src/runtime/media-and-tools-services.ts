@@ -122,6 +122,13 @@ export async function createMediaAndToolsServices(deps: {
     confirm: confirmations.deviceHook,
     desktopLocal: Boolean(config.desktopLocal),
     environment: config.environment,
+    authorizeBot: async ({ ownerUserId, botId }) => {
+      const actor = await actorFor(ownerUserId).catch(() => null);
+      if (!actor) return false;
+      return Boolean(
+        await agentProfileStore.get(actor, botId).catch(() => null),
+      );
+    },
   });
   const browserCompanion = createBrowserCompanionService({
     store: deviceStore,

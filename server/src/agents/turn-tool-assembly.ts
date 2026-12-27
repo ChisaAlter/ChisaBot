@@ -814,6 +814,9 @@ export function createTurnToolAndResolverAssembly(deps: {
       const isPanelRefresh =
         initiator.kind === "routine" && initiator.id.startsWith("lp_");
       const stripOwnerPrivate = isPanelRefresh || imUntrusted;
+      // A scheduled task firing is not the person speaking, so it may not see the follow-up tools.
+      const scheduleFiring =
+        turnContext.kind === "conversation" && turnContext.trigger === "schedule";
       const imDevices =
         !imConnection ||
         (!imUntrusted && getImService()?.allowsDevices(imConnection) === true);
@@ -957,7 +960,7 @@ export function createTurnToolAndResolverAssembly(deps: {
         ...(stripOwnerPrivate
           ? []
           : confirmations.tools(actorId, botId, initiator)),
-        ...(stripOwnerPrivate
+        ...(stripOwnerPrivate || scheduleFiring
           ? []
           : wakeUpTools({
               store: wakeUpStore,

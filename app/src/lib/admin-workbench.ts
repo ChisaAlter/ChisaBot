@@ -44,8 +44,12 @@ export const workbenchKeys = {
   observation: ["admin-workbench", "observation"] as const,
   usageBreakdown: (tz: string) =>
     ["admin-workbench", "usage-breakdown", tz] as const,
-  usageExtended: (params: { days?: number; since?: string; until?: string }) =>
-    ["admin-workbench", "usage-extended", params] as const,
+  usageExtended: (params: {
+    days?: number;
+    since?: string;
+    until?: string;
+    agentId?: string;
+  }) => ["admin-workbench", "usage-extended", params] as const,
   usageDetail: (cursor?: string) =>
     ["admin-workbench", "usage-detail", cursor ?? ""] as const,
 };
@@ -345,6 +349,7 @@ export type UsageExtendedResponse = {
     sinceIso: string;
     eventCount: number;
     truncated: boolean;
+    agentId?: string;
   };
 };
 
@@ -369,6 +374,7 @@ export function usageExtendedQueryOptions(params: {
   days?: number;
   since?: string;
   until?: string;
+  agentId?: string;
 }) {
   return queryOptions({
     queryKey: workbenchKeys.usageExtended(params),
@@ -376,6 +382,7 @@ export function usageExtendedQueryOptions(params: {
       const search = new URLSearchParams();
       if (params.since) search.set("since", params.since);
       if (params.until) search.set("until", params.until);
+      if (params.agentId) search.set("agentId", params.agentId);
       if (!params.since && params.days) search.set("days", String(params.days));
       const qs = search.toString();
       // 响应含 analytics + window 两个并列键，不能走单键拆包——手动 parse。
@@ -393,10 +400,12 @@ export function usageExtendedQueryOptions(params: {
 export async function fetchUsageDetailPage(params?: {
   limit?: number;
   before?: string;
+  agentId?: string;
 }): Promise<{ events: UsageDetailEvent[]; hasMore: boolean }> {
   const search = new URLSearchParams();
   search.set("limit", String(params?.limit ?? 50));
   if (params?.before) search.set("before", params.before);
+  if (params?.agentId) search.set("agentId", params.agentId);
   const response = await client(`/api/usage/detail?${search.toString()}`, {
     fallback: "无法加载用量明细",
     cache: "no-store",
@@ -409,12 +418,15 @@ export async function fetchUsageDetailPage(params?: {
 
 /** CSV 导出：经 client 拉文本再 blob 下载（支持 preset days 或自定义 since/until 区间）。 */
 export async function downloadUsageCsv(
-  params: number | { days?: number; since?: string; until?: string },
+  params:
+    | number
+    | { days?: number; since?: string; until?: string; agentId?: string },
 ): Promise<void> {
   const opts = typeof params === "number" ? { days: params } : params;
   const search = new URLSearchParams();
   if (opts.since) search.set("since", opts.since);
   if (opts.until) search.set("until", opts.until);
+  if ("agentId" in opts && opts.agentId) search.set("agentId", opts.agentId);
   if (!opts.since) search.set("days", String(Math.floor(opts.days ?? 30)));
   const qs = search.toString();
   const response = await client(`/api/usage/export.csv?${qs}`, {

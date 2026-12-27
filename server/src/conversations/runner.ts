@@ -7,6 +7,10 @@ import type {
 import type { Observable } from "rxjs";
 import type { ExecutionClass } from "./capacity";
 
+/** 告诉模型 Stop 的语义：不是拒绝调用，已启动的异步任务/外部调用不会随停止取消。 */
+export const STOPPED_TOOL_NOTE =
+  "用户停止的只是助手当前这一轮，不是拒绝或取消这次工具调用本身；已经发出的异步任务或外部调用不会随停止自动取消，可能仍在后台继续。不要把 stop 当成用户拒绝了调用，也不要假定任务已取消或直接重复执行；需要时先核对它的状态。";
+
 export type AgentRunnerRunRequest = {
   threadId: string;
   agent: AbstractAgent;
@@ -206,6 +210,9 @@ export function createRunEventFinalizer() {
           content: JSON.stringify({
             status: options.stopRequested ? "stopped" : "interrupted",
             message,
+            ...(options.stopRequested
+              ? { note: STOPPED_TOOL_NOTE }
+              : {}),
           }),
         });
       }

@@ -231,6 +231,7 @@ export async function startBackgroundSweeps(deps: {
           agentId: context.agentId,
           channelId: context.channelId,
           responsibilityRunId: context.runId,
+          source: context.event.source,
         });
         const runner = createTurnRunner({
           conversations: localBackend.client,

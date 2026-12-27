@@ -144,6 +144,9 @@ function actorOf(c: { var: AppVariables }): SharingActor {
   return {
     id: c.var.actor.id,
     role: c.var.actor.role === "admin" ? "admin" : "user",
+    ...(c.var.actor.organizationId
+      ? { organizationId: c.var.actor.organizationId }
+      : {}),
   };
 }
 
