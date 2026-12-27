@@ -295,6 +295,39 @@ function couldBeEmptyPromisePrefix(trimmedStart: string): boolean {
 }
 
 /**
+ * 流式门控只需读正文开头的有界头部：静默控制值最长 20 字符，空承诺判定看到 160 字符后直接放弃。
+ * 每 token 对整段累计文本 trimStart / toUpperCase / 正则会把总成本变成 O(N²)（OpenBot #42046 同族，
+ * 只借思路不复制代码）；截取有界头部后每次门控是 O(1)。
+ */
+export const STREAMING_GATE_HEAD_CHARS = 240;
+const STREAMING_GATE_TRIM_SCAN_LIMIT = STREAMING_GATE_HEAD_CHARS * 4;
+
+function streamingGateHead(text: string): string {
+  const scanLimit = Math.min(text.length, STREAMING_GATE_TRIM_SCAN_LIMIT);
+  let index = 0;
+  while (index < scanLimit) {
+    const code = text.charCodeAt(index);
+    const isSpace =
+      code === 0x20 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      code === 0x0b ||
+      code === 0x0c ||
+      code === 0xa0 ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x3000 ||
+      code === 0xfeff ||
+      (code > 0x7f && /\s/.test(text[index] ?? ""));
+    if (!isSpace) break;
+    index += 1;
+  }
+  if (index >= text.length) return "";
+  return text.slice(index, index + STREAMING_GATE_HEAD_CHARS);
+}
+
+/**
  * 判断流式前缀是否已经可以安全刷出到前端或 IM：
  * - 在可能静默的回合（`schedule` / `wake_up` / `group`），若当前前缀仍是任一静默控制值的前缀或完整匹配，必须继续暂存（零闪烁）；
  * - 在持有工具的回合，若当前前缀可能构成空承诺（`PROMISED_WORK`），先暂存至确认非空承诺或回合结束裁决。
@@ -304,7 +337,7 @@ export function canFlushStreamingPrefix(
   ctx: TurnContext,
   hasTools: boolean,
 ): boolean {
-  const trimmedStart = prefix.trimStart();
+  const trimmedStart = streamingGateHead(prefix);
   if (!trimmedStart) return false;
 
   if (contextSupportsSilent(ctx) && couldBeSilentPrefix(trimmedStart)) {

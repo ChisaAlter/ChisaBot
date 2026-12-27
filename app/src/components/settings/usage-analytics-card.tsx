@@ -42,6 +42,7 @@ import {
   type UsageDetailEvent,
   usageExtendedQueryOptions,
 } from "@/lib/admin-workbench";
+import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { formatDateTime } from "@/lib/relative-time";
 
@@ -118,12 +119,15 @@ export function UsageAnalyticsCard({
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
   const [dimension, setDimension] = useState<DimensionKey>("byProvider");
+  const [agentFilter, setAgentFilter] = useState("");
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailEvents, setDetailEvents] = useState<UsageDetailEvent[]>([]);
   const [detailHasMore, setDetailHasMore] = useState(false);
 
   const isAdmin = useQuery(currentUserQueryOptions()).data?.role === "admin";
+  const agentsQuery = useQuery(agentListQueryOptions());
+  const agents = agentsQuery.data ?? [];
 
   const trimmedSince = since.trim();
   const trimmedUntil = until.trim();
@@ -136,16 +140,22 @@ export function UsageAnalyticsCard({
     ? {
         since: trimmedSince,
         ...(trimmedUntil ? { until: trimmedUntil } : {}),
+        ...(agentFilter ? { agentId: agentFilter } : {}),
       }
     : {
         days: rangeMode === "7" ? 7 : rangeMode === "90" ? 90 : 30,
+        ...(agentFilter ? { agentId: agentFilter } : {}),
       };
 
   const extendedQuery = useQuery(usageExtendedQueryOptions(queryParams));
 
   const detailMutation = useMutation({
     mutationFn: (before?: string) =>
-      fetchUsageDetailPage({ limit: 50, ...(before ? { before } : {}) }),
+      fetchUsageDetailPage({
+        limit: 50,
+        ...(before ? { before } : {}),
+        ...(agentFilter ? { agentId: agentFilter } : {}),
+      }),
     onSuccess: (page, before) => {
       setDetailEvents((prev) =>
         before ? [...prev, ...page.events] : page.events,
@@ -233,6 +243,33 @@ export function UsageAnalyticsCard({
             }}
             value={rangeMode}
           />
+          <Select
+            onValueChange={(next) => {
+              if (next) setAgentFilter(next === "__all__" ? "" : next);
+            }}
+            value={agentFilter || "__all__"}
+          >
+            <SelectTrigger
+              aria-label="按机器人筛选"
+              className="h-8 w-auto min-w-32"
+              data-testid="usage-analytics-agent-filter"
+            >
+              <SelectValue>
+                {agentFilter
+                  ? (agents.find((agent) => agent.id === agentFilter)?.name ??
+                    agentFilter)
+                  : "全部机器人"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">{"全部机器人"}</SelectItem>
+              {agents.map((agent) => (
+                <SelectItem key={agent.id} value={agent.id}>
+                  {agent.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           {rangeMode === "custom" ? (
             <div className="flex flex-wrap items-end gap-2">
               <Field className="w-auto" data-invalid={!sinceValid}>
@@ -307,7 +344,7 @@ export function UsageAnalyticsCard({
         ) : (
           <ContentEnter
             className="space-y-4"
-            key={`${rangeMode}:${trimmedSince}:${trimmedUntil}`}
+            key={`${rangeMode}:${trimmedSince}:${trimmedUntil}:${agentFilter}`}
           >
             {window_?.truncated ? (
               <p className="text-warning text-[13px]">

@@ -119,9 +119,28 @@ export function createImStreamCoordinator(
   let closed = false;
   let lastSentPreview = "";
   let latestPreview = "";
+  let latestRaw = "";
+  let formattedRawLength = 0;
+  let gatePassed = false;
   let lastFlushAt = 0;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
   let chain: Promise<void> = Promise.resolve();
+
+  /**
+   * 只在真要刷出时才整理全文（Markdown→纯文本 / 去围栏是 O(N)）：每 token 都整理会把整条回复
+   * 变成 O(N²)（OpenBot #42046 同族，只借思路不复制代码）。返回预览是否有变化。
+   */
+  const refreshPreview = (): boolean => {
+    const raw = latestRaw;
+    if (!raw) return false;
+    const formatted = formatStreamText(raw, adapter);
+    if (!formatted) return false;
+    const preview = previewWithinMaxChunk(formatted, adapter.maxChunk);
+    formattedRawLength = raw.length;
+    if (!preview || preview === latestPreview) return false;
+    latestPreview = preview;
+    return true;
+  };
 
   const clearPendingTimer = () => {
     if (pendingTimer) {
@@ -195,36 +214,35 @@ export function createImStreamCoordinator(
     if (pendingTimer || closed || failed) return;
     pendingTimer = setTimeout(() => {
       pendingTimer = null;
-      flushLatest();
+      if (refreshPreview()) flushLatest();
     }, Math.max(0, delayMs));
   };
 
   return {
     onText(cumulativeText: string) {
       if (closed || failed || !adapter.beginStream) return;
-      if (!cumulativeText.trim()) return;
-      if (parseSilentControlToken(cumulativeText) !== null) return;
-      if (!canFlushStreamingPrefix(cumulativeText, turnContext, false)) return;
-
-      const formatted = formatStreamText(cumulativeText, adapter);
-      if (!formatted) return;
-
-      const preview = previewWithinMaxChunk(formatted, adapter.maxChunk);
-      if (!preview || preview === latestPreview) return;
-      latestPreview = preview;
+      // 门控只读有界头部（canFlushStreamingPrefix 内部截断）并在首次放行后锁存，不再对全文反复扫描。
+      if (!gatePassed) {
+        if (!cumulativeText.trim()) return;
+        if (parseSilentControlToken(cumulativeText) !== null) return;
+        if (!canFlushStreamingPrefix(cumulativeText, turnContext, false)) return;
+        gatePassed = true;
+      }
+      latestRaw = cumulativeText;
 
       if (!started) {
+        if (!refreshPreview()) return;
         flushLatest();
         return;
       }
 
       const elapsed = now() - lastFlushAt;
-      const deltaChars = Math.abs(preview.length - lastSentPreview.length);
+      const deltaChars = cumulativeText.length - formattedRawLength;
       if (
         elapsed >= throttle.minIntervalMs &&
         deltaChars >= throttle.minDeltaChars
       ) {
-        flushLatest();
+        if (refreshPreview()) flushLatest();
       } else {
         scheduleTrailingFlush(Math.max(0, throttle.minIntervalMs - elapsed));
       }

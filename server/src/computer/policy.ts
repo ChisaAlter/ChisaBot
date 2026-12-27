@@ -14,7 +14,7 @@
  * Precedence: deny beats allow. A rule that removes permission must never be
  * defeated by a broader rule that grants it, or a company cannot reason about what it has forbidden.
  */
-import { evaluate } from "cel-js";
+import { evaluate, parse } from "cel-js";
 import type { AuditInitiator, AuditInitiatorKind } from "../audit";
 
 import { logger } from "../lib/logger";
@@ -261,14 +261,47 @@ const POLICY_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
  * throw. False is a real answer and stays one; a deny list that read every false as a denial would
  * refuse everything.
  */
+/**
+ * 编译后的策略表达式缓存（DS-Bot #4472 同族，只借思路不复制代码）。
+ *
+ * 每个 MCP 工具调用 / 浏览器动作都会重跑整份 deny + allow 规则；cel-js 的 `evaluate(string)`
+ * 每次都会重新词法+语法分析。这里按表达式文本缓存解析结果（`CstNode`），`evaluate` 原生接受
+ * 已解析节点——重复调用只剩求值。解析失败同样缓存（失败仍按各自 onError 语义 fail-closed），
+ * 容量有界，避免用户自定义表达式无限增长内存。
+ */
+const POLICY_EXPR_CACHE_MAX = 500;
+type CompiledPolicyExpression =
+  | { ok: true; cst: Extract<ReturnType<typeof parse>, { isSuccess: true }>["cst"] }
+  | { ok: false; error: string };
+const policyExpressionCache = new Map<string, CompiledPolicyExpression>();
+
+function compilePolicyExpression(expression: string): CompiledPolicyExpression {
+  const cached = policyExpressionCache.get(expression);
+  if (cached) return cached;
+  const parsed = parse(expression);
+  const compiled: CompiledPolicyExpression = parsed.isSuccess
+    ? { ok: true, cst: parsed.cst }
+    : { ok: false, error: parsed.errors.join(", ") };
+  if (policyExpressionCache.size >= POLICY_EXPR_CACHE_MAX) {
+    const oldest = policyExpressionCache.keys().next().value;
+    if (oldest !== undefined) policyExpressionCache.delete(oldest);
+  }
+  policyExpressionCache.set(expression, compiled);
+  return compiled;
+}
+
 function matches(
   expression: string,
   context: PolicyContext,
   onError: boolean,
 ): boolean {
   try {
+    const compiled = compilePolicyExpression(expression);
+    if (!compiled.ok) {
+      throw new Error(`Given string is not a valid CEL expression: ${compiled.error}`);
+    }
     const result = evaluate(
-      expression,
+      compiled.cst,
       context as unknown as Record<string, unknown>,
       POLICY_FUNCTIONS as Record<string, CallableFunction>,
     );

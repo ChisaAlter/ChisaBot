@@ -584,9 +584,18 @@ export function createTurnRunner(options: {
     const toolErrors: string[] = [];
     const silentOutcome: { value: { kind: "silent"; reason?: string } | null } =
       { value: null };
+    // 流式前缀每 token 只做 O(1) 拼接与有界门控（OpenBot #42046 同族）：已完成消息拼好的前缀缓存起来，
+    // 门控一旦放行就锁存，不再对累计全文反复 trim/regex。
+    let streamedChunksPrefix = "";
+    let streamGatePassed = false;
     const spoken = agent.subscribe({
       onTextMessageEndEvent: ({ textMessageBuffer }) => {
-        if (textMessageBuffer.length > 0) chunks.push(textMessageBuffer);
+        if (textMessageBuffer.length > 0) {
+          chunks.push(textMessageBuffer);
+          streamedChunksPrefix = streamedChunksPrefix
+            ? `${streamedChunksPrefix}\n\n${textMessageBuffer}`
+            : textMessageBuffer;
+        }
       },
       // The buffer is the message before this delta, so the delta is appended to report it.
       ...(onText
@@ -598,18 +607,21 @@ export function createTurnRunner(options: {
               event: { delta: string };
               textMessageBuffer: string;
             }) => {
-              const candidate = [...chunks, `${textMessageBuffer}${event.delta}`].join(
-                "\n\n",
-              );
+              const current = `${textMessageBuffer}${event.delta}`;
+              const candidate = streamedChunksPrefix
+                ? `${streamedChunksPrefix}\n\n${current}`
+                : current;
               if (
+                !streamGatePassed &&
                 canFlushStreamingPrefix(
                   candidate,
                   turnContext,
                   executedToolCount === 0,
                 )
               ) {
-                onText(candidate);
+                streamGatePassed = true;
               }
+              if (streamGatePassed) onText(candidate);
             },
           }
         : {}),
