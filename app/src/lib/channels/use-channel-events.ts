@@ -22,7 +22,12 @@ import {
   parseAccountSignalEvent,
 } from "../../../../shared/channel-signals";
 import type { ReplyNotificationEvent } from "../../../../shared/notifications";
-import { type ChannelPage, type ChannelSummary, channelKeys } from "./queries";
+import {
+  type AgentChannel,
+  type ChannelPage,
+  type ChannelSummary,
+  channelKeys,
+} from "./queries";
 
 /**
  * Keep the roster live.
@@ -421,6 +426,38 @@ export function useChannelEvents() {
               return data;
             },
           );
+
+          /*
+           * 同步频道详情缓存里的 `lastMessageAt`。
+           *
+           * 详情查询一次性取回后没有别的失效路径：发送第一条消息、收到回复，都只有这里这条 socket
+           * 活动事件会到。不跟进的话，详情一直是「还没有消息」，依赖它的界面（机器人「⋯」菜单的
+           * 「导出与分享…」可用态、外部连接的轮询）要刷新页面才恢复。只在时间前进时补丁，避免重复
+           * 事件触发无谓的重画；详情没读过就跳过，等它自己取。
+           */
+          if (!activity.deleted && activity.lastMessageAt) {
+            const nextAt = activity.lastMessageAt;
+            queryClient.setQueryData(
+              channelKeys.detail(activity.channelId),
+              (detail: AgentChannel | undefined) => {
+                if (!detail) return detail;
+                const previousAt = detail.lastMessageAt;
+                if (previousAt === nextAt) return detail;
+                if (previousAt !== null) {
+                  const prevMs = Date.parse(previousAt);
+                  const nextMs = Date.parse(nextAt);
+                  if (
+                    Number.isFinite(prevMs) &&
+                    Number.isFinite(nextMs) &&
+                    prevMs >= nextMs
+                  ) {
+                    return detail;
+                  }
+                }
+                return { ...detail, lastMessageAt: nextAt };
+              },
+            );
+          }
 
           /*
            * A tab looking at the channel somebody just deleted in another tab.

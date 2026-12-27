@@ -220,23 +220,23 @@ export function GlobalCoreSummary({
                       slug={engine.slug}
                     />
                     {isThisSwitching ? (
-                      <span className="inline-flex h-[18px] items-center gap-1 rounded-full bg-[var(--accent-soft)] px-1.5 text-[10.5px] font-semibold text-[var(--accent-ink)]">
+                      <span className="inline-flex h-[20px] items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 text-xs font-semibold text-[var(--accent-ink)]">
                         <IconLoader2 className="size-2.5 animate-spin" />
                         {"切换中"}
                       </span>
                     ) : isSelected ? (
-                      <span className="inline-flex h-[18px] items-center gap-0.5 rounded-full bg-[var(--accent-soft)] px-1.5 text-[10.5px] font-semibold text-[var(--accent-ink)]">
+                      <span className="inline-flex h-[20px] items-center gap-0.5 rounded-full bg-[var(--accent-soft)] px-2 text-xs font-semibold text-[var(--accent-ink)]">
                         <IconCheck className="size-2.5" />
                         {"默认核心"}
                       </span>
                     ) : !isCoreEligible || !engine.readiness.ready ? (
-                      <span className="inline-flex h-[18px] items-center rounded-full bg-[var(--inset-soft)] px-1.5 text-[10.5px] font-medium text-[var(--ink-4)]">
+                      <span className="inline-flex h-[20px] items-center rounded-full bg-[var(--inset-soft)] px-2 text-xs font-medium text-[var(--ink-4)]">
                         {!engine.allowAsCore && engine.kind === "instance"
                           ? "未开核心"
                           : "需就绪"}
                       </span>
                     ) : (
-                      <span className="inline-flex h-[18px] items-center rounded-full bg-[var(--inset)] px-1.5 text-[10.5px] font-medium text-[var(--ink-2)]">
+                      <span className="inline-flex h-[20px] items-center rounded-full bg-[var(--inset)] px-2 text-xs font-medium text-[var(--ink-2)]">
                         {"设为默认"}
                       </span>
                     )}
@@ -346,7 +346,7 @@ export function GlobalCoreSummary({
                               <div className="mt-0.5 text-[11px] leading-snug text-[var(--ink-3)]">
                                 {nativeRuntimeSummary(engine)}
                               </div>
-                              <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-[var(--ink-4)]">
+                              <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ink-4)]">
                                 <span
                                   aria-hidden="true"
                                   className={cn(

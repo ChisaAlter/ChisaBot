@@ -179,7 +179,7 @@ export function AgentProvidersRail({
                               {rowTitle}
                             </span>
                             {version ? (
-                              <span className="shrink-0 font-mono text-[10.5px] text-[var(--ink-4)]">
+                              <span className="shrink-0 font-mono text-xs text-[var(--ink-4)]">
                                 {version}
                               </span>
                             ) : null}
@@ -208,7 +208,7 @@ export function AgentProvidersRail({
                             {isDefault ? (
                               <span
                                 className={cn(
-                                  "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-semibold",
+                                  "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-semibold",
                                   roleChipTone("core-default"),
                                 )}
                               >
@@ -217,7 +217,7 @@ export function AgentProvidersRail({
                             ) : (
                               <span
                                 className={cn(
-                                  "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                  "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-medium",
                                   roleChipTone("core"),
                                 )}
                               >
@@ -227,7 +227,7 @@ export function AgentProvidersRail({
                             {showSubagentBadge ? (
                               <span
                                 className={cn(
-                                  "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                  "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-medium",
                                   roleChipTone("subagent"),
                                 )}
                               >
@@ -360,7 +360,7 @@ export function AgentProvidersRail({
                             {inst.name}
                           </span>
                           {version ? (
-                            <span className="shrink-0 font-mono text-[10.5px] text-[var(--ink-4)]">
+                            <span className="shrink-0 font-mono text-xs text-[var(--ink-4)]">
                               {version}
                             </span>
                           ) : null}
@@ -397,7 +397,7 @@ export function AgentProvidersRail({
                           {inst.isDefaultSeed ? (
                             <span
                               className={cn(
-                                "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-medium",
                                 roleChipTone("muted"),
                               )}
                             >
@@ -407,7 +407,7 @@ export function AgentProvidersRail({
                           {isDefault ? (
                             <span
                               className={cn(
-                                "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-semibold",
+                                "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-semibold",
                                 roleChipTone("core-default"),
                               )}
                             >
@@ -416,7 +416,7 @@ export function AgentProvidersRail({
                           ) : allowsCore ? (
                             <span
                               className={cn(
-                                "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-medium",
                                 roleChipTone("core"),
                               )}
                             >
@@ -426,7 +426,7 @@ export function AgentProvidersRail({
                           {allowsSubagent ? (
                             <span
                               className={cn(
-                                "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                "inline-flex h-[20px] items-center rounded-full px-2 text-xs font-medium",
                                 roleChipTone("subagent"),
                               )}
                             >
