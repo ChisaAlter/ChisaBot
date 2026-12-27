@@ -13,6 +13,7 @@ import {
   useOptionalModelAdmin,
 } from "@/components/agents/model-setup-hint";
 import { useElementSync, useExternalConnection } from "@/hooks";
+import { useElementWidth } from "@/hooks/use-element-width";
 import { useBusySendMode } from "@/lib/chat/busy-send-mode";
 import {
   attachmentIdsInContent,
@@ -848,6 +849,7 @@ function ComposerImpl({
     setExpanded,
     wrappedMultiline,
   });
+  const composerWidth = useElementWidth(containerRef);
   const { placeholder } = useComposerPlaceholder({
     agentName,
     busySendMode,
@@ -856,6 +858,7 @@ function ComposerImpl({
     composing,
     disabled,
     isBusy,
+    containerWidth: composerWidth,
   });
   const handleEditorKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {

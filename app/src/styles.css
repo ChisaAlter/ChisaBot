@@ -11153,12 +11153,12 @@ html.dark .dyn-shell[data-state="error"] .dyn-error-ico {
 .dyn-inline-attn {
   flex: none;
   min-width: 16px;
-  height: 15px;
+  height: 18px;
   padding: 0 6px;
   border-radius: 999px;
   background: var(--sem-warn);
   color: var(--sem-warn-ink);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
