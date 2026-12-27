@@ -63,6 +63,18 @@ afterAll(async () => {
   handle = null;
 });
 
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 15_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+}
+
 function createFakeWs(): WsLike & {
   sent: (string | Uint8Array)[];
   triggerOpen: () => void;
@@ -413,7 +425,9 @@ describe("chisabot_im_outbox persists approvalCard across retries and ImService 
         mentioned: true,
         reply: { messageId: 1 },
       });
-      await new Promise((r) => setTimeout(r, 120));
+      await waitFor(() =>
+        sentReplies.some((r) => r.inbound.messageId === "grp-msg-1"),
+      );
       const groupReply = sentReplies.find(
         (r) => r.inbound.messageId === "grp-msg-1",
       );
@@ -431,7 +445,9 @@ describe("chisabot_im_outbox persists approvalCard across retries and ImService 
         mentioned: true,
         reply: { messageId: 2 },
       });
-      await new Promise((r) => setTimeout(r, 120));
+      await waitFor(() =>
+        sentReplies.some((r) => r.inbound.messageId === "guest-msg-1"),
+      );
       const guestReply = sentReplies.find(
         (r) => r.inbound.messageId === "guest-msg-1",
       );
@@ -448,7 +464,9 @@ describe("chisabot_im_outbox persists approvalCard across retries and ImService 
         mentioned: true,
         reply: { messageId: 3 },
       });
-      await new Promise((r) => setTimeout(r, 120));
+      await waitFor(() =>
+        sentReplies.some((r) => r.inbound.messageId === "owner-msg-1"),
+      );
       const ownerReply = sentReplies.find(
         (r) => r.inbound.messageId === "owner-msg-1",
       );
@@ -612,7 +630,7 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
 
     // Start adapter so polling & send are active
     await adapter.start();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitFor(() => actions.length === 2);
 
     // Send with approvalCard attaches inline_keyboard
     await adapter.send({
@@ -740,7 +758,7 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
 
     // Start WS and push card.action.trigger frame
     await adapter.start();
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => ws.onmessage !== null);
     ws.triggerOpen();
 
     const triggerPayload = {
@@ -770,7 +788,7 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
         payload: new TextEncoder().encode(JSON.stringify(triggerPayload)),
       }),
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(() => actions.length === 1);
     await adapter.stop();
 
     expect(actions).toHaveLength(1);
@@ -860,7 +878,7 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
     );
 
     await adapter.start();
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => ws.onmessage !== null);
     ws.triggerOpen();
     ws.triggerMessage(
       JSON.stringify({
@@ -881,7 +899,11 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
         },
       }),
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(
+      () =>
+        actions.length === 1 &&
+        calls.some((c) => c.method === "chat.update"),
+    );
     await adapter.stop();
 
     expect(ws.sent).toContain(JSON.stringify({ envelope_id: "env-42" }));
@@ -963,7 +985,7 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
     );
 
     await adapter.start();
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => ws.onmessage !== null);
     ws.triggerOpen();
     ws.triggerMessage(
       JSON.stringify({ op: 10, d: { heartbeat_interval: 60_000 } }),
@@ -1007,7 +1029,11 @@ describe("native interactive approval cards on Telegram, Feishu, Slack, Discord 
         },
       }),
     );
-    await new Promise((r) => setTimeout(r, 40));
+    await waitFor(
+      () =>
+        actions.length === 2 &&
+        calls.some((c) => c.url.includes("/interactions/int-grp/tok-grp/callback")),
+    );
     await adapter.stop();
 
     expect(actions).toHaveLength(2);
