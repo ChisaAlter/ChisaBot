@@ -744,7 +744,6 @@ export async function startBackgroundSweeps(deps: {
         }
       }, 60_000)
     : undefined;
-
   const memoryReviewLoop =
     memoryNotes && memoryReviewModel
       ? startRuntimeMemoryReviewSweep({
