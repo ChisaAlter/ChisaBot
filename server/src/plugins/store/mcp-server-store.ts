@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { McpTransportMode } from "../../../../shared/app-packages";
+import { CONFIRM_SKIP_REF_PREFIXES } from "../../../../shared/confirmations";
 import type { CredentialStore } from "../../credentials";
 import type { Database } from "../../db/client";
 import {
@@ -602,6 +603,16 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         .where(eq(mcpServers.id, input.id));
 
       requireNotBrokered(input.id, existing);
+
+      // 新增自定义服务器不得占用内置工具命名空间（只拦新注册：已存在同 id 的存量配置照常加载、可更新）。
+      if (
+        !existing &&
+        (CONFIRM_SKIP_REF_PREFIXES as readonly string[]).includes(input.id)
+      ) {
+        throw new CustomServerRefusedError(
+          `${input.id} is a ChisaBot builtin tool namespace, so a new MCP server cannot use it as its name. Choose another name.`,
+        );
+      }
 
       if (existing && existing.url !== input.url) {
         const hasEnhancementCreds =

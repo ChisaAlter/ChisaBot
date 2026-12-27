@@ -143,3 +143,23 @@ export const CONFIRM_MODE_LABEL: Record<ConfirmMode, string> = {
 
 /** 后来才确认（工具已经不在等了）时，服务器发进对话、叫机器人接着做的那条消息的开头。 */
 export const CONFIRM_RESUME_MARKER = "⟦chisabot:confirm:";
+
+/**
+ * ChisaBot 内置工具的 ref 前缀：确认层按名字分类时默认豁免的「自家工具」（记忆、保险箱、技能、联网、面板更新、
+ * 聊天文件、设备、审计等）。外部 MCP 工具的 ref 是 `<serverId>/<toolName>`，自定义服务器标识不得占用这些前缀；
+ * 确认层对 `mcp__*` 外部工具也不套用这份豁免（存量已注册的碰撞 id 照名字分类）。
+ */
+export const CONFIRM_SKIP_REF_PREFIXES = [
+  "memory",
+  "vault",
+  "skills",
+  "lifecycle",
+  "web",
+  "workflows",
+  "devices",
+  "host-access",
+  "confirmations",
+  "github",
+  "chat-files",
+  "fleet",
+] as const;
