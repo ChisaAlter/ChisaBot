@@ -14,6 +14,7 @@ import type {
   PersonalSourcesService,
   ScannedEmailSummary,
 } from "../personal-sources/service";
+import { listScheduleAnomalies } from "../schedules/service";
 import { markUntrusted } from "../untrusted-content";
 
 export class TaskSourceError extends Error {
@@ -520,22 +521,7 @@ export function createTaskSourceCollectors(options: TaskSourceOptions) {
     }
     if (source.kind === "tasks") {
       const config = configs.tasks.parse(source.config);
-      const schedules = await sql.unsafe<
-        {
-          id: string;
-          title: string;
-          instruction: string;
-          status: string;
-          last_status: string;
-          last_result: string | null;
-          last_run_at: Date | string | null;
-        }[]
-      >(
-        `SELECT id,title,instruction,status,last_status,last_result,last_run_at FROM chisabot_schedules
-         WHERE owner_user_id=$1 AND status IN ('active','paused') AND last_status IN ('failed','waiting')
-         ORDER BY updated_at DESC LIMIT 100`,
-        [owner],
-      );
+      const schedules = await listScheduleAnomalies(options.database, owner);
       const found = fresh(
         schedules.map((schedule) =>
           discovery(
