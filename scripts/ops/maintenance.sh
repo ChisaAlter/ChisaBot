@@ -5,7 +5,7 @@ set -euo pipefail
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
 # shellcheck source=/dev/null
 [ ! -f "$U/config.env" ] || . "$U/config.env"
-# shellcheck source=dsh-release.sh
+# shellcheck source=/dev/null
 [ ! -f "$U/dsh-release.sh" ] || . "$U/dsh-release.sh"
 CONTAINER=${CONTAINER:-chisabot-zh}
 ACTION=${1:-status}

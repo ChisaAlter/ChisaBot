@@ -17,7 +17,7 @@ if [ "${1:-}" = "--remove" ]; then
   if [ -f "$DROPIN_FILE" ]; then
     rm -f "$DROPIN_FILE"
     rmdir "$DROPIN_DIR" 2>/dev/null || true
-    command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload 2>/dev/null || true
+    if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload 2>/dev/null || true; fi
     echo "removed $DROPIN_FILE"
   else
     echo "nothing to remove"

@@ -742,9 +742,9 @@ else
 
   # 6b) 确保非机密网关静态资源与 auth 入口对容器非 root 用户（1002 / nginx）可读，同时严格保护机密文件权限
   chmod 755 "$PUBLIC_DIR" "${PUBLIC_DIR}/auth" 2>/dev/null || true
-  [ -f "${PUBLIC_DIR}/auth/server.ts" ] && chmod 644 "${PUBLIC_DIR}/auth/server.ts" 2>/dev/null || true
-  [ -f "${PUBLIC_DIR}/cache-no-store.conf" ] && chmod 644 "${PUBLIC_DIR}/cache-no-store.conf" 2>/dev/null || true
-  [ -f "${PUBLIC_DIR}/security-headers.conf" ] && chmod 644 "${PUBLIC_DIR}/security-headers.conf" 2>/dev/null || true
+  if [ -f "${PUBLIC_DIR}/auth/server.ts" ]; then chmod 644 "${PUBLIC_DIR}/auth/server.ts" 2>/dev/null || true; fi
+  if [ -f "${PUBLIC_DIR}/cache-no-store.conf" ]; then chmod 644 "${PUBLIC_DIR}/cache-no-store.conf" 2>/dev/null || true; fi
+  if [ -f "${PUBLIC_DIR}/security-headers.conf" ]; then chmod 644 "${PUBLIC_DIR}/security-headers.conf" 2>/dev/null || true; fi
   if [ -d "${PUBLIC_DIR}/auth-web" ]; then
     find "${PUBLIC_DIR}/auth-web" -type d -exec chmod 755 {} + 2>/dev/null || true
     find "${PUBLIC_DIR}/auth-web" -type f -exec chmod 644 {} + 2>/dev/null || true

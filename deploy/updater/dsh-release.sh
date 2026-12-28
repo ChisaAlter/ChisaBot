@@ -105,6 +105,7 @@ dsh_hold_admission() {
       exit 1
     fi
   ' -- "$owner" "$$" "$boot_id" "$started_at" "$stale" || return 1
+  # shellcheck disable=SC2016  # Intentionally expanded by the inner /bin/sh
   root=$(dsh_exec /bin/sh -c 'printf "%s" "${CHISABOT_DSH_ROOT:?}"' 2>/dev/null || true)
   host_root=""
   if [ -n "$root" ]; then

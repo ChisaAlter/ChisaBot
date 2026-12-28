@@ -72,6 +72,7 @@ sync_auth_web() {
     cp -p "$src/$f" "$dest/$f.new.$$" && chmod 0644 "$dest/$f.new.$$" && mv -f "$dest/$f.new.$$" "$dest/$f" || exit 1
   done
 }
+# shellcheck disable=SC2317,SC2329  # Invoked indirectly via trap EXIT; shellcheck cannot model trap after exit 0
 restore_auth_web() {
   [ "$AUTH_WEB_SYNCED" = 1 ] || return 0
   [ -n "${COMPOSE_DIR:-}" ] || return 1
@@ -122,7 +123,7 @@ pause_proto() {
     fi
   done
 }
-# shellcheck disable=SC2329  # Invoked indirectly via trap EXIT
+# shellcheck disable=SC2317,SC2329  # Invoked indirectly via trap EXIT; shellcheck cannot model trap after exit 0
 finish() {
   if [ "$SWAP_PHASE" = configured ]; then
     restore || echo "::error:: 旧配置恢复失败，正在运行的容器未切换"
@@ -373,8 +374,10 @@ exit $code
 ' || fail "前端构建失败"
   resume_proto
   [ -f "$B/src/app/dist/index.html" ] || fail "前端构建没有产出 index.html"
-  [ -s "$B/src/browser-extension/dist/chisabot-chrome-extension.zip" ] &&
-    [ -s "$B/src/browser-extension/dist/manifest.json" ] || fail "浏览器扩展安装包或清单未生成"
+  if [ ! -s "$B/src/browser-extension/dist/chisabot-chrome-extension.zip" ] ||
+    [ ! -s "$B/src/browser-extension/dist/manifest.json" ]; then
+    fail "浏览器扩展安装包或清单未生成"
+  fi
   grep -rqF "$TAG" "$B/src/app/dist/assets" || fail "前端产物里没有构建号 $TAG"
   echo "前端构建完成"
 
@@ -545,11 +548,11 @@ swap_image() {
   if [ "$IMAGE_MODE" = env ]; then
     printf '%s\n' "$CUR_IMAGE" > ".image.before-$TAG" || fail "保存旧镜像信息失败"
     # 仓库自带的 compose.yaml 不改，镜像写进同目录 .env 的 CHISABOT_IMAGE。
-    # shellcheck disable=SC2329  # Invoked by finish() on swap failure
+    # shellcheck disable=SC2317,SC2329  # Invoked by finish() on swap failure
     restore() { set_image "$CUR_IMAGE"; }
   else
     cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.before-$TAG" || fail "保存旧 compose 失败"
-    # shellcheck disable=SC2329  # Invoked by finish() on swap failure
+    # shellcheck disable=SC2317,SC2329  # Invoked by finish() on swap failure
     restore() { cp -p "$COMPOSE_FILE.before-$TAG" "$COMPOSE_FILE"; }
   fi
   # EXIT also restores the prior config on INT/TERM while the deploy lock is held.
@@ -700,6 +703,7 @@ backup_state prune "$U/backups" update "$KEEP_BACKUPS" \
   || echo '（备份保留检查未通过，未清理未知或受保护目录）' >&2
 # Keep updater job logs bounded and rotate the append-only audit log.
 find "$U/jobs" -maxdepth 1 -type f -name '*.log' -mtime +30 -delete 2>/dev/null || true
+# shellcheck disable=SC2012  # Job log names come from validated job ids ([A-Za-z0-9_-]), so ls parsing is safe
 ls -1t "$U/jobs"/*.log 2>/dev/null | tail -n +51 | xargs -r rm -f -- 2>/dev/null || true
 if [ -f "$U/audit.log" ]; then
   AUDIT_KB=$(du -k "$U/audit.log" 2>/dev/null | awk '{print $1}')

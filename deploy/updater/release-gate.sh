@@ -136,7 +136,7 @@ while :; do
 done
 
 FINISHED=$(date +%s)
-BUILD_JSON=$(printf '%s' "$BUILD" | tr -d '"\\')
+BUILD_JSON=$(printf '%s' "$BUILD" | tr -d '\\"')
 FAILURES_JSON=""
 for failure in ${FAILURES[@]+"${FAILURES[@]}"}; do
   FAILURES_JSON="${FAILURES_JSON:+$FAILURES_JSON,}\"$failure\""

@@ -178,7 +178,7 @@ if [ -z "$REPO_OPS" ]; then
     exit 7
   fi
 fi
-HERE_OPS=$(CDPATH='' cd -- "$(dirname "$0")/../.." 2>/dev/null && pwd || true)
+HERE_OPS=$(CDPATH='' cd -- "$(dirname "$0")/../.." 2>/dev/null && pwd) || HERE_OPS=""
 if [ -n "$REPO_OPS" ] && [ -f "$REPO_OPS/scripts/ops/sync-nginx.sh" ]; then
   case "$SYNC_NGINX" in
     apply|1|yes)

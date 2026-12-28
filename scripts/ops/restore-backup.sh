@@ -7,7 +7,7 @@ umask 077
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
 # shellcheck source=/dev/null
 [ ! -f "$U/config.env" ] || . "$U/config.env"
-# shellcheck source=dsh-release.sh
+# shellcheck source=/dev/null
 [ ! -f "$U/dsh-release.sh" ] || . "$U/dsh-release.sh"
 NODE=${CHISABOT_DSH_NODE:-node}
 BATCH="" CHECK_ONLY=0 ASSUME_YES=0 SKIP_AUTH=0 NO_START=0
@@ -25,8 +25,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$BATCH" ] || { echo 'Supply --batch <absolute directory of a completed full backup>' >&2; exit 64; }
 case "$BATCH" in /*|[A-Za-z]:[\\/]*) ;; *) echo 'Backup batch path must be absolute' >&2; exit 64 ;; esac
-[ -d "$BATCH" ] && [ ! -L "$BATCH" ] || { echo 'Backup batch must be a real directory' >&2; exit 64; }
-[ -s "$BATCH/backup-manifest.json" ] && [ ! -L "$BATCH/backup-manifest.json" ] || { echo 'Backup manifest is missing' >&2; exit 64; }
+if [ ! -d "$BATCH" ] || [ -L "$BATCH" ]; then echo 'Backup batch must be a real directory' >&2; exit 64; fi
+if [ ! -s "$BATCH/backup-manifest.json" ] || [ -L "$BATCH/backup-manifest.json" ]; then echo 'Backup manifest is missing' >&2; exit 64; fi
 
 # Validate the manifest and every artifact before touching any service or volume.
 "$NODE" - "$BATCH" <<'NODE'
@@ -80,13 +80,13 @@ fi
 if [ -n "$SCOPE_DSH" ]; then DSH_ENABLED=$SCOPE_DSH; else DSH_ENABLED=$(dsh_enabled || echo 0); fi
 AUTH_PRESENT=0
 docker inspect "$AUTH" >/dev/null 2>&1 && AUTH_PRESENT=1
-HELD=0 RESTORE_OK=0
+HELD=0
 mount_source() {
   docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$2\"}}{{.Source}}{{end}}{{end}}" "$1" 2>/dev/null || true
 }
 clear_dir() {
   local dir=$1
-  [ -n "$dir" ] && [ -d "$dir" ] || { echo "Missing restore target: $dir" >&2; return 1; }
+  if [ -z "$dir" ] || [ ! -d "$dir" ]; then echo "Missing restore target: $dir" >&2; return 1; fi
   find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 }
 restore_tar() {
@@ -233,5 +233,4 @@ if [ "$NO_START" != 1 ]; then
     || { echo 'Application health check failed after restore' >&2; exit 1; }
   if [ "$DSH_ENABLED" = 1 ]; then dsh_readiness || { echo 'DSH readiness failed after restore' >&2; exit 1; }; fi
 fi
-RESTORE_OK=1
 echo "Restore complete from $BATCH"

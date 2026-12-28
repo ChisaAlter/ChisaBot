@@ -20,12 +20,12 @@ for _ in $(seq 1 36); do
 done
 IMG=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)
 echo "容器 ${H}，镜像 $IMG"
-[ "$H" = healthy ] && [ "$IMG" = "$IMAGE" ] || { echo "容器不健康或镜像不对"; exit 1; }
+if [ "$H" != healthy ] || [ "$IMG" != "$IMAGE" ]; then echo "容器不健康或镜像不对"; exit 1; fi
 R0=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
 sleep 20
 R1=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
 H=$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER")
-[ "$R0" = "$R1" ] && [ "$H" = healthy ] || { echo "20 秒内重启过（$R0 → ${R1}）或不再健康（${H}）"; exit 1; }
+if [ "$R0" != "$R1" ] || [ "$H" != healthy ]; then echo "20 秒内重启过（$R0 → ${R1}）或不再健康（${H}）"; exit 1; fi
 C=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$LOCAL_URL/health")
 echo "本机 /health $C"
 [ "$C" = 200 ] || exit 1

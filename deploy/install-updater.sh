@@ -112,19 +112,31 @@ if [ "$INSTALLED" = 1 ] && [ -n "$HEALTH_URL" ]; then
 fi
 COMPOSE_DIR_CFG=""
 [ -f "$U/config.env" ] && COMPOSE_DIR_CFG=$(sed -n 's/^COMPOSE_DIR=//p' "$U/config.env" | tail -n 1 | tr -d '"')
-CONTAINER=$( [ -f "$U/config.env" ] && sed -n 's/^CONTAINER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+CONTAINER=""
+if [ -f "$U/config.env" ]; then
+  CONTAINER=$(sed -n 's/^CONTAINER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+fi
 CONTAINER=${CONTAINER:-chisabot-zh}
-PROJECT=$( [ -f "$U/config.env" ] && sed -n 's/^PROJECT=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+PROJECT=""
+if [ -f "$U/config.env" ]; then
+  PROJECT=$(sed -n 's/^PROJECT=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+fi
 PROJECT=${PROJECT:-chisabot-zh}
 HAS_MOUNT=unknown
 if command -v docker >/dev/null 2>&1 && docker inspect "$CONTAINER" >/dev/null 2>&1; then
   if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -q '^CHISABOT_UPDATER_DIR='; then HAS_MOUNT=yes; else HAS_MOUNT=no; fi
 fi
 
-BACKUP_TIMER_CFG=$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_BACKUP_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+BACKUP_TIMER_CFG=""
+if [ -f "$U/config.env" ]; then
+  BACKUP_TIMER_CFG=$(sed -n 's/^CHISABOT_BACKUP_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+fi
 BACKUP_TIMER_CFG=${BACKUP_TIMER_CFG:-on}
 BACKUP_TIMER_ACTIVE=$(systemctl is-active chisabot-backup.timer 2>/dev/null || true)
-OBSERVER_TIMER_CFG=$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_OBSERVER_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+OBSERVER_TIMER_CFG=""
+if [ -f "$U/config.env" ]; then
+  OBSERVER_TIMER_CFG=$(sed -n 's/^CHISABOT_OBSERVER_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+fi
 OBSERVER_TIMER_CFG=${OBSERVER_TIMER_CFG:-on}
 OBSERVER_TIMER_ACTIVE=$(systemctl is-active chisabot-observer.timer 2>/dev/null || true)
 OBSERVER_UNIT_FILE=${CHISABOT_SYSTEMD_UNIT_DIR:-/etc/systemd/system}/chisabot-observer.service
@@ -177,8 +189,9 @@ fi
 
 # ---------- 前置条件 ----------
 [ "$(id -u)" = 0 ] || die "需要 root 才能安装宿主机更新服务。请运行：sudo sh $HERE/install-updater.sh" 3
-command -v systemctl >/dev/null 2>&1 && [ -d "${CHISABOT_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ] \
-  || die "这台机器没有 systemd（容器里或非 systemd 系统）：在线更新服务装不了，管理后台 → 系统更新 不可用。可以手动 git pull 后重新运行 deploy/start.sh。" 4
+if ! command -v systemctl >/dev/null 2>&1 || [ ! -d "${CHISABOT_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+  die "这台机器没有 systemd（容器里或非 systemd 系统）：在线更新服务装不了，管理后台 → 系统更新 不可用。可以手动 git pull 后重新运行 deploy/start.sh。" 4
+fi
 PY=""
 for c in python3 python2 python; do
   command -v "$c" >/dev/null 2>&1 || continue
@@ -190,7 +203,10 @@ done
 for c in docker git flock curl openssl; do
   command -v "$c" >/dev/null 2>&1 || die "缺少命令 ${c}，先安装它（备份/监控需要 openssl）" 5
 done
-NODE_BIN=${CHISABOT_DSH_NODE:-$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_DSH_NODE=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)}
+NODE_BIN=${CHISABOT_DSH_NODE:-}
+if [ -z "$NODE_BIN" ] && [ -f "$U/config.env" ]; then
+  NODE_BIN=$(sed -n 's/^CHISABOT_DSH_NODE=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+fi
 NODE_BIN=${NODE_BIN:-node}
 command -v "$NODE_BIN" >/dev/null 2>&1 || die "缺少 Node.js >=24.9（备份状态、监控与 DSH 需要）：安装 Node 24 或设置 CHISABOT_DSH_NODE 为绝对路径" 5
 "$NODE_BIN" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>24||(a===24&&b>=9)?0:1)' 2>/dev/null \
