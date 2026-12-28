@@ -594,6 +594,63 @@ html {
   border-radius: 999px;
   background: var(--pal-accent, #2f7cf6);
 }
+/* The sidebar Bot state marker: one anchored dot at the avatar's top-right corner. Shape separates
+   running from the three semantic colours, and the sidebar-coloured outline keeps it legible on
+   any avatar. The size and inset scale with the avatar: a 22px row avatar would make a 9px dot
+   plus its outline almost a third of the face, while the same dot is restrained on the 40px main
+   Bot. */
+.glass-bot-ava > .bot-status-marker {
+  --bot-status-size: 6.5px;
+  --bot-status-ring: 1.5px;
+  --bot-status-inset: 2px;
+  position: absolute;
+  top: calc(-1 * var(--bot-status-inset));
+  right: calc(-1 * var(--bot-status-inset));
+  box-sizing: border-box;
+  width: var(--bot-status-size);
+  height: var(--bot-status-size);
+  border-radius: 999px;
+  box-shadow: 0 0 0 var(--bot-status-ring) var(--sidebar);
+  pointer-events: auto;
+}
+.glass-bot-row[data-main] .glass-bot-ava > .bot-status-marker {
+  --bot-status-size: 9px;
+  --bot-status-ring: 2px;
+  --bot-status-inset: 3px;
+}
+.bot-status-marker[data-status="error"] {
+  background: var(--sem-danger);
+}
+.bot-status-marker[data-status="input"] {
+  background: var(--sem-warn);
+}
+.bot-status-marker[data-status="unread"] {
+  background: var(--sem-success);
+}
+.bot-status-marker[data-status="running"] {
+  background: transparent;
+  border: var(--bot-status-ring) solid var(--accent);
+  animation: bot-status-breathe 1.6s ease-in-out infinite;
+}
+@keyframes bot-status-breathe {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-status-marker[data-status="running"] {
+    animation: none;
+  }
+}
+html[data-perf="on"] .bot-status-marker[data-status="running"] {
+  animation: none;
+}
 .glass-bot-more {
   flex: none;
   width: 26px;

@@ -27,6 +27,8 @@ export type BotAttention = {
    * navigation then falls back to unread channels already present in the loaded roster pages.
    */
   unreadChannelId?: string | null;
+  /** Newest unresolved failure the server still surfaces; null once a later run succeeded. */
+  errorAt?: string | null;
   paused: boolean;
   notify: BotNotify;
 };
