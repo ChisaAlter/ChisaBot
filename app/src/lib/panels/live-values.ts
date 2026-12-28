@@ -13,18 +13,9 @@ import { useAbortScope, useExternalConnection } from "@/hooks";
 import { client } from "@/lib/client";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { useDocumentVisible as usePageVisible } from "@/lib/page-visibility";
+import type { LiveReading } from "../../../../shared/panels/state-schema";
 
-/** 一次读数（与 server/src/live-panels/source-types.ts 的 LivePanelSourceReading 一致）。 */
-export type LiveReading = {
-  ok: boolean;
-  value: unknown;
-  /** 失败原因（中文，服务器已抹掉密钥、截断）。成功时没有。 */
-  error?: string;
-  /** 取数完成的时刻（ISO）。 */
-  at: string;
-  /** 这一次用了多少毫秒。 */
-  ms: number;
-};
+export type { LiveReading };
 
 /** DTO 里的一个直连来源（`label` 是展示用：http 写 host + path，command 写命令原文）。 */
 export type LiveSource = {

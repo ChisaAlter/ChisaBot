@@ -9,6 +9,8 @@
  * 执行与校验在 `server/src/live-panels/sources.ts`。
  */
 
+import type { LiveReading } from "../../../shared/panels/state-schema";
+
 /** 一个数据源的定义。密钥一律写 `{{secret:名字}}`（保险箱），绝不存明文。 */
 export type LivePanelDataSource = {
   /** 稳定 id（`src_` 前缀）：规范里的 `/live/<id>` 用它，改这个名字等于改面板绑定。 */
@@ -32,17 +34,7 @@ export type LivePanelDataSource = {
 };
 
 /** 一次读数（回填给前端，也存进 `source_state`）。 */
-export type LivePanelSourceReading = {
-  ok: boolean;
-  /** 解析后的值（JSON 可序列化）。json 源是整段对象 / 数组，text 是字符串，number 是数字。 */
-  value: unknown;
-  /** 失败原因（中文、已经抹掉密钥值、截断到 300 字）。 */
-  error?: string;
-  /** 取数完成的时刻（ISO）。 */
-  at: string;
-  /** 这一次用了多少毫秒。 */
-  ms: number;
-};
+export type LivePanelSourceReading = LiveReading;
 
 export type LivePanelSourceState = Record<string, LivePanelSourceReading>;
 

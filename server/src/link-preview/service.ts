@@ -10,6 +10,7 @@ import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
 import { imageDimsFor, imageKeyForUrl } from "../image-dims";
 import { logger } from "../lib/logger";
+import { redactUrlForLog } from "../lib/redact";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 import { type SharpFn, tryLoadSharp } from "../runtime/compat";
@@ -20,6 +21,8 @@ import {
   normalizeGithubTitle,
   parsePage,
 } from "./parse";
+
+export { redactUrlForLog as redactUrl };
 /**
  * 聊天里的链接预览卡（2026-10-13）：`GET /api/link-preview?url=` 取网页的标题、站点、图标、预览图。
  *
@@ -428,16 +431,6 @@ export function sniffImage(bytes: Uint8Array): string | null {
   )
     return "image/svg+xml";
   return null;
-}
-
-/** 日志里的网址只留到路径：查询串可能带着用户的东西（token、搜索词）。 */
-export function redactUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.origin}${u.pathname}${u.search ? "?…" : ""}`;
-  } catch {
-    return "(invalid url)";
-  }
 }
 
 /** 图片直链的标题：路径最后一段像文件名（photo.jpg）就用它；只剩个扩展名样的词（/image/png）就叫「图片」。 */
@@ -916,7 +909,7 @@ export async function createLinkPreviews(
       log({
         type: "link-preview-image-failed",
         role,
-        url: redactUrl(url),
+        url: redactUrlForLog(url),
         reason: result.reason,
       });
     return {
