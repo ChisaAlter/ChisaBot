@@ -11,7 +11,10 @@ import {
   workflowDefinitionSchema,
   workflowProblems,
 } from "../../../shared/workflows";
+import { redactSecretText } from "../lib/redact";
 import { sha256Hex } from "../lib/runtime-helpers";
+
+export { redactSecretText };
 
 export class WorkflowFormatError extends Error {
   constructor(
@@ -118,30 +121,6 @@ export function serializeWorkflowMarkdown(def: WorkflowDefinition): string {
   const body =
     notes?.trim() || `# ${def.name}\n\n${def.description || ""}`.trim();
   return `---\n${yaml}\n---\n\n${body}\n`;
-}
-
-const REDACTED = "<REDACTED>";
-const PREFIX_KEY_RE = /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}/g;
-const CHISABOT_TOKEN_RE = /(?<![A-Za-z0-9_-])cb[pd]_[A-Za-z0-9_-]{12,}/g;
-const BEARER_TOKEN_RE = /\b(Bearer)\s+[A-Za-z0-9._-]{12,}/gi;
-const URL_USERINFO_RE = /(https?:\/\/)[^:\s/@]+:[^@\s/]+@/gi;
-const ENV_ASSIGNMENT_RE =
-  /([A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD))=(["']?)([^\s"'\n]{6,})\2/gi;
-
-/** 识别常见密钥、令牌与账密赋值并替换为 `<REDACTED>`（幂等）。 */
-export function redactSecretText(text: string): string {
-  if (!text) return text;
-  let out = text;
-  out = out.replace(PREFIX_KEY_RE, REDACTED);
-  out = out.replace(CHISABOT_TOKEN_RE, REDACTED);
-  out = out.replace(BEARER_TOKEN_RE, "$1 <REDACTED>");
-  out = out.replace(URL_USERINFO_RE, `$1${REDACTED}@`);
-  out = out.replace(
-    ENV_ASSIGNMENT_RE,
-    (match, keyName: string, quote: string, val: string) =>
-      val === REDACTED ? match : `${keyName}=${quote}${REDACTED}${quote}`,
-  );
-  return out;
 }
 
 /** 深拷贝工作流定义并对文本字段脱敏，默认清空私有 `bots[].botId`。 */

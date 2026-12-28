@@ -26,7 +26,7 @@ import {
 import { clampNonNegativeInt as clampInt } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
-import { ensureUsageEventsTable } from "../db/ensure-runtime-tables";
+import { ensureUsageEventsTable } from "../db/runtime-tables/usage-events";
 import {
   buildUsageAnalytics,
   buildUsageCsvRows,
@@ -519,29 +519,6 @@ export function createPgUsageBreakdownStorage(
 
   return {
     async ensure() {
-      await sql.unsafe(`
-        CREATE TABLE IF NOT EXISTS chisabot_usage_events (
-          id text PRIMARY KEY,
-          owner_user_id text NOT NULL,
-          kind text NOT NULL DEFAULT 'chat',
-          model_id text NOT NULL,
-          effort text NOT NULL DEFAULT 'default',
-          input_tokens bigint NOT NULL DEFAULT 0,
-          output_tokens bigint NOT NULL DEFAULT 0,
-          reasoning_tokens bigint NOT NULL DEFAULT 0,
-          created_at timestamptz NOT NULL DEFAULT now()
-        );
-        CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_user_created
-          ON chisabot_usage_events (owner_user_id, created_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_created
-          ON chisabot_usage_events (created_at);
-        ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT '';
-        ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS agent_id text NOT NULL DEFAULT '';
-        ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS scenario text NOT NULL DEFAULT '';
-        ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS duration_ms bigint NOT NULL DEFAULT 0;
-        ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'ok';
-        ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS error_kind text NOT NULL DEFAULT '';
-      `);
       await ensureUsageEventsTable(sql);
     },
 

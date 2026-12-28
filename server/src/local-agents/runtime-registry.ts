@@ -39,6 +39,7 @@ import {
   type LocalAgentPendingInput,
   type LocalAgentTaskStatus,
 } from "../../../shared/local-agents";
+import { canonicalJson } from "../../../shared/panels/state-schema";
 import type { AgentCoreLocalAgentsBridge } from "../agents/core-engine-service";
 import {
   type DshSubagentRunner,
@@ -418,13 +419,7 @@ export class LocalAgentError extends Error {
   }
 }
 
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(record[k])}`).join(",")}}`;
-}
+export { canonicalJson };
 
 export function buildFrozenInstanceSnapshot(
   row: InstanceRow,

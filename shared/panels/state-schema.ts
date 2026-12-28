@@ -1,4 +1,17 @@
-import { PanelError, type Json } from "./types";
+import { type Json, PanelError } from "./types";
+
+/** 面板直连数据源的一次读数（server 回填、前端轮询合并共用同一形状）。 */
+export type LiveReading = {
+  ok: boolean;
+  value: unknown;
+  /** 失败原因（中文，服务器已抹掉密钥、截断）。成功时没有。 */
+  error?: string;
+  /** 取数完成的时刻（ISO）。 */
+  at: string;
+  /** 这一次用了多少毫秒。 */
+  ms: number;
+};
+
 export function canonicalJson(value: unknown): string {
   let count = 0;
   function visit(v: unknown, depth: number): unknown {

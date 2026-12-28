@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS chisabot_usage_events (
 );
 CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_user_created
   ON chisabot_usage_events (owner_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_created
+  ON chisabot_usage_events (created_at);
 ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT '';
 ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS agent_id text NOT NULL DEFAULT '';
 ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS scenario text NOT NULL DEFAULT '';

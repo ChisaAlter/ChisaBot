@@ -3893,7 +3893,6 @@ export const LEGACY_INLINE_DDL_ALLOWLIST: ReadonlySet<string> = new Set([
   "server/src/plugins/app-package.ts",
   "server/src/plugins/mcp-enhancements.ts",
   "server/src/prompts/workbench-store.ts",
-  "server/src/quotas/usage-breakdown.ts",
   "server/src/schedules/service.ts",
   "server/src/sharing/service.ts",
   "server/src/skills-chisa/version-store.ts",
