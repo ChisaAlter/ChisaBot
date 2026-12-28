@@ -73,13 +73,16 @@ import {
 } from "@/lib/confirmations";
 import { agoText } from "@/lib/im";
 import { pageHead } from "@/lib/page-title";
+import { CONFIRM_CATEGORY_WORDS } from "../../../../../shared/bot-permission";
 import {
   CONFIRM_CATEGORIES,
   CONFIRM_CATEGORY_INFO,
   CONFIRM_MODE_LABEL,
+  CONFIRM_WORD_LEGACY,
   type ConfirmCategory,
   type ConfirmMode,
   type ConfirmPrefView,
+  confirmCategoryWord,
 } from "../../../../../shared/confirmations";
 
 export const Route = createFileRoute("/_authed/settings/approvals")({
@@ -99,6 +102,10 @@ const CATEGORY_ITEMS = Object.fromEntries(
   CONFIRM_CATEGORIES.map((c) => [c, CONFIRM_CATEGORY_INFO[c].label]),
 ) as Record<ConfirmCategory, string>;
 const MODE_ITEMS = CONFIRM_MODE_LABEL;
+/** 旧词只留在 API 边界：选项顺序来自唯一词汇来源，值仍用旧词回给现有接口。 */
+const CONFIRM_MODE_OPTIONS: readonly ConfirmMode[] = CONFIRM_CATEGORY_WORDS.map(
+  (word) => CONFIRM_WORD_LEGACY[word],
+);
 
 /**
  * 设置 → 机器人 → 权限与审批（DESIGN.md §58 + §97）：每个机器人的权限（请求批准 / 完全访问）；哪些事先问我、哪些直接做；用自己的话写的规则。
@@ -116,13 +123,15 @@ function ApprovalPrefsPage() {
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
   const [ruleText, setRuleText] = useState("");
   const [ruleCategory, setRuleCategory] = useState<ConfirmCategory>("message");
-  const [ruleMode, setRuleMode] = useState<ConfirmMode>("auto");
+  const [ruleMode, setRuleMode] = useState<ConfirmMode>(
+    CONFIRM_WORD_LEGACY["confirm.auto"],
+  );
   const [ruleKeywords, setRuleKeywords] = useState("");
 
   function openRuleDialog() {
     setRuleText("");
     setRuleCategory("message");
-    setRuleMode("auto");
+    setRuleMode(CONFIRM_WORD_LEGACY["confirm.auto"]);
     setRuleKeywords("");
     setRuleDialogOpen(true);
   }
@@ -223,7 +232,13 @@ function ApprovalPrefsPage() {
                         <ItemContent>
                           <ItemTitle className="flex flex-wrap items-center gap-2">
                             <span>{`「${rule.text}」`}</span>
-                            <StatusPill tone={rule.mode === "ask" ? "warn" : "ok"}>
+                            <StatusPill
+                              tone={
+                                confirmCategoryWord(rule.mode) === "confirm.ask"
+                                  ? "warn"
+                                  : "ok"
+                              }
+                            >
                               {CONFIRM_MODE_LABEL[rule.mode]}
                             </StatusPill>
                             <StatusPill tone="neutral">
@@ -360,15 +375,16 @@ function PrefRow({
         </ItemDescription>
       </ItemContent>
       <ItemActions className="shrink-0">
-        <GlassTabs<"ask" | "auto">
+        <GlassTabs<ConfirmMode>
           ariaLabel={`${pref.label}：先问我还是直接做`}
-          items={(["ask", "auto"] as const).map((value) => ({
+          items={CONFIRM_MODE_OPTIONS.map((value) => ({
             value,
             label: CONFIRM_MODE_LABEL[value],
-            disabled: pref.locked && value === "auto",
+            disabled:
+              pref.locked && confirmCategoryWord(value) === "confirm.auto",
             testId: `pref-${pref.category}-${value}`,
             title:
-              pref.locked && value === "auto"
+              pref.locked && confirmCategoryWord(value) === "confirm.auto"
                 ? `${pref.label}一律先问你`
                 : undefined,
           }))}
@@ -412,7 +428,8 @@ function RuleDialog({
     .map((k) => k.trim())
     .filter(Boolean);
   const blocked =
-    CONFIRM_CATEGORY_INFO[category].locked === true && mode === "auto";
+    CONFIRM_CATEGORY_INFO[category].locked === true &&
+    confirmCategoryWord(mode) === "confirm.auto";
   const add = useAsyncAction(
     async () => {
       await addConfirmRule({
@@ -512,7 +529,7 @@ function RuleDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(["ask", "auto"] as const).map((value) => (
+                {CONFIRM_MODE_OPTIONS.map((value) => (
                   <SelectItem key={value} value={value}>
                     {MODE_ITEMS[value]}
                   </SelectItem>

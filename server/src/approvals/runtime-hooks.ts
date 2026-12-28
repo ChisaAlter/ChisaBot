@@ -29,16 +29,13 @@ import {
 } from "../computer/headless-tools";
 import { isCoreRoutedAgent } from "../conversation-runtime";
 import { createConfirmationResumer } from "../conversations/confirmation-resume";
-import { dispatchContinuationWork } from "../conversations/continuation-work";
 import { conversationAdmissionClosedAsync } from "../conversations/maintenance";
 import { runAssertionValue } from "../conversations/protocol";
 import type { DshRunJournal } from "../conversations/run-journal";
 import type { Database } from "../db/client";
-import { reasonWithoutStatement } from "../db/query-failure";
 import { chisabotChannelMappings, responsibilityRuns } from "../db/schema";
 import type { DeliveryScope } from "../delivery/types";
 import type { ImService } from "../im/service";
-import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SignInService } from "../passwords/service";
 import type { PluginStore } from "../plugins/store";
@@ -53,7 +50,6 @@ import type {
   TurnRunnerFn,
 } from "../runtime/service-types";
 import { createTurnRunner } from "../turns/run-turn";
-import { repeatAfterEach } from "../work/loop";
 import { createWorkQueue, DEFAULT_MAX_ATTEMPTS } from "../work/queue";
 import type { WorkerService } from "../workers/types";
 import { createApprovedActionExecutor } from "./execute";
@@ -62,12 +58,14 @@ import {
   approvalLevelFromForwardedProps,
   levelRank,
 } from "./level";
+import { createPermissionPersistence } from "./persistence";
 import {
   type ApprovalQuestions,
   createApprovalQuestions,
   type PersonQuestion,
   questionConversationBot,
 } from "./questions";
+import { createResumeWorker } from "./resume-worker";
 import {
   type ApprovalResumeDependencies,
   type ApprovalService,
@@ -577,10 +575,16 @@ export function createApprovalRuntimeLoops(deps: {
   const approvalContinuationRunner: typeof approvalTurnRunner = (input) =>
     panelTaskService.runContinuation(input, approvalTurnRunner);
 
+  const persistence = createPermissionPersistence({
+    confirmations,
+    approvals: approvalService.store,
+    approvalService,
+  });
+
   const resumeConfirmation = createConfirmationResumer({
     database,
     backend: localBackend,
-    confirmations,
+    confirmations: persistence.confirmations,
     buildAgentFor: async (input) => {
       const agent = await buildAgentFor(input);
       return isCoreRoutedAgent(agent)
@@ -599,22 +603,142 @@ export function createApprovalRuntimeLoops(deps: {
     },
   });
 
+  const resumeDependenciesFor = (input: {
+    ownerUserId: string;
+    approvalId: string;
+  }): ApprovalResumeDependencies => ({
+    refusal: async (action) =>
+      dshJournal
+        ? dshJournal.continuationRefusal(action.threadId, action.runId)
+        : null,
+    validate: async (action) => {
+      const refusal = dshJournal
+        ? await dshJournal.continuationRefusal(action.threadId, action.runId)
+        : null;
+      if (refusal) throw new ApprovalRefusedError(refusal);
+      const checked = await revalidateApprovalLevel(action);
+      return approvalService.validateReentry(checked, () =>
+        executeApprovedAction(checked),
+      );
+    },
+    execute: async (action) => {
+      const refusal = dshJournal
+        ? await dshJournal.continuationRefusal(action.threadId, action.runId)
+        : null;
+      if (refusal) throw new ApprovalRefusedError(refusal);
+      return executeApprovedAction(await revalidateApprovalLevel(action));
+    },
+    continue: async ({
+      continuation: snapshot,
+      result,
+      messageId,
+      approvalId,
+    }) => {
+      if (dshJournal) {
+        await database.$client.unsafe(
+          `UPDATE chisabot_tool_operations SET status='completed',result=$2::text::jsonb,updated_at=now()
+          WHERE owner_user_id=$1 AND status='waiting_approval' AND (session_id||':'||turn_number||':'||step_number||':'||call_id)=$3`,
+          [input.ownerUserId, JSON.stringify(result), snapshot.toolCallId],
+        );
+        if (
+          await dshJournal.continuationRefusal(
+            snapshot.threadId,
+            snapshot.runId,
+          )
+        )
+          return;
+      }
+      const [waitingRun] = await database
+        .select({ id: responsibilityRuns.id })
+        .from(responsibilityRuns)
+        .where(
+          and(
+            eq(responsibilityRuns.status, "waiting"),
+            sql`${responsibilityRuns.waiting}->>'approvalId' = ${approvalId}`,
+          ),
+        )
+        .limit(1);
+      if (waitingRun) {
+        await responsibilityStore.resumeWaiting(
+          input.ownerUserId,
+          waitingRun.id,
+          result,
+        );
+        return;
+      }
+      const request = await persistence.approvals.get(
+        input.ownerUserId,
+        approvalId,
+      );
+      const outcome = await getGroupConversations().continueWaiting(
+        approvalId,
+        () =>
+          approvalContinuationRunner({
+            ownerUserId: input.ownerUserId,
+            routineId: "approval",
+            agentId: request.action.botId,
+            threadId: snapshot.threadId,
+            instruction: "",
+            initiator: snapshot.initiator ?? PERSON_INITIATOR,
+            continuation: { snapshot, result, messageId },
+          }),
+      );
+      const [source] = await database
+        .select({ channelId: chisabotChannelMappings.channelId })
+        .from(chisabotChannelMappings)
+        .where(
+          and(
+            eq(chisabotChannelMappings.userId, input.ownerUserId),
+            eq(chisabotChannelMappings.threadId, snapshot.threadId),
+          ),
+        )
+        .limit(1);
+      if (source && outcome.replyText) {
+        await channelStore.recordActivity(
+          await actorFor(input.ownerUserId),
+          source.channelId,
+          {
+            text: outcome.replyText,
+            agentId: request.action.botId,
+            at: new Date(),
+          },
+          { id: messageId },
+        );
+        await getDeliveryNotifications()(
+          {
+            ownerUserId: input.ownerUserId,
+            channelId: source.channelId,
+            agentId: request.action.botId,
+            threadId: snapshot.threadId,
+          },
+          { id: messageId, text: outcome.replyText, kind: "reply" },
+        );
+      }
+      if (outcome.replyText?.trim()) {
+        void getImService()
+          ?.pushToThread(snapshot.threadId, outcome.replyText.trim(), {
+            privateOnly: true,
+            deliveryId: `approval:${approvalId}`,
+          })
+          .catch(() => {});
+      }
+    },
+  });
+
   const confirmationOwner = workOwner("conversation-confirmation");
-  const confirmationSweep = repeatAfterEach(async () => {
-    if (await conversationAdmissionClosedAsync()) return;
-    const [item] = await approvalQueue.claim({
+  const confirmationSweep = createResumeWorker({
+    database,
+    queue: approvalQueue,
+    everyMs: 1000,
+    admissionClosed: conversationAdmissionClosedAsync,
+    handler: {
       kind: "conversation.confirmation-response",
       owner: confirmationOwner,
       leaseMs: 15 * 60_000,
-      limit: 1,
-    });
-    if (!item) return;
-    await dispatchContinuationWork(
-      database,
-      approvalQueue,
-      item,
-      confirmationOwner,
-      async (onAdmitted) => {
+      retryDelayMs: 5_000,
+      continuation: true,
+      logType: "confirmation-resume-error",
+      run: async (item, onAdmitted) => {
         const payload = z
           .object({
             ownerUserId: z.string().min(1),
@@ -627,242 +751,74 @@ export function createApprovalRuntimeLoops(deps: {
           onAdmitted,
         );
       },
-    );
-  }, 1000);
+    },
+  });
 
   const interactionOwner = workOwner("conversation-interaction");
-  const interactionSweep = repeatAfterEach(async () => {
-    if (await conversationAdmissionClosedAsync()) return;
-    const [item] = await approvalQueue.claim({
+  const interactionSweep = createResumeWorker({
+    database,
+    queue: approvalQueue,
+    everyMs: 1000,
+    admissionClosed: conversationAdmissionClosedAsync,
+    handler: {
       kind: "conversation.interaction-response",
       owner: interactionOwner,
       leaseMs: 15 * 60_000,
-      limit: 1,
-    });
-    if (!item) return;
-    await dispatchContinuationWork(
-      database,
-      approvalQueue,
-      item,
-      interactionOwner,
-      (onAdmitted) =>
-        conversationInteractions.resume(
+      retryDelayMs: 5_000,
+      continuation: true,
+      logType: "interaction-resume-error",
+      run: async (item, onAdmitted) => {
+        await conversationInteractions.resume(
           item.key,
           approvalContinuationRunner,
           onAdmitted,
-        ),
-    );
-  }, 1000);
+        );
+      },
+    },
+  });
 
-  const approvalSweep = repeatAfterEach(async () => {
-    if (await conversationAdmissionClosedAsync()) return;
-    try {
-      const [item] = await approvalQueue.claim({
-        kind: "approval.resume",
-        owner: approvalOwner,
-        leaseMs: 15 * 60_000,
-        limit: 1,
-      });
-      if (!item) return;
-      let abandon: ((reason: string) => Promise<void>) | undefined;
-      try {
+  const approvalSweep = createResumeWorker({
+    database,
+    queue: approvalQueue,
+    everyMs: 2_000,
+    admissionClosed: conversationAdmissionClosedAsync,
+    handler: {
+      kind: "approval.resume",
+      owner: approvalOwner,
+      leaseMs: 15 * 60_000,
+      retryDelayMs: 10_000,
+      maxAttempts: DEFAULT_MAX_ATTEMPTS,
+      logType: "approval-resume-error",
+      exhaustedLogType: "approval-abandon-error",
+      run: async (item) => {
         const input = z
           .object({
             ownerUserId: z.string().min(1),
             approvalId: z.string().min(1),
           })
           .parse(item.payload);
-        const resumeDependencies: ApprovalResumeDependencies = {
-          refusal: async (action) =>
-            dshJournal
-              ? dshJournal.continuationRefusal(action.threadId, action.runId)
-              : null,
-          validate: async (action) => {
-            const refusal = dshJournal
-              ? await dshJournal.continuationRefusal(
-                  action.threadId,
-                  action.runId,
-                )
-              : null;
-            if (refusal) throw new ApprovalRefusedError(refusal);
-            const checked = await revalidateApprovalLevel(action);
-            return approvalService.validateReentry(checked, () =>
-              executeApprovedAction(checked),
-            );
-          },
-          execute: async (action) => {
-            const refusal = dshJournal
-              ? await dshJournal.continuationRefusal(
-                  action.threadId,
-                  action.runId,
-                )
-              : null;
-            if (refusal) throw new ApprovalRefusedError(refusal);
-            return executeApprovedAction(await revalidateApprovalLevel(action));
-          },
-          continue: async ({
-            continuation: snapshot,
-            result,
-            messageId,
-            approvalId,
-          }) => {
-            if (dshJournal) {
-              await database.$client.unsafe(
-                `UPDATE chisabot_tool_operations SET status='completed',result=$2::text::jsonb,updated_at=now()
-                WHERE owner_user_id=$1 AND status='waiting_approval' AND (session_id||':'||turn_number||':'||step_number||':'||call_id)=$3`,
-                [
-                  input.ownerUserId,
-                  JSON.stringify(result),
-                  snapshot.toolCallId,
-                ],
-              );
-              if (
-                await dshJournal.continuationRefusal(
-                  snapshot.threadId,
-                  snapshot.runId,
-                )
-              )
-                return;
-            }
-            const [waitingRun] = await database
-              .select({ id: responsibilityRuns.id })
-              .from(responsibilityRuns)
-              .where(
-                and(
-                  eq(responsibilityRuns.status, "waiting"),
-                  sql`${responsibilityRuns.waiting}->>'approvalId' = ${approvalId}`,
-                ),
-              )
-              .limit(1);
-            if (waitingRun) {
-              await responsibilityStore.resumeWaiting(
-                input.ownerUserId,
-                waitingRun.id,
-                result,
-              );
-              return;
-            }
-            const request = await approvalService.store.get(
-              input.ownerUserId,
-              approvalId,
-            );
-            const outcome = await getGroupConversations().continueWaiting(
-              approvalId,
-              () =>
-                approvalContinuationRunner({
-                  ownerUserId: input.ownerUserId,
-                  routineId: "approval",
-                  agentId: request.action.botId,
-                  threadId: snapshot.threadId,
-                  instruction: "",
-                  initiator: snapshot.initiator ?? PERSON_INITIATOR,
-                  continuation: { snapshot, result, messageId },
-                }),
-            );
-            const [source] = await database
-              .select({ channelId: chisabotChannelMappings.channelId })
-              .from(chisabotChannelMappings)
-              .where(
-                and(
-                  eq(chisabotChannelMappings.userId, input.ownerUserId),
-                  eq(chisabotChannelMappings.threadId, snapshot.threadId),
-                ),
-              )
-              .limit(1);
-            if (source && outcome.replyText) {
-              await channelStore.recordActivity(
-                await actorFor(input.ownerUserId),
-                source.channelId,
-                {
-                  text: outcome.replyText,
-                  agentId: request.action.botId,
-                  at: new Date(),
-                },
-                { id: messageId },
-              );
-              await getDeliveryNotifications()(
-                {
-                  ownerUserId: input.ownerUserId,
-                  channelId: source.channelId,
-                  agentId: request.action.botId,
-                  threadId: snapshot.threadId,
-                },
-                { id: messageId, text: outcome.replyText, kind: "reply" },
-              );
-            }
-            if (outcome.replyText?.trim()) {
-              void getImService()
-                ?.pushToThread(snapshot.threadId, outcome.replyText.trim(), {
-                  privateOnly: true,
-                  deliveryId: `approval:${approvalId}`,
-                })
-                .catch(() => {});
-            }
-          },
-        };
-        abandon = (reason) =>
-          approvalService.abandon(
-            input.ownerUserId,
-            input.approvalId,
-            reason,
-            resumeDependencies,
-          );
         await approvalService.resume(
           input.ownerUserId,
           input.approvalId,
-          resumeDependencies,
+          resumeDependenciesFor(input),
         );
-        if (
-          !(await approvalQueue.finish({
-            kind: item.kind,
-            key: item.key,
-            owner: approvalOwner,
-          }))
-        )
-          throw new Error(
-            "The approval work lease was lost before completion.",
-          );
-      } catch (error) {
-        const reason = reasonWithoutStatement(error);
-        if (abandon && item.attempts >= DEFAULT_MAX_ATTEMPTS) {
-          try {
-            await abandon(reason);
-            await approvalQueue.finish({
-              kind: item.kind,
-              key: item.key,
-              owner: approvalOwner,
-            });
-            return;
-          } catch (failure) {
-            logger.error(
-              JSON.stringify({
-                type: "approval-abandon-error",
-                error:
-                  failure instanceof Error ? failure.message : String(failure),
-                timestamp: new Date().toISOString(),
-              }),
-            );
-          }
-        }
-        await approvalQueue.release({
-          kind: item.kind,
-          key: item.key,
-          owner: approvalOwner,
-          delayMs: 10_000,
+      },
+      onExhausted: async (item, reason) => {
+        const input = z
+          .object({
+            ownerUserId: z.string().min(1),
+            approvalId: z.string().min(1),
+          })
+          .parse(item.payload);
+        await approvalService.abandon(
+          input.ownerUserId,
+          input.approvalId,
           reason,
-        });
-        throw error;
-      }
-    } catch (error) {
-      logger.error(
-        JSON.stringify({
-          type: "approval-resume-error",
-          error: reasonWithoutStatement(error),
-          timestamp: new Date().toISOString(),
-        }),
-      );
-    }
-  }, 2_000);
+          resumeDependenciesFor(input),
+        );
+      },
+    },
+  });
 
   return {
     approvalQueue,

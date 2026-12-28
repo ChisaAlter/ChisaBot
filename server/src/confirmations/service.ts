@@ -30,6 +30,8 @@ import {
 import {
   candidateConfirmationLayer,
   createPermissionDecision,
+  decidePermission,
+  toolConfirmationRuling,
 } from "../approvals/decision";
 import {
   currentApprovalContext,
@@ -81,6 +83,7 @@ import {
   isTurnTainted,
   TOOL_STOPPED_ZH,
   withConfirmInteractive,
+  withToolConfirmationJudged,
 } from "./context";
 
 /**
@@ -693,7 +696,10 @@ export function createConfirmations(
   ) {
     if (!CONFIRM_CATEGORIES.includes(category))
       throw new ConfirmError("没有这一类。");
-    if (CONFIRM_CATEGORY_INFO[category].locked && mode === "auto")
+    if (
+      CONFIRM_CATEGORY_INFO[category].locked &&
+      confirmCategoryWord(mode) === "confirm.auto"
+    )
       throw new ConfirmError(
         `${CONFIRM_CATEGORY_INFO[category].label}一律先问你（安全底线），不能改成直接做。`,
       );
@@ -727,7 +733,10 @@ export function createConfirmations(
     },
   ) {
     const parsed = ruleInput.parse(input);
-    if (CONFIRM_CATEGORY_INFO[parsed.category].locked && parsed.mode === "auto")
+    if (
+      CONFIRM_CATEGORY_INFO[parsed.category].locked &&
+      confirmCategoryWord(parsed.mode) === "confirm.auto"
+    )
       throw new ConfirmError(
         `${CONFIRM_CATEGORY_INFO[parsed.category].label}一律先问你（安全底线），不能设成直接做。`,
       );
@@ -1332,6 +1341,11 @@ export function createConfirmations(
     return (await listPage(owner, options)).requests;
   }
 
+  async function get(owner: string, id: string) {
+    const row = await requestById(owner, id);
+    return row ? requestView(row) : null;
+  }
+
   async function listPage(
     owner: string,
     options: {
@@ -1849,7 +1863,7 @@ export function createConfirmations(
               ...details,
             ];
           }
-          const outcome = await check({
+          const ruling = await toolConfirmationRuling(check, {
             ownerUserId: context.ownerUserId,
             agentId: context.agentId,
             category,
@@ -1861,11 +1875,15 @@ export function createConfirmations(
             digest,
             initiator: tool.initiator ?? context.initiator,
           });
-          if (!outcome.ok) return `${REFUSAL_MARKER} ${outcome.message}`;
+          const decided = decidePermission({ confirmation: ruling });
+          if (decided.settled && decided.outcome === "deny")
+            return `${REFUSAL_MARKER} ${decided.reason ?? "The action was refused."}`;
+          if (decided.settled && decided.outcome === "confirm")
+            return `${REFUSAL_MARKER} The confirmation card is waiting for the person.`;
           if (currentConfirmTurn()?.stopped() || currentToolAbort()?.aborted) {
             return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
           }
-          return tool.execute(callArgs, ctx);
+          return withToolConfirmationJudged(() => tool.execute(callArgs, ctx));
         },
       };
     });
@@ -2073,6 +2091,7 @@ export function createConfirmations(
     removeRule,
     modeFor,
     check,
+    get,
     decide,
     bulkDecide,
     async durableDecision(

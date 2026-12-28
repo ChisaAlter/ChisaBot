@@ -1,4 +1,6 @@
-import type { ConfirmOutcome } from "../confirmations/service";
+import { isToolConfirmationJudged } from "../confirmations/context";
+import type { ConfirmCheck, ConfirmOutcome } from "../confirmations/service";
+import { isApprovalExecution } from "./execution-context";
 import type { ApprovalCandidate, ApprovalGate, ApprovalPermit } from "./types";
 import { ApprovalRefusedError, currentApprovalContext } from "./types";
 
@@ -121,6 +123,17 @@ export function confirmationRuling(
   return outcome.ok
     ? { verdict: "pass" }
     : { verdict: "deny", message: outcome.message };
+}
+
+/**
+ * 工具外层（`confirmations.wrap`）的确认层裁决：把一次 `check()` 的结果交给同一张判定表，
+ * 不再由 wrap 自己解释 ok / message。`check()` 自己负责偏好、规则、卡片与等待。
+ */
+export async function toolConfirmationRuling(
+  check: (input: ConfirmCheck) => Promise<ConfirmOutcome>,
+  input: ConfirmCheck,
+): Promise<ConfirmationRuling> {
+  return confirmationRuling(await check(input));
 }
 
 /** 判定入口需要的最小候选形状（`ApprovalCandidate` 满足它，网关与协调工具也满足它）。 */
@@ -246,7 +259,13 @@ export function candidateConfirmationLayer(
   options: { isRecheck: () => boolean; isTainted: () => boolean },
 ): ConfirmationLayer {
   return async (candidate) => {
-    if (options.isRecheck()) return { verdict: "pass" };
+    // 复核只重算审批层；已批准动作的执行不再重判确认层；wrap 已判过的同一调用也不重判。
+    if (
+      options.isRecheck() ||
+      isApprovalExecution() ||
+      isToolConfirmationJudged()
+    )
+      return { verdict: "pass" };
     const continuation = candidate.continuation ?? currentApprovalContext();
     if (candidate.toolRef === "computer_click") {
       const target = (candidate.target ?? {}) as {
