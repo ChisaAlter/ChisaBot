@@ -1,4 +1,5 @@
 import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { approvalLevelWord } from "../../../shared/bot-permission";
 import {
   type BotPersonaConfig,
   parseBotPersonaConfig,
@@ -577,7 +578,8 @@ export function createAgentProfileStore(
         ? input.starterPrompts
         : undefined;
     const initialApprovalLevel =
-      input.approvalLevel && input.approvalLevel !== "ask"
+      input.approvalLevel &&
+      approvalLevelWord(input.approvalLevel) !== "level.ask"
         ? input.approvalLevel
         : undefined;
     if (endpoint) {
@@ -829,7 +831,7 @@ export function createAgentProfileStore(
             approvalLevelPatch = {};
           } else if (input.approvalLevel !== undefined) {
             approvalLevelPatch =
-              input.approvalLevel === "ask"
+              approvalLevelWord(input.approvalLevel) === "level.ask"
                 ? {}
                 : { approvalLevel: input.approvalLevel };
           } else if (rawPreviousApprovalLevel !== undefined) {

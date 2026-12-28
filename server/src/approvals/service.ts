@@ -11,6 +11,10 @@ import { isTurnTainted } from "../confirmations/context";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { extractDecisionOriginFromForwardedProps } from "../workers/origin-context";
 import {
+  currentApprovalExecution,
+  withApprovalExecution,
+} from "./execution-context";
+import {
   decideAction,
   effectiveHostCommandPolicy,
   type ReviewModel,
@@ -93,11 +97,6 @@ const userTurnsOf = (continuation: ApprovalContinuation | undefined) =>
 export const HANDLED_BY_PERSON =
   "The person did this themselves. Do not repeat it; continue from what they have done.";
 
-const executionAuthority = new AsyncLocalStorage<{
-  approvalId: string;
-  digest: string;
-  owner: string;
-}>();
 const validationProbe = new AsyncLocalStorage<{ action?: ApprovalAction }>();
 /**
  * Whether this call is an approved action's re-check, which only asks the gate what it would decide.
@@ -316,7 +315,7 @@ export function createApprovalService(
         throw new ApprovalValidated();
       }
       // The approved action itself, being executed by `resume`. Decided already; never re-asked.
-      const authority = executionAuthority.getStore();
+      const authority = currentApprovalExecution();
       if (authority) {
         const approved = approvalAction(candidate);
         if (
@@ -738,7 +737,7 @@ export function createApprovalService(
             const approved = current;
             try {
               const output = await withApprovalContext(continuation, () =>
-                executionAuthority.run(
+                withApprovalExecution(
                   {
                     approvalId: id,
                     digest: approved.actionDigest,

@@ -81,6 +81,17 @@ export const currentConfirmInteractive = () =>
   interactiveCalls.getStore() === true;
 
 /**
+ * 这次工具调用已经过确认层判定（`confirmations.wrap` 的 check 已放行）。
+ * 统一判定入口（`approvals/decision.ts` 的 `candidateConfirmationLayer`）据此跳过同一调用的第二次确认判定，
+ * 避免同一工具调用在 wrap 与审批网关各判一次。
+ */
+const toolConfirmationJudged = new AsyncLocalStorage<boolean>();
+export const withToolConfirmationJudged = <T>(run: () => T): T =>
+  toolConfirmationJudged.run(true, run);
+export const isToolConfirmationJudged = () =>
+  toolConfirmationJudged.getStore() === true;
+
+/**
  * 云端浏览器工具（computer/headless-tools.ts）是谁发起的：网页聊天、定时任务、面板刷新……
  * 网页上点「发送 / 删除」时（confirmations.pageAction）据此决定能不能在聊天里出卡片。
  */
