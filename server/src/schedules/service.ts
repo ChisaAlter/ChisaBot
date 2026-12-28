@@ -275,6 +275,33 @@ type Row = {
   created_at: Date | string;
   updated_at: Date | string;
 };
+export type ScheduleAnomaly = {
+  id: string;
+  title: string;
+  instruction: string;
+  status: ScheduleStatus;
+  last_status: ScheduleRunStatus;
+  last_result: string | null;
+  last_run_at: Date | string | null;
+};
+
+/**
+ * 只读查询：需要跟进的异常定时任务（仍 active/paused，且上次运行 failed/waiting）。
+ * 供任务中心 `tasks` 信息源等只读消费者使用，字段与排序是它们的输入契约。
+ */
+export async function listScheduleAnomalies(
+  database: Database,
+  owner: string,
+  limit = 100,
+): Promise<ScheduleAnomaly[]> {
+  return database.$client.unsafe<ScheduleAnomaly[]>(
+    `SELECT id,title,instruction,status,last_status,last_result,last_run_at FROM chisabot_schedules
+     WHERE owner_user_id=$1 AND status IN ('active','paused') AND last_status IN ('failed','waiting')
+     ORDER BY updated_at DESC LIMIT $2`,
+    [owner, limit],
+  );
+}
+
 type RunRow = {
   id: string;
   schedule_id: string;

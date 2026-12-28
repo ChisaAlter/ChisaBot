@@ -22,6 +22,7 @@
 - **定时任务**的扫描循环用 [server/src/work/loop.ts](../server/src/work/loop.ts) 的 `repeatWithBackoff`（单飞 + 退避 + 唤醒合并），不自己 `setInterval`；幂等仍由 `next_run_at` 比较交换 + 运行记录保证。
 - **任务中心**的领取/恢复同样用 `repeatWithBackoff`；其租约列（`lease_owner` / `lease_expires_at`）和状态机耦合，保持自管，但租约时间一律取数据库时钟。
 - **工作流**的 `claimRun` 与心跳是运行级占位，恢复只处理心跳过期的运行。
+- **跨机制读取只走对方服务的公开接口**：任务中心的 `tasks` 信息源不直读 `chisabot_schedules`，而是调用 [server/src/schedules/service.ts](../server/src/schedules/service.ts) 的只读查询 `listScheduleAnomalies`（仍只返回 `active`/`paused` 且 `last_status` 为 `failed`/`waiting` 的任务，按 `updated_at DESC` 排序，默认上限 100）。表结构、状态过滤与排序由 `schedules/` 单点维护，任务中心只消费返回字段。
 - 所有「数据库时间」都以 SQL 里的 `now()` 为准，不在应用进程用 `Date.now()` 算租约。
 
 ## 主动行为额度：一本账
