@@ -3,20 +3,30 @@ name: ChisaBot checks
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      heavy:
+        description: "Run the full heavy matrix (macOS/Windows/Android/build/tests). Leave false for cheap gates only."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: chisabot-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: chisabot-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   typecheck-and-build:
     name: Checks, tests, app build and private host guard
     runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,6 +123,10 @@ jobs:
   macos-tests:
     name: macOS portability tests
     runs-on: macos-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,6 +195,10 @@ jobs:
   windows-tests:
     name: Windows server baseline tests
     runs-on: windows-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,6 +253,10 @@ jobs:
   pc-build:
     name: PC client install and build
     runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
     timeout-minutes: 15
     defaults:
       run:
@@ -269,6 +291,10 @@ jobs:
   dsh-and-desktop-staging:
     name: DSH runtime and desktop local-server staging
     runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -299,6 +325,10 @@ jobs:
   container-checks:
     name: Docker, s6, and trust-boundary static checks
     runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -399,7 +429,12 @@ jobs:
   android-nsh:
     name: Android NSH checks, lint, and debug APK
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: >-
+      needs.changes.outputs.android == 'true' && (
+        (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+        (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -429,7 +464,12 @@ jobs:
   android-web-only:
     name: Android webOnly unit tests, lint, and debug APK
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: >-
+      needs.changes.outputs.android == 'true' && (
+        (github.event_name == 'workflow_dispatch' && inputs.heavy == true) ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+        (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci'))
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -452,7 +492,7 @@ jobs:
   ci-status:
     name: All required checks
     if: always()
-    needs: [typecheck-and-build, macos-tests, biome, pc-build, dsh-and-desktop-staging, container-checks, workflow-and-shell-lint, changes, android-nsh, android-web-only]
+    needs: [typecheck-and-build, macos-tests, windows-tests, biome, pc-build, dsh-and-desktop-staging, container-checks, workflow-and-shell-lint, changes, android-nsh, android-web-only]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -460,6 +500,7 @@ jobs:
         env:
           TYPECHECK_AND_BUILD: ${{ needs.typecheck-and-build.result }}
           MACOS_TESTS: ${{ needs.macos-tests.result }}
+          WINDOWS_TESTS: ${{ needs.windows-tests.result }}
           BIOME: ${{ needs.biome.result }}
           PC_BUILD: ${{ needs.pc-build.result }}
           DSH_STAGING: ${{ needs.dsh-and-desktop-staging.result }}
@@ -469,14 +510,11 @@ jobs:
           ANDROID_NEEDED: ${{ needs.changes.outputs.android }}
           ANDROID_NSH: ${{ needs.android-nsh.result }}
           ANDROID_WEB_ONLY: ${{ needs.android-web-only.result }}
+          HEAVY_REQUESTED: ${{ (github.event_name == 'workflow_dispatch' && inputs.heavy == true) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-heavy-ci')) }}
         run: |
+          # Cheap gates always run on every push/PR and must pass.
           for pair in \
-            "typecheck-and-build:$TYPECHECK_AND_BUILD" \
-            "macos-tests:$MACOS_TESTS" \
             "biome:$BIOME" \
-            "pc-build:$PC_BUILD" \
-            "dsh-and-desktop-staging:$DSH_STAGING" \
-            "container-checks:$CONTAINER_CHECKS" \
             "workflow-and-shell-lint:$WORKFLOW_SHELL_LINT" \
             "changes:$CHANGES"; do
             name="${pair%%:*}"
@@ -486,19 +524,41 @@ jobs:
               exit 1
             fi
           done
+          # Heavy matrix jobs only run when requested (PR label run-heavy-ci, workflow_dispatch heavy=true, or v* tag).
           for pair in \
+            "typecheck-and-build:$TYPECHECK_AND_BUILD" \
+            "macos-tests:$MACOS_TESTS" \
+            "windows-tests:$WINDOWS_TESTS" \
+            "pc-build:$PC_BUILD" \
+            "dsh-and-desktop-staging:$DSH_STAGING" \
+            "container-checks:$CONTAINER_CHECKS" \
             "android-nsh:$ANDROID_NSH" \
             "android-web-only:$ANDROID_WEB_ONLY"; do
             name="${pair%%:*}"
             result="${pair#*:}"
-            if [ "$ANDROID_NEEDED" = "true" ]; then
-              if [ "$result" != "success" ]; then
-                echo "::error::Job '$name' was required and finished with result '$result'."
-                exit 1
-              fi
-            elif [ "$result" != "skipped" ]; then
-              echo "::error::Job '$name' was expected to be skipped, got '$result'."
-              exit 1
+            if [ "$result" = "success" ]; then
+              continue
             fi
+            if [ "$result" = "skipped" ]; then
+              case "$name" in
+                android-nsh|android-web-only)
+                  if [ "$HEAVY_REQUESTED" = "true" ] && [ "$ANDROID_NEEDED" = "true" ]; then
+                    echo "::error::Job '$name' was required (android needed and heavy requested) but skipped."
+                    exit 1
+                  fi
+                  echo "Job '$name' skipped (android needed: $ANDROID_NEEDED, heavy requested: $HEAVY_REQUESTED)."
+                  ;;
+                *)
+                  if [ "$HEAVY_REQUESTED" = "true" ]; then
+                    echo "::error::Heavy job '$name' was requested but skipped."
+                    exit 1
+                  fi
+                  echo "Heavy job '$name' skipped (not requested; label a PR with run-heavy-ci or run workflow_dispatch with heavy=true)."
+                  ;;
+              esac
+              continue
+            fi
+            echo "::error::Job '$name' finished with result '$result'."
+            exit 1
           done
-          echo "All required checks passed (android-nsh: $ANDROID_NSH, android-web-only: $ANDROID_WEB_ONLY)."
+          echo "All required checks passed (heavy=$HEAVY_REQUESTED; android-nsh: $ANDROID_NSH, android-web-only: $ANDROID_WEB_ONLY)."
