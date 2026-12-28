@@ -2,11 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks/use-external-connection";
-import {
-  getDesktopNotificationsEnabled,
-  isNotificationExcerptAllowed,
-} from "@/hooks/use-reply-notifications";
 import { useOpenThread } from "@/lib/channels/open-thread";
+import { dispatchSystemNotification } from "@/lib/notifications/dispatch";
+import { isNotificationExcerptAllowed } from "@/lib/notifications/preferences";
 import { scheduleEvents, scheduleKeys } from "@/lib/schedules";
 import { sanitizeNotificationExcerpt } from "../../../../shared/notifications";
 import type { ScheduleEvent } from "../../../../shared/schedules";
@@ -100,36 +98,25 @@ export function ScheduleNotifier() {
               },
               10_000,
             );
-            try {
-              if (
-                document.visibilityState === "hidden" &&
-                getDesktopNotificationsEnabled() &&
-                typeof Notification !== "undefined" &&
-                Notification.permission === "granted"
-              ) {
-                const body = formatScheduleSystemNotificationBody(
-                  event,
-                  allowExcerpt,
-                );
-                const n = new Notification(
-                  `定时任务「${cleanTitle}」已自动暂停`,
-                  {
-                    body,
-                    tag: `chisabot-schedule-autopause-${event.runId}`,
-                  },
-                );
-                n.onclick = () => {
+            if (document.visibilityState === "hidden") {
+              const body = formatScheduleSystemNotificationBody(
+                event,
+                allowExcerpt,
+              );
+              dispatchSystemNotification({
+                title: `定时任务「${cleanTitle}」已自动暂停`,
+                body,
+                tag: `chisabot-schedule-autopause-${event.runId}`,
+                onClick: (notice) => {
                   try {
                     window.focus();
                   } catch {
                     // 忽略无焦点权限环境
                   }
                   void openThread(event.agentId, event.threadId);
-                  n.close?.();
-                };
-              }
-            } catch {
-              // 浏览器不让发系统通知时，页面里的提示照样在。
+                  notice.close?.();
+                },
+              });
             }
             continue;
           }
@@ -156,29 +143,21 @@ export function ScheduleNotifier() {
             "查看",
             () => void openThread(event.agentId, event.threadId),
           );
-          try {
-            if (
-              document.visibilityState === "hidden" &&
-              getDesktopNotificationsEnabled() &&
-              typeof Notification !== "undefined" &&
-              Notification.permission === "granted"
-            ) {
-              const n = new Notification(`定时任务「${cleanTitle}」`, {
-                body: formatScheduleSystemNotificationBody(event, allowExcerpt),
-                tag: `chisabot-schedule-${event.runId}`,
-              });
-              n.onclick = () => {
+          if (document.visibilityState === "hidden") {
+            dispatchSystemNotification({
+              title: `定时任务「${cleanTitle}」`,
+              body: formatScheduleSystemNotificationBody(event, allowExcerpt),
+              tag: `chisabot-schedule-${event.runId}`,
+              onClick: (notice) => {
                 try {
                   window.focus();
                 } catch {
                   // 忽略无焦点权限环境
                 }
                 void openThread(event.agentId, event.threadId);
-                n.close?.();
-              };
-            }
-          } catch {
-            // 浏览器不让发系统通知时，页面里的提示照样在。
+                notice.close?.();
+              },
+            });
           }
         }
       } catch {

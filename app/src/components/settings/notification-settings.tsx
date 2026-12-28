@@ -62,6 +62,7 @@ import {
   saveNotificationPreferencesMutationOptions,
   testPushDevice,
 } from "@/lib/notifications/api";
+import { dispatchSystemNotification } from "@/lib/notifications/dispatch";
 import { playNotificationSound } from "@/lib/notifications/sounds";
 import { pcBridge } from "@/lib/pc-bridge";
 import { usePrivacyMask } from "@/lib/privacy-mask";
@@ -503,12 +504,11 @@ export function NotificationPreferencesSection() {
         ? t("notify.testBodyMasked")
         : t("notify.testBody");
 
-    try {
-      const notice = new Notification(t("notify.testTitle"), {
-        body,
-        tag: `chisabot-test-notification-${Date.now()}`,
-      });
-      notice.onclick = () => {
+    const outcome = dispatchSystemNotification({
+      title: t("notify.testTitle"),
+      body,
+      tag: `chisabot-test-notification-${Date.now()}`,
+      onClick: (notice) => {
         try {
           window.focus();
         } catch {
@@ -518,13 +518,15 @@ export function NotificationPreferencesSection() {
           ?.focusWindow?.()
           .catch(() => undefined);
         notice.close?.();
-      };
+      },
+    });
+    if (outcome.sent) {
       setFeedback({
         tone: "ok",
         message: t("notify.testTriggered"),
       });
       toast.success(t("notify.testSent"));
-    } catch {
+    } else {
       setFeedback({
         tone: "warn",
         message: t("notify.testPopupFailed"),

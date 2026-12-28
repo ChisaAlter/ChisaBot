@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useDocumentSync } from "@/hooks";
 import type { BotAttention } from "@/lib/bot-lifecycle/queries";
 import { t } from "@/lib/i18n";
+import { dispatchSystemNotification } from "@/lib/notifications/dispatch";
 
 /** Questions, approvals and stalled hand-offs: the things only the person can move forward. */
 export function needsInput(bot: BotAttention): number {
@@ -34,29 +35,15 @@ export function useAttentionNotifications(bots: BotAttention[] | undefined) {
     seen.current = new Map(currentBots.map((bot) => [bot.agentId, needsInput(bot)]));
     // The first answer is the state on arrival, not news.
     if (!previous) return;
-    let permitted = false;
-    try {
-      permitted =
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted";
-    } catch {
-      permitted = false;
-    }
-    if (!permitted) return;
     for (const bot of currentBots) {
       const now = needsInput(bot);
       if (bot.notify === "none" || now <= (previous.get(bot.agentId) ?? 0))
         continue;
-      try {
-        new Notification(
-          t("botProfile.attention.notificationTitle", { name: bot.name }),
-          {
-          body: attentionSummary(bot),
-          tag: `chisabot-attention-${bot.agentId}`,
-        });
-      } catch {
-        // A browser that refuses the constructor still has the badge.
-      }
+      dispatchSystemNotification({
+        title: t("botProfile.attention.notificationTitle", { name: bot.name }),
+        body: attentionSummary(bot),
+        tag: `chisabot-attention-${bot.agentId}`,
+      });
     }
   });
 }
