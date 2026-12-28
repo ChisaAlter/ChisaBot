@@ -15,11 +15,7 @@
 
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import {
-  expandIpv6,
-  isBlockedAddress,
-  v4FromGroups,
-} from "../../../shared/net/ssrf";
+import { embeddedIpv4, isBlockedAddress } from "../../../shared/net/ssrf";
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -61,14 +57,6 @@ export function isNeverAllowedHostname(hostname: string): boolean {
   return NEVER_ALLOWED_HOSTNAMES.has(canonicalHostname(hostname.toLowerCase()));
 }
 
-/** Hostnames inside the deployment. Reachable only when a deployment opts in. */
-const INTERNAL_HOSTNAMES = new Set([
-  "localhost",
-  "127.0.0.1",
-  "0.0.0.0",
-  "::1",
-]);
-
 /**
  * Any name under `.localhost`.
  *
@@ -102,85 +90,7 @@ function canonicalHostname(hostname: string): string {
 
   if (!name.startsWith("[") || !name.endsWith("]")) return name;
   const inner = name.slice(1, -1);
-
-  const groups = expandIpv6(inner);
-  if (!groups) return inner;
-  return embeddedIpv4(groups) ?? inner;
-}
-
-/**
- * The IPv4 address an IPv6 one is carrying, if it is carrying one.
- *
- * Three prefixes put a whole IPv4 address in the low 32 bits and all three reach it: `::ffff:0:0/96`
- * is what a dual-stack socket uses, `64:ff9b::/96` is the well-known NAT64 prefix and translates on
- * any IPv6-only network with a gateway, and `::/96` is the deprecated compatible form. Whichever way
- * it was written, the destination is the IPv4 address, so that is what the rules should see.
- *
- * `::` and `::1` also have zeros in the top 96 bits and are NOT this: their low bits are 0.0.0.0 and
- * 0.0.0.1, which are not addresses anybody routes to. Anything in 0.0.0.0/8 is therefore left alone
- * and handled as the IPv6 address it is.
- */
-function embeddedIpv4(groups: number[]): string | null {
-  const [a, b, c, d, e, f, high = 0, low = 0] = groups;
-  const zeros = a === 0 && b === 0 && c === 0 && d === 0 && e === 0;
-  const mapped = zeros && f === 0xffff;
-  const compatible = zeros && f === 0;
-  const nat64 =
-    a === 0x64 && b === 0xff9b && c === 0 && d === 0 && e === 0 && f === 0;
-
-  if (!mapped && !compatible && !nat64) return null;
-  /*
-   * Only the compatible form keeps its 0.0.0.0/8 addresses as IPv6. `::` and `::1` live there and are
-   * what `isPrivateIpv6` below recognises.
-   *
-   * The mapped and NAT64 forms are different: `[::ffff:0.0.0.0]` is what a dual-stack socket calls
-   * 0.0.0.0, and 0.0.0.0 reaches every port bound on this host. Left wrapped it matched neither the
-   * internal hostname list, which holds the bare quad form, nor `isPrivateIpv6`, which sees `ffff` in
-   * the sixth group and moves on. Verified before the change: `[::ffff:0.0.0.0]:5432` was allowed
-   * with the private-host opt-in off.
-   */
-  if (compatible && high >> 8 === 0) return null;
-
-  return v4FromGroups(high, low);
-}
-
-/**
- * The IPv6 ranges that are this deployment rather than the internet.
- *
- * Loopback, link-local (`fe80::/10`) and unique-local (`fc00::/7`, which is where cloud providers put
- * internal endpoints) are the IPv6 answers to the RFC1918 list above. The unspecified address is here
- * too: `[::]` reaches localhost the same way `0.0.0.0` does.
- */
-function isPrivateIpv6(hostname: string): boolean {
-  if (!hostname.includes(":")) return false;
-  const groups = expandIpv6(hostname);
-  if (!groups) return false;
-
-  if (groups.every((group) => group === 0)) return true; // ::
-  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) {
-    return true; // ::1
-  }
-
-  const [first] = groups as [number, ...number[]];
-  if (first >= 0xfe80 && first <= 0xfebf) return true; // fe80::/10
-  if (first >= 0xfc00 && first <= 0xfdff) return true; // fc00::/7
-  return false;
-}
-
-function isPrivateIpv4(hostname: string): boolean {
-  const parts = hostname.split(".");
-  if (parts.length !== 4) return false;
-  const octets = parts.map((part) => Number.parseInt(part, 10));
-  if (octets.some((value) => Number.isNaN(value) || value < 0 || value > 255)) {
-    return false;
-  }
-  const [a, b] = octets as [number, number, number, number];
-  if (a === 10) return true;
-  if (a === 127) return true;
-  if (a === 169 && b === 254) return true; // link-local, includes metadata
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  return false;
+  return embeddedIpv4(inner) ?? inner;
 }
 
 /**
@@ -270,11 +180,10 @@ export function checkNavigationTarget(
     return { allowed: true, url: url.toString() };
   }
 
+  // Literal IPs use the same list as resolved addresses, so the two paths cannot drift.
   if (
-    INTERNAL_HOSTNAMES.has(hostname) ||
     isLocalhostName(hostname) ||
-    isPrivateIpv4(hostname) ||
-    isPrivateIpv6(hostname)
+    (isIP(hostname) !== 0 && isBlockedAddress(hostname))
   ) {
     return {
       allowed: false,
