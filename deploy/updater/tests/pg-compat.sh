@@ -52,15 +52,15 @@ run_major() {
 }
 
 for pair in "16 pg_dump-16" "17 pg_dump-17" "18 pg_dump-18" "15 pg_dump-18"; do
-  set -- $pair
-  export MOCK_SERVER_MAJOR=$1
-  run_major "$1" >/dev/null
+  read -r major client <<< "$pair"
+  export MOCK_SERVER_MAJOR="$major"
+  run_major "$major" >/dev/null
   out=$(cat "$ROOT/dump")
   case "$out" in
-    "$2"*) ;;
-    *) echo "FAIL server $1 selected: $out (expected $2)" >&2; exit 1 ;;
+    "$client"*) ;;
+    *) echo "FAIL server $major selected: $out (expected $client)" >&2; exit 1 ;;
   esac
-  echo "PASS server-$1-selects-$2"
+  echo "PASS server-$major-selects-$client"
 done
 
 MOCK_SERVER_MAJOR=17 bash -c '. "$1"; CONTAINER=fixture; pg_require_compatible_client' _ "$UPDATER/pg-compat.sh" >/dev/null
@@ -80,7 +80,7 @@ grep -Fq 'PostgreSQL server major 19 is newer' "$ROOT/out" || { cat "$ROOT/out" 
 [ ! -s "$ROOT/dump19" ] || { echo "FAIL server 19 wrote a dump" >&2; exit 1; }
 echo "PASS server-19-dump-refused"
 
-if MOCK_SERVER_MAJOR= bash -c '. "$1"; CONTAINER=fixture; pg_require_compatible_client' _ "$UPDATER/pg-compat.sh" > "$ROOT/out" 2>&1; then
+if MOCK_SERVER_MAJOR='' bash -c '. "$1"; CONTAINER=fixture; pg_require_compatible_client' _ "$UPDATER/pg-compat.sh" > "$ROOT/out" 2>&1; then
   echo "FAIL unreadable server version accepted" >&2; exit 1
 fi
 grep -Fq 'cannot read the PostgreSQL server version' "$ROOT/out" || { cat "$ROOT/out" >&2; echo "FAIL unreadable version error" >&2; exit 1; }

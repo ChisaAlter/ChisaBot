@@ -98,6 +98,7 @@ if [[ "$LIMIT" =~ ^([1-9][0-9]?|100)$ ]]; then
     DISK_PATHS="$DISK_PATHS $m"
   done
   WORST=0 DETAILS=""
+  # shellcheck disable=SC2086  # DISK_PATHS is a space-separated list; split intentionally
   for p in $(printf '%s\n' $DISK_PATHS | sort -u); do
     [ -e "$p" ] || continue
     USED=$(df -P "$p" 2>/dev/null | awk 'END {value=$(NF-1); gsub(/%/, "", value); print value}')

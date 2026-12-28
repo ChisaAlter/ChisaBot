@@ -165,7 +165,9 @@ install_memory_guard() {
 if [ "$SCRIPTS_ONLY" = 1 ]; then
   # Called from inside update.sh (which holds update.lock). No restart: the daemon notices its new file and
   # re-execs itself once the job is finished; a changed unit only needs daemon-reload.
-  [ "$UNIT_CHANGED" = 0 ] && [ "$BACKUP_UNIT_CHANGED" = 0 ] && [ "$OBSERVER_UNIT_CHANGED" = 0 ] || systemctl daemon-reload
+  if [ "$UNIT_CHANGED" != 0 ] || [ "$BACKUP_UNIT_CHANGED" != 0 ] || [ "$OBSERVER_UNIT_CHANGED" != 0 ]; then
+    systemctl daemon-reload
+  fi
   [ ! -f "$U/config.env" ] || . "$U/config.env"
   configure_backup_timer
   configure_observer_timer

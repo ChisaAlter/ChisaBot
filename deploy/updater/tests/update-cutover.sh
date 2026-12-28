@@ -142,8 +142,11 @@ HEALTH
       cmp "$S/public/auth-web/login.css" "$U/source/deploy/public/auth-web/login.css" || fail 'did not sync login.css'
       cmp "$S/public/auth-web/brand/logo.png" "$U/source/deploy/public/auth-web/brand/logo.png" || fail 'did not sync brand asset'
       [ "$(cat "$S/public/auth-web/config.json")" = '{"keep":true}' ] || fail 'overwrote deployment auth-web file'
-      backup=$(ls -d "$U"/backups/*-job1/config/auth-web 2>/dev/null | head -n 1)
-      [ -n "$backup" ] && [ "$(cat "$backup/login.html")" = 'old login' ] || fail 'did not back up old auth-web files'
+      backup=""
+      for backup_candidate in "$U"/backups/*-job1/config/auth-web; do
+        if [ -d "$backup_candidate" ]; then backup=$backup_candidate; break; fi
+      done
+      if [ -z "$backup" ] || [ "$(cat "$backup/login.html")" != 'old login' ]; then fail 'did not back up old auth-web files'; fi
       if env -i PATH="$ROOT/bin:/usr/bin:/bin" TMPDIR="$ROOT" CHISABOT_UPDATER_HOME="$U" \
         CHISABOT_DSH_ROOT="$U/dsh" SCENARIO="$scenario" FAIL_READER=yes \
         sh "$S/rollback-to-old.sh" >> "$U/log" 2>&1; then fail 'accepted incompatible rollback reader'; fi
@@ -163,9 +166,9 @@ HEALTH
 }
 POSIX_SH=
 if command -v dash >/dev/null 2>&1; then
-  POSIX_SH=dash
+  POSIX_SH='dash'
 elif [ -z "$(sh -c 'printf %s "${BASH_VERSION:-}"' 2>/dev/null)" ]; then
-  POSIX_SH=sh
+  POSIX_SH='sh'
 fi
 
 render_rollback() {

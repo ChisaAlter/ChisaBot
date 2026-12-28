@@ -113,7 +113,7 @@ peers_on() {
         name=${line%% *}
         addr=${line#* }
         ip=${addr%%/*}
-        [ -n "$name" ] && [ -n "$ip" ] || continue
+        if [ -z "$name" ] || [ -z "$ip" ]; then continue; fi
         [ "$name" = "$APP" ] && continue
         printf '%s %s\n' "$name" "$ip"
       done
@@ -167,7 +167,7 @@ prune_stale_rules() {
       *" -j DROP")
         old_src=$(printf '%s\n' "$rline" | sed -n 's/.* -s \([0-9.]*\)\(\/32\)\{0,1\} .*/\1/p')
         old_dport=$(printf '%s\n' "$rline" | sed -n 's/.* --dport \([0-9]*\) .*/\1/p')
-        [ -n "$old_src" ] && [ "$old_dport" = "$PORT" ] || continue
+        if [ -z "$old_src" ] || [ "$old_dport" != "$PORT" ]; then continue; fi
         if ! printf '%s\n' "$keep_drops" | grep -Fxq "$old_src $old_dst"; then
           rule_del -s "$old_src" -d "$old_dst" -p tcp --dport "$PORT" -m comment --comment "$COMMENT" -j DROP
           ok "pruned stale DROP $old_src -> $old_dst:$PORT"

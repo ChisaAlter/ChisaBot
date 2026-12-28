@@ -15,7 +15,7 @@ JOB=""
 RESULT=failed
 DSH_ADMISSION_HELD=0
 SWAP_PHASE=preparing
-# shellcheck disable=SC2329  # Invoked indirectly via trap EXIT
+# shellcheck disable=SC2317,SC2329  # Invoked indirectly via trap EXIT; shellcheck cannot model trap after exit 0
 finish() {
   if [ "$SWAP_PHASE" = configured ]; then
     restore || echo "::error:: 旧配置恢复失败，正在运行的容器未切换"
@@ -61,14 +61,14 @@ rollback_image() {
   flock -w 60 8 || fail "拿不到 $COMPOSE_DIR/.deploy.lock"
   dsh_require_compatible_image "$PREV" || fail "上一版不兼容，未切换"
   if [ "$(image_mode)" = env ]; then
-    # shellcheck disable=SC2329  # Invoked by finish() on swap failure
+    # shellcheck disable=SC2317,SC2329  # Invoked by finish() on swap failure
     restore() { set_image "$CUR_IMAGE"; }
     SWAP_PHASE=configured
     set_image "$PREV" || fail "无法写入回滚镜像配置"
   else
     ORIGINAL="$COMPOSE_FILE.rolledback-$CUR_TAG-$(date -u +%Y%m%dT%H%M%SZ)"
     cp -p "$COMPOSE_FILE" "$ORIGINAL" || fail "保存当前 compose 失败"
-    # shellcheck disable=SC2329  # Invoked by finish() on swap failure
+    # shellcheck disable=SC2317,SC2329  # Invoked by finish() on swap failure
     restore() { cp -p "$ORIGINAL" "$COMPOSE_FILE"; }
     SWAP_PHASE=configured
     if ! cp -p "$BEFORE" "$COMPOSE_FILE" || ! grep -q "image: $PREV\$" "$COMPOSE_FILE"; then

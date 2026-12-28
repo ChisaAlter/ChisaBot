@@ -54,7 +54,7 @@ mount_source() {
   docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$2\"}}{{.Source}}{{end}}{{end}}" "$1" 2>/dev/null || true
 }
 dir_kb() {
-  [ -n "$1" ] && [ -d "$1" ] || { echo 0; return; }
+  if [ -z "$1" ] || [ ! -d "$1" ]; then echo 0; return; fi
   timeout 60 du -sk "$1" 2>/dev/null | awk '{print $1}' || echo 0
 }
 disk_preflight() {
@@ -130,7 +130,7 @@ trap 'exit 130' INT TERM
 if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_check || exit 1; fi
 if [ "$AUTH_PRESENT" = 1 ]; then
   AUTH_DATA=$(mount_source "$AUTH" /auth-data)
-  [ -n "$AUTH_DATA" ] && [ -d "$AUTH_DATA" ] || { echo 'Authentication database mount is missing' >&2; exit 1; }
+  if [ -z "$AUTH_DATA" ] || [ ! -d "$AUTH_DATA" ]; then echo 'Authentication database mount is missing' >&2; exit 1; fi
 fi
 disk_preflight || exit 1
 pg_require_compatible_client >/dev/null \
@@ -177,7 +177,7 @@ else
 fi
 for volume in workspace profiles; do
   source=$(mount_source "$CONTAINER" "/$volume")
-  [ -n "$source" ] && [ -d "$source" ] || { echo "Required $volume mount is missing" >&2; exit 1; }
+  if [ -z "$source" ] || [ ! -d "$source" ]; then echo "Required $volume mount is missing" >&2; exit 1; fi
   tar czf "$DEST/$volume-volume.tgz" -C "$source" .
 done
 if [ "$AUTH_PRESENT" = 1 ]; then

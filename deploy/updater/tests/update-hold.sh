@@ -106,7 +106,10 @@ if [ -d "$ROOT/mirror.git" ]; then
   git --git-dir="$ROOT/mirror.git" update-ref refs/heads/main "$head"
   unset GIT_ALTERNATE_OBJECT_DIRECTORIES
   CHISABOT_UPDATER_HOME="$ROOT" sh "$HERE/../request.sh" update-force > /dev/null
-  req_file=$(ls "$ROOT/spool/requests"/*.json | head -n 1)
+  req_file=""
+  for req_candidate in "$ROOT/spool/requests"/*.json; do
+    if [ -f "$req_candidate" ]; then req_file=$req_candidate; break; fi
+  done
   [ -n "$req_file" ] || { echo "FAIL update-force: no request queued" >&2; exit 1; }
   grep -q '"forceRedeploy":true' "$req_file" || { echo "FAIL update-force: missing forceRedeploy flag: $(cat "$req_file")" >&2; exit 1; }
   grep -q '"action":"update"' "$req_file" || { echo "FAIL update-force: action is not update" >&2; exit 1; }
