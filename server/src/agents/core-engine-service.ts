@@ -13,6 +13,7 @@
  * 5. 被动/主动 DSH 健康分离与环境工作区写能力 `canConfigureWorkspace` 透传。
  */
 
+import { join, resolve } from "node:path";
 import { sql as drizzleSql, eq, inArray } from "drizzle-orm";
 import {
   type BotCoreEngineStateView,
@@ -47,8 +48,11 @@ import { isInsideRoots } from "../../../shared/local-agents";
 import { asRecord } from "../../../shared/record-guards";
 import type { AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
+import { readDshMaintenanceRoot } from "../config";
+import { loadDshTargets } from "../conversations/runtime-targets";
 import type { Database } from "../db/client";
 import { agentProfiles, agents } from "../db/schema";
+import { logger } from "../lib/logger";
 import {
   type CoreSessionLedger,
   computeCoreConfigFingerprint,
@@ -64,6 +68,11 @@ import {
   evaluateCoreAdmissionError,
   resolveEffectiveCoreTarget,
 } from "./core-switching-state";
+import {
+  acquireVerifiedDshHost,
+  releaseDshSessionAndClient,
+  sendDshStop,
+} from "./dsh-session-executor";
 import type { AgentProfileStore } from "./profile-store";
 import type { AgentActor, AgentProfile } from "./profile-types";
 import {
@@ -327,6 +336,326 @@ export function assertPinnedCoreSnapshotMatchesLive(input: {
       verdict.code,
     );
   }
+}
+
+export type ProviderCoreStopBridge = {
+  stopAttempt(input: {
+    ownerUserId: string;
+    taskId: string;
+    reason?: string;
+    graceMs?: number;
+  }): Promise<{
+    confirmed: boolean;
+    unknownRemoteState: boolean;
+    status: string;
+  }>;
+  stopChildrenForParentRun?(parentRunId: string): Promise<number>;
+};
+
+const providerCoreStopBridges = new Map<string, ProviderCoreStopBridge>();
+
+/** 外部提供方运行时在进程内登记停止能力，供核心切换/DSH 切回时真正停止旧 provider 任务。 */
+export function registerProviderCoreStopBridge(
+  ownerUserId: string,
+  bridge: ProviderCoreStopBridge,
+): void {
+  providerCoreStopBridges.set(ownerUserId, bridge);
+}
+
+export function getProviderCoreStopBridge(
+  ownerUserId: string,
+): ProviderCoreStopBridge | undefined {
+  return providerCoreStopBridges.get(ownerUserId);
+}
+
+async function resolveDshTargetForOwner(ownerUserId: string): Promise<{
+  id: string;
+  ownerUserId: string;
+  connectionFile: string;
+}> {
+  const targetsFile = process.env.CHISABOT_DSH_TARGETS_FILE?.trim();
+  if (targetsFile) {
+    const targetFor = await loadDshTargets(targetsFile);
+    return targetFor(ownerUserId);
+  }
+  const root = readDshMaintenanceRoot();
+  if (!root) throw new Error("DSH runtime is not configured.");
+  const folder = Buffer.from(ownerUserId, "utf8").toString("base64url");
+  return {
+    id: `managed:${folder}`,
+    ownerUserId,
+    connectionFile: join(resolve(root), folder, "connection.json"),
+  };
+}
+
+/**
+ * 真正停止一个已退役的 DSH 会话：向 Host 发送 stop（取消在途工作）并尝试 release 归还连接。
+ * 仅把数据库行标成 invalidated 不会让 Host 里的旧会话停止干活，因此切换核心/提供方时必须调用。
+ */
+export async function stopRetiredDshSession(input: {
+  ownerUserId: string;
+  sessionId: string;
+  runId: string;
+  timeoutMs?: number;
+  acquireHost?: typeof acquireVerifiedDshHost;
+  stop?: typeof sendDshStop;
+  release?: typeof releaseDshSessionAndClient;
+}): Promise<{ stopped: boolean; released: boolean; error?: string }> {
+  const acquire = input.acquireHost ?? acquireVerifiedDshHost;
+  const stop = input.stop ?? sendDshStop;
+  const release = input.release ?? releaseDshSessionAndClient;
+  try {
+    const target = await resolveDshTargetForOwner(input.ownerUserId);
+    const host = await acquire({ target, actorId: input.ownerUserId });
+    const stopped = await stop({
+      client: host.client,
+      sessionId: input.sessionId,
+      runId: input.runId,
+      timeoutMs: input.timeoutMs,
+    });
+    const released = await release({
+      client: host.client,
+      endpoint: host.endpoint,
+      sessionId: input.sessionId,
+      runId: input.runId,
+      settled: true,
+      aborted: false,
+      releaseTimeoutMs: input.timeoutMs,
+    });
+    return { stopped, released: released.released };
+  } catch (error) {
+    return {
+      stopped: false,
+      released: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export type RetireOtherEngineSessionsInput = {
+  runInTx: <T>(fn: (tx: SqlUnsafeExecutor) => Promise<T>) => Promise<T>;
+  ownerUserId: string;
+  botId: string;
+  threadId?: string;
+  keepCanonicalTarget?: CanonicalTargetId | null;
+  keepRunId?: string | null;
+  keepDshSessionId?: string | null;
+  retiredDshSessionIds?: readonly string[];
+  localAgents?: ProviderCoreStopBridge | null;
+  stopDshSession?: (input: {
+    ownerUserId: string;
+    sessionId: string;
+    runId: string;
+    timeoutMs?: number;
+  }) => Promise<{ stopped: boolean; error?: string }>;
+  reason?: string;
+  graceMs?: number;
+  timeoutMs?: number;
+};
+
+export type RetireOtherEngineSessionsResult = {
+  stoppedProviderTasks: number;
+  stoppedDshSessions: number;
+  failed: number;
+  invalidatedSessions: number;
+};
+
+/**
+ * 切换核心/提供方时把旧会话真正停掉，而不是只在数据库里标 inactive：
+ * 1. 停止该线程/机器人下仍活跃的外部 provider core 任务（execution_role='core'）；
+ * 2. 向 DSH Host 发送 stop 停止旧 DSH 会话；
+ * 3. 最后才把其他目标的会话缓存行标成 invalidated。
+ */
+export async function retireOtherEngineSessions(
+  input: RetireOtherEngineSessionsInput,
+): Promise<RetireOtherEngineSessionsResult> {
+  const result: RetireOtherEngineSessionsResult = {
+    stoppedProviderTasks: 0,
+    stoppedDshSessions: 0,
+    failed: 0,
+    invalidatedSessions: 0,
+  };
+  const threadFilter = input.threadId ?? null;
+  const tasks = await input
+    .runInTx(async (tx) => {
+      try {
+        return await tx.unsafe<{ id: string; thread_id: string }[]>(
+          `SELECT id, thread_id FROM chisabot_local_agent_tasks
+           WHERE owner_user_id = $1 AND agent_id = $2
+             AND execution_role = 'core'
+             AND status IN ('starting','running','needs_input','stopping')
+             AND ($3::text IS NULL OR thread_id = $3)
+             AND ($4::text IS NULL OR parent_run_id <> $4)`,
+          [
+            input.ownerUserId,
+            input.botId,
+            threadFilter,
+            input.keepRunId ?? null,
+          ],
+        );
+      } catch {
+        return [];
+      }
+    })
+    .catch(() => []);
+
+  const dshSessions = await input
+    .runInTx(async (tx) => {
+      try {
+        if (input.retiredDshSessionIds !== undefined) {
+          return input.retiredDshSessionIds
+            .filter((sessionId) => sessionId !== input.keepDshSessionId)
+            .map((sessionId) => ({
+              thread_id: input.threadId ?? "",
+              session_id: sessionId,
+            }));
+        }
+        if (input.keepCanonicalTarget === "native:dsh") return [];
+        const rows = await tx.unsafe<
+          { thread_id: string; external_session_id: string | null }[]
+        >(
+          `SELECT thread_id, external_session_id FROM chisabot_thread_core_sessions
+           WHERE owner_user_id = $1 AND bot_id = $2
+             AND canonical_target = 'native:dsh'
+             AND external_session_id IS NOT NULL
+             AND status <> 'invalidated'
+             AND ($3::text IS NULL OR thread_id = $3)`,
+          [input.ownerUserId, input.botId, threadFilter],
+        );
+        return rows
+          .filter(
+            (row) =>
+              row.external_session_id &&
+              row.external_session_id !== input.keepDshSessionId,
+          )
+          .map((row) => ({
+            thread_id: row.thread_id,
+            session_id: row.external_session_id as string,
+          }));
+      } catch {
+        return [];
+      }
+    })
+    .catch(() => []);
+
+  const dshTargets: { threadId: string; sessionId: string; runId: string }[] =
+    [];
+  for (const session of dshSessions) {
+    const runId = await input
+      .runInTx(async (tx) => {
+        try {
+          const [dshRun] = await tx.unsafe<{ run_id: string }[]>(
+            `SELECT run_id FROM chisabot_dsh_runs
+             WHERE thread_id = $1 AND session_id = $2
+             ORDER BY updated_at DESC LIMIT 1`,
+            [session.thread_id, session.session_id],
+          );
+          if (dshRun?.run_id) return dshRun.run_id;
+          const [witness] = await tx.unsafe<{ run_id: string }[]>(
+            `SELECT run_id FROM chisabot_run_commit_witnesses
+             WHERE thread_id = $1 AND external_session_id = $2
+             ORDER BY committed_at DESC LIMIT 1`,
+            [session.thread_id, session.session_id],
+          );
+          return witness?.run_id ?? null;
+        } catch {
+          return null;
+        }
+      })
+      .catch(() => null);
+    if (runId) {
+      dshTargets.push({
+        threadId: session.thread_id,
+        sessionId: session.session_id,
+        runId,
+      });
+    } else {
+      result.failed += 1;
+    }
+  }
+
+  const bridge = input.localAgents ?? getProviderCoreStopBridge(input.ownerUserId);
+  for (const task of tasks) {
+    if (!bridge) {
+      result.failed += 1;
+      continue;
+    }
+    try {
+      const stopped = await bridge.stopAttempt({
+        ownerUserId: input.ownerUserId,
+        taskId: task.id,
+        reason: input.reason ?? "已切换智能体核心，旧会话已停止。",
+        ...(input.graceMs !== undefined ? { graceMs: input.graceMs } : {}),
+      });
+      if (
+        stopped.confirmed ||
+        stopped.status === "cancelled" ||
+        stopped.status === "failed" ||
+        stopped.status === "done"
+      ) {
+        result.stoppedProviderTasks += 1;
+      } else {
+        result.failed += 1;
+      }
+    } catch {
+      result.failed += 1;
+    }
+  }
+
+  const stopDsh = input.stopDshSession ?? stopRetiredDshSession;
+  for (const target of dshTargets) {
+    try {
+      const stopped = await stopDsh({
+        ownerUserId: input.ownerUserId,
+        sessionId: target.sessionId,
+        runId: target.runId,
+        ...(input.timeoutMs !== undefined
+          ? { timeoutMs: input.timeoutMs }
+          : {}),
+      });
+      if (stopped.stopped) result.stoppedDshSessions += 1;
+      else result.failed += 1;
+    } catch {
+      result.failed += 1;
+    }
+  }
+
+  if (input.keepCanonicalTarget) {
+    result.invalidatedSessions = await input
+      .runInTx(async (tx) => {
+        try {
+          const rows = await tx.unsafe<{ thread_id: string }[]>(
+            `UPDATE chisabot_thread_core_sessions
+             SET status = 'invalidated',
+                 claimed_by_run_id = NULL,
+                 claimed_by_attempt = NULL,
+                 candidate_session_id = NULL,
+                 candidate_run_id = NULL,
+                 candidate_attempt = NULL,
+                 candidate_dsh_revision = NULL,
+                 row_version = row_version + 1,
+                 updated_at = now()
+             WHERE owner_user_id = $1 AND bot_id = $2
+               AND canonical_target <> $3
+               AND status <> 'invalidated'
+               AND ($4::text IS NULL OR thread_id = $4)
+             RETURNING thread_id`,
+            [
+              input.ownerUserId,
+              input.botId,
+              input.keepCanonicalTarget,
+              threadFilter,
+            ],
+          );
+          return rows.length;
+        } catch {
+          return 0;
+        }
+      })
+      .catch(() => 0);
+  }
+
+  return result;
 }
 
 export function createAgentCoreEngineService(
@@ -655,6 +984,71 @@ export function createAgentCoreEngineService(
     };
   }
 
+  async function retireSessionsForBot(
+    actor: AgentActor,
+    agentId: string,
+    keepCanonicalTarget: CanonicalTargetId,
+    reason: string,
+  ): Promise<void> {
+    try {
+      const result = await retireOtherEngineSessions({
+        runInTx: store.runInTx,
+        ownerUserId: actor.id,
+        botId: agentId,
+        keepCanonicalTarget,
+        localAgents: getProviderCoreStopBridge(actor.id),
+        reason,
+        timeoutMs: 3_000,
+      });
+      if (result.failed > 0) {
+        logger.warn(
+          JSON.stringify({
+            type: "agent-core-retire-sessions-incomplete",
+            ownerUserId: actor.id,
+            botId: agentId,
+            ...result,
+          }),
+        );
+      }
+    } catch (error) {
+      logger.warn(
+        JSON.stringify({
+          type: "agent-core-retire-sessions-failed",
+          ownerUserId: actor.id,
+          botId: agentId,
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  }
+
+  async function retireActorBotSessions(actor: AgentActor): Promise<void> {
+    let botIds: string[] = [];
+    try {
+      const rows = await database.$client.unsafe<{ bot_id: string }[]>(
+        `SELECT DISTINCT bot_id FROM chisabot_thread_core_sessions
+         WHERE owner_user_id = $1`,
+        [actor.id],
+      );
+      botIds = rows.map((row) => row.bot_id);
+    } catch {
+      return;
+    }
+    for (const botId of botIds) {
+      try {
+        const state = await getBotCore(actor, botId);
+        await retireSessionsForBot(
+          actor,
+          botId,
+          toCanonicalTargetId(state.effectiveTarget),
+          "已切换默认智能体核心，旧会话已停止。",
+        );
+      } catch {
+        // Bot may have been deleted or be unreadable; its sessions are still invalidated lazily.
+      }
+    }
+  }
+
   async function updateGlobalSettings(
     actor: AgentActor,
     input: UpdateGlobalAgentCoreInput,
@@ -734,6 +1128,14 @@ export function createAgentCoreEngineService(
       await store.setUserDefaultCore(actor.id, null);
     } else if (personalDefaultToWrite !== undefined) {
       await store.setUserDefaultCore(actor.id, personalDefaultToWrite);
+    }
+
+    if (
+      shouldClearPersonalDefault ||
+      personalDefaultToWrite !== undefined ||
+      deploymentDefaultToWrite !== undefined
+    ) {
+      await retireActorBotSessions(actor);
     }
 
     if (auditStore) {
@@ -1052,7 +1454,14 @@ export function createAgentCoreEngineService(
       }).catch(() => {});
     }
 
-    return getBotCore(actor, agentId);
+    const state = await getBotCore(actor, agentId);
+    await retireSessionsForBot(
+      actor,
+      agentId,
+      toCanonicalTargetId(state.effectiveTarget),
+      "已切换智能体核心，旧会话已停止。",
+    );
+    return state;
   }
 
   /**

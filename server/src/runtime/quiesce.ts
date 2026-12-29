@@ -51,7 +51,18 @@ export type QuiesceResult = {
   runningTurns: number;
   waitedMs: number;
   timedOut: boolean;
+  /** 超时后已转移回持久队列的在途回合数（正常退出与崩溃恢复共用同一恢复路径）。 */
+  requeued: number;
+  /** 转移失败的在途回合数；调用方应保留排空态并重试，绝不静默丢弃。 */
+  requeueFailed: number;
 };
+
+export type QuiesceRequeueResult = {
+  requeued: number;
+  failed: number;
+};
+
+export type TurnRequeueHandler = () => Promise<void> | void;
 
 export type BeginTurnOptions = {
   /** 崩溃恢复/断点续接类回合允许在排空态继续计入 runningTurns，确保排空等待其自然结束。 */
@@ -71,7 +82,14 @@ export type QuiesceController = {
   runningTurns(): number;
   /** 是否正处于排空态。 */
   isQuiescing(): boolean;
-  /** 请求静默排空：立刻停收新回合，等待在途回合归零或超时。 */
+  /**
+   * 为某个在途回合登记持久化回队列动作。排空超时（或显式调用 `requeueInFlight`）时执行一次，
+   * 把在途工作写回与崩溃恢复相同的持久队列，重启后由既有恢复路径自动开始。
+   */
+  registerTurnRequeue(turnId: string, handler: TurnRequeueHandler): () => void;
+  /** 把所有仍在途且已登记回队列动作的回合转移回持久队列；幂等，重复调用不会重复转移。 */
+  requeueInFlight(): Promise<QuiesceRequeueResult>;
+  /** 请求静默排空：立刻停收新回合，等待在途回合归零或超时；超时则先回队列再返回。 */
   requestQuiesce(timeoutMs?: number): Promise<QuiesceResult>;
   /** 取消排空态恢复接单（供健康恢复或测试使用）。 */
   resumeAdmission(): void;
@@ -90,6 +108,9 @@ export function createQuiesceController(
   let quiescing = false;
   let quiesceRequestedAt: string | null = null;
   const drainWaiters = new Set<() => void>();
+  const activeTurnIds = new Map<string, number>();
+  const requeueHandlers = new Map<string, TurnRequeueHandler>();
+  const requeuedTurns = new Set<string>();
 
   const notifyDrainedIfIdle = (): void => {
     if (activeTurns !== 0 || drainWaiters.size === 0) return;
@@ -101,20 +122,68 @@ export function createQuiesceController(
   };
 
   const beginTurn = (
-    _turnId?: string,
+    turnId?: string,
     turnOptions?: BeginTurnOptions,
   ): (() => void) => {
     if (quiescing && !turnOptions?.allowDuringQuiesce) {
       throw new QuiescingAdmissionError();
     }
     activeTurns += 1;
+    if (turnId) {
+      activeTurnIds.set(turnId, (activeTurnIds.get(turnId) ?? 0) + 1);
+      requeuedTurns.delete(turnId);
+    }
     let released = false;
     return () => {
       if (released) return;
       released = true;
       activeTurns = Math.max(0, activeTurns - 1);
+      if (turnId) {
+        const remaining = (activeTurnIds.get(turnId) ?? 1) - 1;
+        if (remaining <= 0) {
+          activeTurnIds.delete(turnId);
+          requeueHandlers.delete(turnId);
+          requeuedTurns.delete(turnId);
+        } else {
+          activeTurnIds.set(turnId, remaining);
+        }
+      }
       notifyDrainedIfIdle();
     };
+  };
+
+  const registerTurnRequeue = (
+    turnId: string,
+    handler: TurnRequeueHandler,
+  ): (() => void) => {
+    requeueHandlers.set(turnId, handler);
+    return () => {
+      if (requeueHandlers.get(turnId) === handler) {
+        requeueHandlers.delete(turnId);
+      }
+    };
+  };
+
+  const requeueInFlight = async (): Promise<QuiesceRequeueResult> => {
+    const pending = [...activeTurnIds.keys()].filter(
+      (turnId) => requeueHandlers.has(turnId) && !requeuedTurns.has(turnId),
+    );
+    let requeued = 0;
+    let failed = 0;
+    await Promise.all(
+      pending.map(async (turnId) => {
+        const handler = requeueHandlers.get(turnId);
+        if (!handler) return;
+        try {
+          await handler();
+          requeuedTurns.add(turnId);
+          requeued += 1;
+        } catch {
+          failed += 1;
+        }
+      }),
+    );
+    return { requeued, failed };
   };
 
   const markQuiescing = (): void => {
@@ -126,6 +195,8 @@ export function createQuiesceController(
 
   return {
     beginTurn,
+    registerTurnRequeue,
+    requeueInFlight,
 
     async trackTurn<T>(
       fn: () => Promise<T> | T,
@@ -168,6 +239,8 @@ export function createQuiesceController(
           runningTurns: 0,
           waitedMs: 0,
           timedOut: false,
+          requeued: 0,
+          requeueFailed: 0,
         };
       }
 
@@ -192,6 +265,10 @@ export function createQuiesceController(
       }
 
       const drained = activeTurns === 0;
+      // 排空超时：在基础设施停止前把仍在途的工作转移回持久队列，重启后与崩溃恢复走同一条路径。
+      const requeue = drained
+        ? { requeued: 0, failed: 0 }
+        : await requeueInFlight();
       return {
         ok: drained,
         drained,
@@ -200,12 +277,15 @@ export function createQuiesceController(
         runningTurns: activeTurns,
         waitedMs: Math.max(0, nowFn() - startedAt),
         timedOut: !drained && timedOut,
+        requeued: requeue.requeued,
+        requeueFailed: requeue.failed,
       };
     },
 
     resumeAdmission() {
       quiescing = false;
       quiesceRequestedAt = null;
+      requeuedTurns.clear();
     },
 
     healthSnapshot() {
@@ -252,6 +332,17 @@ export function isQuiescing(): boolean {
 
 export function requestQuiesce(timeoutMs?: number): Promise<QuiesceResult> {
   return defaultController.requestQuiesce(timeoutMs);
+}
+
+export function registerTurnRequeue(
+  turnId: string,
+  handler: TurnRequeueHandler,
+): () => void {
+  return defaultController.registerTurnRequeue(turnId, handler);
+}
+
+export function requeueInFlight(): Promise<QuiesceRequeueResult> {
+  return defaultController.requeueInFlight();
 }
 
 function extractInternalToken(headers: Headers): string {

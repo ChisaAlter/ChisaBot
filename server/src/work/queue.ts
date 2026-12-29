@@ -153,6 +153,23 @@ export type WorkQueue = {
     reason?: string;
   }) => Promise<boolean>;
   /**
+   * Graceful shutdown hand-back: the item was in flight when its owner stopped, not failed.
+   * Returns it to the queue immediately without spending an attempt, so a restart claims it once
+   * through the same path a crashed owner's expired lease takes.
+   */
+  requeue: (input: {
+    kind: string;
+    key: string;
+    owner: string;
+    reason?: string;
+  }) => Promise<boolean>;
+  /** Requeue every item still claimed by `owner` (optionally one kind). Idempotent. */
+  requeueOwned: (input: {
+    owner: string;
+    kind?: string;
+    reason?: string;
+  }) => Promise<number>;
+  /**
    * Drop what is done with, older than the retention window. Returns how many went.
    *
    * Both kinds of done: finished, and given up on. An item at its attempt cap is not finished and was
@@ -385,6 +402,46 @@ export function createWorkQueue(database: Database): WorkQueue {
         .where(ours(kind, key, owner))
         .returning({ key: workItems.key });
       return Boolean(released);
+    },
+
+    async requeue({ kind, key, owner, reason }) {
+      // Graceful stop is not a failed attempt: give the attempt back so repeated deploys cannot
+      // exhaust an item's retry budget, and make it due now for the restarted owner to claim once.
+      const [requeued] = await database
+        .update(workItems)
+        .set({
+          claimedBy: null,
+          leaseUntil: null,
+          runAt: sql`now()`,
+          attempts: sql`greatest(${workItems.attempts} - 1, 0)`,
+          updatedAt: sql`now()`,
+          ...(reason === undefined ? {} : { lastError: reason }),
+        })
+        .where(ours(kind, key, owner))
+        .returning({ key: workItems.key });
+      return Boolean(requeued);
+    },
+
+    async requeueOwned({ owner, kind, reason }) {
+      const requeued = await database
+        .update(workItems)
+        .set({
+          claimedBy: null,
+          leaseUntil: null,
+          runAt: sql`now()`,
+          attempts: sql`greatest(${workItems.attempts} - 1, 0)`,
+          updatedAt: sql`now()`,
+          ...(reason === undefined ? {} : { lastError: reason }),
+        })
+        .where(
+          and(
+            eq(workItems.claimedBy, owner),
+            isNull(workItems.finishedAt),
+            ...(kind === undefined ? [] : [eq(workItems.kind, kind)]),
+          ),
+        )
+        .returning({ key: workItems.key });
+      return requeued.length;
     },
 
     async purge({

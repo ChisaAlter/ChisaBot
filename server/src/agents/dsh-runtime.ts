@@ -94,6 +94,10 @@ import {
 import type { AdaptiveRouter } from "./adaptive-router";
 import type { RunAssertion } from "./callback-token";
 import {
+  getProviderCoreStopBridge,
+  retireOtherEngineSessions,
+} from "./core-engine-service";
+import {
   type CoreSessionLedger,
   computeCoreConfigFingerprint,
 } from "./core-session-ledger";
@@ -614,6 +618,26 @@ export class DshRuntimeAgent
             })
           );
         };
+        let retiredDshSessionIds: string[] = [];
+        if (coreStore && !reusedRun && typeof coreStore.runInTx === "function") {
+          retiredDshSessionIds = await coreStore
+            .runInTx(async (tx) => {
+              const rows = await tx.unsafe<
+                { external_session_id: string | null }[]
+              >(
+                `SELECT external_session_id FROM chisabot_thread_core_sessions
+                 WHERE thread_id = $1 AND owner_user_id = $2 AND bot_id = $3
+                   AND canonical_target = 'native:dsh'
+                   AND external_session_id IS NOT NULL
+                   AND status <> 'invalidated'`,
+                [input.threadId, scope.actorId, scope.botId],
+              );
+              return rows
+                .map((row) => row.external_session_id)
+                .filter((id): id is string => Boolean(id));
+            })
+            .catch(() => []);
+        }
         if (coreLedger && !reusedRun) {
           const priorCanonical = priorCanonicalMessages(input.messages);
           ledgerConfigFingerprint = resolveLedgerFingerprint();
@@ -775,6 +799,24 @@ export class DshRuntimeAgent
         });
         activeDshRevision = binding.revision;
         active.sessionId = binding.sessionId;
+        if (coreStore && !reusedRun && typeof coreStore.runInTx === "function") {
+          // 切到新的 DSH 会话前，先停掉旧 DSH 会话与旧 provider 任务，再失效其他核心缓存。
+          await retireOtherEngineSessions({
+            runInTx: coreStore.runInTx,
+            ownerUserId: scope.actorId,
+            botId: scope.botId,
+            threadId: input.threadId,
+            keepCanonicalTarget: "native:dsh",
+            keepRunId: input.runId,
+            keepDshSessionId: binding.sessionId,
+            retiredDshSessionIds: retiredDshSessionIds.filter(
+              (sessionId) => sessionId !== binding.sessionId,
+            ),
+            localAgents: getProviderCoreStopBridge(scope.actorId),
+            reason: "已切换到新的 DSH 会话，旧会话已停止。",
+            timeoutMs: 3_000,
+          }).catch(() => {});
+        }
         await coreStore
           ?.transitionRunState({
             runId: input.runId,

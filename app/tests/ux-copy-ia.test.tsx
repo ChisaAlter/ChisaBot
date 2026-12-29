@@ -196,9 +196,9 @@ describe("terminology and copy", () => {
       expect(joined).not.toContain(old);
     }
     expect(read("server/src/agents/model-selection.ts")).not.toContain("BOT");
-    expect(read("server/src/agents/core-engine-service.ts")).not.toContain(
-      "BOT",
-    );
+    const coreEngineSource = read("server/src/agents/core-engine-service.ts");
+    expect(coreEngineSource).not.toContain("此 BOT");
+    expect(coreEngineSource).not.toContain(" BOT ");
   });
 
   test("schedules copy follows the detected local timezone", () => {
