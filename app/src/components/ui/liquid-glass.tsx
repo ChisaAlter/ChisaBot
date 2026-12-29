@@ -630,6 +630,55 @@ type SlidePhase = "idle" | "dragging" | "busy" | "confirmed";
 const THUMB_BASE_WIDTH = 42;
 const TRACK_PADDING_X = 6;
 
+/** 解析计算样式里的 translateX（px）；无法解析时返回 null。 */
+export function parseTranslateX(
+  transform: string | null | undefined,
+): number | null {
+  if (!transform || transform === "none") return null;
+  const trimmed = transform.trim();
+  const matrix3d = /^matrix3d\((.+)\)$/.exec(trimmed);
+  if (matrix3d?.[1]) {
+    const parts = matrix3d[1]
+      .split(",")
+      .map((part) => Number.parseFloat(part));
+    if (parts.length >= 16 && parts.every((n) => Number.isFinite(n))) {
+      return parts[12] ?? null;
+    }
+    return null;
+  }
+  const matrix = /^matrix\((.+)\)$/.exec(trimmed);
+  if (matrix?.[1]) {
+    const parts = matrix[1]
+      .split(",")
+      .map((part) => Number.parseFloat(part));
+    if (parts.length >= 6 && parts.every((n) => Number.isFinite(n))) {
+      return parts[4] ?? null;
+    }
+    return null;
+  }
+  return null;
+}
+
+/** 读取滑块当前屏幕上的 translateX；过渡中途中断时从视觉位置接手，避免跳回目标值。 */
+function readThumbOffset(
+  thumb: HTMLElement | null,
+  fallback: number,
+): number {
+  if (
+    !thumb ||
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
+    return fallback;
+  }
+  try {
+    const parsed = parseTranslateX(window.getComputedStyle(thumb).transform);
+    return parsed !== null && Number.isFinite(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function GlassSlideToConfirm({
   idleLabel,
   busyLabel = "正在处理…",
@@ -706,13 +755,15 @@ export function GlassSlideToConfirm({
       if (disabled || phase === "busy" || phase === "confirmed") return;
       event.stopPropagation();
       const maxX = computeMaxX();
+      const visualX = readThumbOffset(thumbRef.current, dragRef.current.x);
       dragRef.current = {
         active: true,
-        startX: event.clientX - dragRef.current.x,
+        startX: event.clientX - visualX,
         maxX,
-        x: dragRef.current.x,
+        x: visualX,
       };
       setAnimateSpring(false);
+      setOffsetX(visualX);
       setPhase("dragging");
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
@@ -756,7 +807,8 @@ export function GlassSlideToConfirm({
         event.preventDefault();
         if (maxX <= 0) return;
         dragRef.current.maxX = maxX;
-        const nextX = Math.min(maxX, dragRef.current.x + step);
+        const visualX = readThumbOffset(thumbRef.current, dragRef.current.x);
+        const nextX = Math.min(maxX, visualX + step);
         dragRef.current.x = nextX;
         setAnimateSpring(true);
         setOffsetX(nextX);
@@ -766,7 +818,8 @@ export function GlassSlideToConfirm({
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         dragRef.current.maxX = maxX;
-        const nextX = Math.max(0, dragRef.current.x - step);
+        const visualX = readThumbOffset(thumbRef.current, dragRef.current.x);
+        const nextX = Math.max(0, visualX - step);
         dragRef.current.x = nextX;
         setAnimateSpring(true);
         setOffsetX(nextX);

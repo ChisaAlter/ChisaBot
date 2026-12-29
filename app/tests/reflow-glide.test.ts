@@ -1,9 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   createReflowGlideController,
+  REFLOW_GLIDE_EPSILON_PX,
   REFLOW_GLIDE_MAX_OFFSET_PX,
   REFLOW_GLIDE_TAU_MS,
+  REFLOW_GLIDE_VELOCITY_EPSILON_PX_PER_MS,
+  reflowGlideSettled,
+  stepReflowGlide,
 } from "@/components/panels/panel-rail";
+
+function parseTranslateY(transform: string): number {
+  const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(transform);
+  return match ? Number(match[1]) : 0;
+}
 
 type FakeCell = {
   el: HTMLElement;
@@ -224,5 +233,74 @@ describe("transcript reflow glide controller", () => {
     expect(controller.onViewportMeasure(viewport, 740, 16)).toBe(0);
     expect(cells[0]?.el.style.transform).toBe("");
     expect(raf.pending()).toBe(0);
+  });
+
+  test("stepReflowGlide reduces to exponential decay from rest and preserves velocity on retarget", () => {
+    const fresh = stepReflowGlide(
+      { offset: -40, velocity: 40 / REFLOW_GLIDE_TAU_MS },
+      REFLOW_GLIDE_TAU_MS,
+    );
+    expect(fresh.offset).toBeCloseTo(-40 / Math.E, 6);
+    expect(fresh.velocity).toBeCloseTo(
+      40 / REFLOW_GLIDE_TAU_MS / Math.E,
+      6,
+    );
+
+    // Retargeted mid-flight with a positive offset but still-positive velocity:
+    // it keeps moving in the old direction before decaying back.
+    const retargeted = stepReflowGlide({ offset: 5.3, velocity: 0.173 }, 10);
+    expect(retargeted.offset).toBeGreaterThan(5.3);
+    expect(retargeted.velocity).toBeGreaterThan(0);
+  });
+
+  test("reflowGlideSettled waits for velocity, not just the first zero crossing", () => {
+    expect(reflowGlideSettled({ offset: 0, velocity: 0.5 })).toBe(false);
+    expect(
+      reflowGlideSettled({
+        offset: 0.1,
+        velocity: REFLOW_GLIDE_VELOCITY_EPSILON_PX_PER_MS * 0.5,
+      }),
+    ).toBe(true);
+    expect(
+      reflowGlideSettled({ offset: REFLOW_GLIDE_EPSILON_PX * 0.5, velocity: 0 }),
+    ).toBe(true);
+  });
+
+  test("mid-glide width retarget keeps visual position continuous and preserves velocity", () => {
+    const raf = createManualRaf();
+    const { viewport, cells } = createFakeViewport([100]);
+    const controller = createReflowGlideController({
+      reducedMotion: () => false,
+      isFollowGliding: () => false,
+      dpr: () => 1,
+      requestFrame: raf.requestFrame,
+      cancelFrame: raf.cancelFrame,
+    });
+    const cell = cells[0];
+    if (!cell) return;
+
+    controller.onViewportMeasure(viewport, 900, 0);
+    cell.top = 140;
+    expect(controller.onViewportMeasure(viewport, 720, 0)).toBe(1);
+    expect(cell.el.style.transform).toBe("translateY(-40px)");
+
+    raf.flush(REFLOW_GLIDE_TAU_MS);
+    expect(cell.el.style.transform).toBe("translateY(-15px)");
+    const beforeTop = cell.top + parseTranslateY(cell.el.style.transform);
+
+    // Width changes again mid-glide while layout moves up 20px.
+    cell.top = 120;
+    expect(
+      controller.onViewportMeasure(viewport, 760, REFLOW_GLIDE_TAU_MS),
+    ).toBe(1);
+    const retargetOffset = parseTranslateY(cell.el.style.transform);
+    const afterTop = cell.top + retargetOffset;
+    expect(Math.abs(afterTop - beforeTop)).toBeLessThanOrEqual(1.5);
+    expect(retargetOffset).toBeGreaterThan(0);
+
+    // Preserved positive velocity keeps pushing the offset up before it decays.
+    raf.flush(REFLOW_GLIDE_TAU_MS + 10);
+    const nextOffset = parseTranslateY(cell.el.style.transform);
+    expect(nextOffset).toBeGreaterThan(retargetOffset);
   });
 });

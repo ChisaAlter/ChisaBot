@@ -118,7 +118,52 @@ export const REFLOW_GLIDE_TAU_MS = 85;
 export const REFLOW_GLIDE_MAX_OFFSET_PX = 160;
 /** Sub-pixel threshold (px) below which reflow glide clears inline transforms. */
 export const REFLOW_GLIDE_EPSILON_PX = 0.25;
+/** Velocity threshold (px/ms) paired with the position threshold for true settle. */
+export const REFLOW_GLIDE_VELOCITY_EPSILON_PX_PER_MS =
+  REFLOW_GLIDE_EPSILON_PX / REFLOW_GLIDE_TAU_MS;
 const REFLOW_GLIDE_MAX_TARGETS = 64;
+
+export type ReflowGlideState = {
+  /** Current translateY offset (px). */
+  offset: number;
+  /** Current velocity (px/ms). */
+  velocity: number;
+};
+
+/**
+ * Advances a velocity-preserving exponential decay by `dtMs`:
+ * `x(t) = (x0 + (v0 + x0/τ)·t)·e^(-t/τ)` with `t = dt/τ`.
+ * When `v0 = -x0/τ` (a fresh glide from rest) this reduces exactly to the
+ * original `x0·e^(-t/τ)`; when retargeted mid-flight it keeps the old velocity
+ * and decelerates before reversing instead of resetting to zero.
+ */
+export function stepReflowGlide(
+  state: ReflowGlideState,
+  dtMs: number,
+  tauMs = REFLOW_GLIDE_TAU_MS,
+): ReflowGlideState {
+  const safeTau =
+    Number.isFinite(tauMs) && tauMs > 0 ? tauMs : REFLOW_GLIDE_TAU_MS;
+  const safeDt = Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 0;
+  const x0 = Number.isFinite(state.offset) ? state.offset : 0;
+  const v0 = Number.isFinite(state.velocity) ? state.velocity : 0;
+  if (safeDt === 0) return { offset: x0, velocity: v0 };
+  const t = safeDt / safeTau;
+  const decay = Math.exp(-t);
+  const c = v0 + x0 / safeTau;
+  return {
+    offset: (x0 + c * safeDt) * decay,
+    velocity: (v0 - c * t) * decay,
+  };
+}
+
+/** True only when both position and velocity are below threshold (no cut-off at first zero crossing). */
+export function reflowGlideSettled(state: ReflowGlideState): boolean {
+  return (
+    Math.abs(state.offset) < REFLOW_GLIDE_EPSILON_PX &&
+    Math.abs(state.velocity) < REFLOW_GLIDE_VELOCITY_EPSILON_PX_PER_MS
+  );
+}
 
 /**
  * Collects top-level mounted transcript rows inside a viewport without double-selecting nested nodes.
@@ -175,7 +220,7 @@ export function createReflowGlideController(
 
   let lastWidth: number | null = null;
   let prevTops = new Map<HTMLElement, number>();
-  const offsets = new Map<HTMLElement, number>();
+  const glides = new Map<HTMLElement, ReflowGlideState>();
   let rafId: number | null = null;
   let lastTickAt: number | null = null;
 
@@ -189,10 +234,10 @@ export function createReflowGlideController(
   const clearTransforms = () => {
     stopRaf();
     lastTickAt = null;
-    for (const el of offsets.keys()) {
+    for (const el of glides.keys()) {
       if (el.style.transform) el.style.transform = "";
     }
-    offsets.clear();
+    glides.clear();
   };
 
   const snapshot = (viewport: HTMLElement, width: number) => {
@@ -201,7 +246,7 @@ export function createReflowGlideController(
     const nextTops = new Map<HTMLElement, number>();
     for (const el of targets) {
       const top = el.getBoundingClientRect().top;
-      const active = offsets.get(el) ?? 0;
+      const active = glides.get(el)?.offset ?? 0;
       nextTops.set(el, top - active);
     }
     prevTops = nextTops;
@@ -210,7 +255,7 @@ export function createReflowGlideController(
 
   const tick = (now: number) => {
     rafId = null;
-    if (offsets.size === 0) return;
+    if (glides.size === 0) return;
     if (reducedMotion()) {
       clearTransforms();
       return;
@@ -218,30 +263,29 @@ export function createReflowGlideController(
     const prevTick = lastTickAt !== null ? lastTickAt : now;
     const dtMs = Math.max(0, Math.min(100, now - prevTick));
     lastTickAt = now;
-    const decay = Math.exp(-dtMs / REFLOW_GLIDE_TAU_MS);
     const dpr = getDpr();
-    // Write-only batch: decay transforms exponentially with zero layout reads.
-    for (const [el, value] of offsets) {
+    // Write-only batch: decay transforms with zero layout reads.
+    for (const [el, state] of glides) {
       if (!el.isConnected) {
-        offsets.delete(el);
+        glides.delete(el);
         continue;
       }
-      const nextValue = value * decay;
-      if (Math.abs(nextValue) < REFLOW_GLIDE_EPSILON_PX) {
+      const next = stepReflowGlide(state, dtMs);
+      if (reflowGlideSettled(next)) {
         if (el.style.transform) el.style.transform = "";
-        offsets.delete(el);
+        glides.delete(el);
       } else {
-        offsets.set(el, nextValue);
-        el.style.transform = `translateY(${roundFollowDevicePx(nextValue, dpr)}px)`;
+        glides.set(el, next);
+        el.style.transform = `translateY(${roundFollowDevicePx(next.offset, dpr)}px)`;
       }
     }
-    if (offsets.size > 0) {
+    if (glides.size > 0) {
       rafId = reqFrame(tick);
     }
   };
 
   const scheduleRaf = () => {
-    if (rafId !== null || offsets.size === 0) return;
+    if (rafId !== null || glides.size === 0) return;
     if (
       !options.requestFrame &&
       typeof requestAnimationFrame !== "function"
@@ -273,10 +317,15 @@ export function createReflowGlideController(
     const targets = collectReflowGlideTargets(viewport);
     // Phase 1: ALL layout reads before ANY style writes.
     const nextPrevTops = new Map<HTMLElement, number>();
-    const writes: Array<{ el: HTMLElement; delta: number }> = [];
+    const writes: Array<{
+      el: HTMLElement;
+      delta: number;
+      velocity: number;
+    }> = [];
     for (const el of targets) {
       const rectTop = el.getBoundingClientRect().top;
-      const active = offsets.get(el) ?? 0;
+      const activeState = glides.get(el);
+      const active = activeState?.offset ?? 0;
       const nextLayoutTop = rectTop - active;
       const prevTop = prevTops.get(el);
       nextPrevTops.set(el, nextLayoutTop);
@@ -287,7 +336,12 @@ export function createReflowGlideController(
         Math.min(REFLOW_GLIDE_MAX_OFFSET_PX, rawDelta),
       );
       if (Math.abs(clamped) >= REFLOW_GLIDE_EPSILON_PX) {
-        writes.push({ el, delta: clamped });
+        // Keep the in-flight velocity on retarget; a fresh glide from rest keeps
+        // the existing exponential ease-out (initial velocity -clamped / tau).
+        const velocity = activeState
+          ? activeState.velocity
+          : -clamped / REFLOW_GLIDE_TAU_MS;
+        writes.push({ el, delta: clamped, velocity });
       }
     }
 
@@ -299,8 +353,8 @@ export function createReflowGlideController(
 
     // Phase 2: ALL style writes after ALL reads.
     const dpr = getDpr();
-    for (const { el, delta } of writes) {
-      offsets.set(el, delta);
+    for (const { el, delta, velocity } of writes) {
+      glides.set(el, { offset: delta, velocity });
       el.style.transform = `translateY(${roundFollowDevicePx(delta, dpr)}px)`;
     }
     lastTickAt = now;
@@ -320,7 +374,7 @@ export function createReflowGlideController(
     onViewportMeasure,
     clearTransforms,
     reset,
-    activeCount: () => offsets.size,
+    activeCount: () => glides.size,
   };
 }
 
