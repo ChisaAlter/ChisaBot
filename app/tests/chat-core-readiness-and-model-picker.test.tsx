@@ -8,7 +8,13 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { BotCoreReadinessAlert } from "@/components/agents/bot-core-selector";
 import { ModelPicker } from "@/components/agents/model-picker";
@@ -201,7 +207,15 @@ describe("ModelPicker provider_managed pill", () => {
       expect(pill.tagName).toBe("A");
       expect(pill.getAttribute("href")).toBe("/settings/agent-providers");
       expect(pill.textContent).toContain("o3-mini");
-      expect(pill.getAttribute("title")).toContain("Codex 本地核心");
+      expect(pill.getAttribute("title")).toBeNull();
+      fireEvent.pointerEnter(pill, { pointerType: "mouse" });
+      fireEvent.mouseEnter(pill);
+      fireEvent.mouseMove(pill);
+      await waitFor(() => {
+        expect(
+          document.querySelector('[data-slot="tooltip-content"]')?.textContent,
+        ).toContain("Codex 本地核心");
+      });
     } finally {
       globalThis.fetch = originalFetch;
     }

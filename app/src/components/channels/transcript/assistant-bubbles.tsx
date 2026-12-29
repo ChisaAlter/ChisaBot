@@ -1,9 +1,6 @@
 import {
   IconAlertTriangle,
-  IconArrowBackUp,
-  IconExternalLink,
   IconRefresh,
-  IconSparkles,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -169,7 +166,7 @@ export function AssistantTailBubble({
             surface="bubble"
             variant="assistant"
           >
-            <BubbleContent bubbleTier="doc" className="w-full" surface="bubble">
+            <BubbleContent bubbleTier="doc" className="w-full" surface="bare">
               {showErrorProcess && tailPendingWork ? (
                 <div className="chat-bubble-process">
                   <WorkRow
@@ -510,12 +507,64 @@ export function Stopped({
         <IconAlertTriangle className="size-4" />
       </span>
       <div className="chat-error-body min-w-0 flex-1">
-        <p className="chat-error-title">{friendly.title}</p>
-        {friendly.hint ? (
-          <p className="chat-error-hint">{friendly.hint}</p>
-        ) : null}
-        {friendly.detail ? (
-          <>
+        <div className="chat-error-line">
+          <p className="chat-error-copy">
+            <span className="chat-error-title">{friendly.title}</span>
+            {friendly.hint ? (
+              <span className="chat-error-hint">{friendly.hint}</span>
+            ) : null}
+          </p>
+          {primaryAction ? (
+            <div className="chat-error-actions">
+              {primaryAction === "settings" && allowedSettingsLink ? (
+                <Button
+                  data-model-setup={
+                    allowedSettingsLink.to === "/admin/models" || undefined
+                  }
+                  data-testid="transcript-settings-link"
+                  render={<Link to={allowedSettingsLink.to} />}
+                  size="xs"
+                  variant="ghost"
+                >
+                  {allowedSettingsLink.label}
+                </Button>
+              ) : null}
+              {primaryAction === "switch" ? (
+                <Button
+                  data-testid="transcript-switch-model"
+                  onClick={tryOpenActiveModelPicker}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  {t("bubbles.switchModel")}
+                </Button>
+              ) : null}
+              {primaryAction === "withdraw" ? (
+                <Button
+                  data-testid="transcript-withdraw"
+                  disabled={withdrawing}
+                  onClick={handleWithdraw}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  {withdrawing ? t("msg.withdrawing") : t("bubbles.withdrawThis")}
+                </Button>
+              ) : null}
+              {primaryAction === "retry" ? (
+                <Button
+                  onClick={onRetry}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  {t("common.retry")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {friendly.detail ? (
             <div className="chat-error-meta-actions">
               <button
                 aria-expanded={open}
@@ -526,62 +575,12 @@ export function Stopped({
                 {open ? t("group.collapseDetails") : t("common.details")}
               </button>
             </div>
-            <SmoothCollapse open={open} unmountOnExit>
-              <pre className="chat-error-detail">{friendly.detail}</pre>
-            </SmoothCollapse>
-          </>
-        ) : null}
-        {primaryAction ? (
-          <div className="chat-error-actions">
-            {primaryAction === "settings" && allowedSettingsLink ? (
-              <Button
-                data-model-setup={
-                  allowedSettingsLink.to === "/admin/models" || undefined
-                }
-                data-testid="transcript-settings-link"
-                render={<Link to={allowedSettingsLink.to} />}
-                size="sm"
-                variant="default"
-              >
-                <IconExternalLink
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0"
-                />
-                {allowedSettingsLink.label}
-              </Button>
-            ) : null}
-            {primaryAction === "switch" ? (
-              <Button
-                data-testid="transcript-switch-model"
-                onClick={tryOpenActiveModelPicker}
-                size="sm"
-                type="button"
-                variant="default"
-              >
-                <IconSparkles className="size-3.5 shrink-0" />
-                {t("bubbles.switchModel")}
-              </Button>
-            ) : null}
-            {primaryAction === "withdraw" ? (
-              <Button
-                data-testid="transcript-withdraw"
-                disabled={withdrawing}
-                onClick={handleWithdraw}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <IconArrowBackUp className="size-3.5 shrink-0" />
-                {withdrawing ? t("msg.withdrawing") : t("bubbles.withdrawThis")}
-              </Button>
-            ) : null}
-            {primaryAction === "retry" ? (
-              <Button onClick={onRetry} size="sm" type="button" variant="default">
-                <IconRefresh className="size-3.5 shrink-0" />
-                {t("common.retry")}
-              </Button>
-            ) : null}
-          </div>
+          ) : null}
+        </div>
+        {friendly.detail ? (
+          <SmoothCollapse open={open} unmountOnExit>
+            <pre className="chat-error-detail">{friendly.detail}</pre>
+          </SmoothCollapse>
         ) : null}
       </div>
     </div>

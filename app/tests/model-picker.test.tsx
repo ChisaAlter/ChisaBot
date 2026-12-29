@@ -25,6 +25,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
 import { saveModelSettingsMutationOptions } from "@/lib/model-settings/mutations";
@@ -122,9 +123,25 @@ async function renderWithRouter(client: QueryClient, node: ReactNode) {
   await router.load();
   return render(
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
+      <TooltipProvider delay={0}>
+        <RouterProvider router={router} />
+      </TooltipProvider>
     </QueryClientProvider>,
   );
+}
+
+async function expectPillTooltip(pill: HTMLElement, expected: string) {
+  expect(pill.getAttribute("title")).toBeNull();
+  fireEvent.pointerEnter(pill, { pointerType: "mouse" });
+  fireEvent.mouseEnter(pill);
+  fireEvent.mouseMove(pill);
+  await waitFor(() => {
+    expect(
+      document.querySelector('[data-slot="tooltip-content"]')?.textContent,
+    ).toContain(expected);
+  });
+  fireEvent.mouseLeave(pill);
+  fireEvent.pointerLeave(pill, { pointerType: "mouse" });
 }
 
 function seedAgentModel(
@@ -234,6 +251,26 @@ describe("ModelPicker", () => {
     });
   });
 
+  test("shows the full model name in the Tooltip primitive instead of a native title", async () => {
+    const client = createClient("admin");
+    seedAgentModel(client, {
+      model: "deepseek/deepseek-v4.1-flash-1214-ads-preview",
+      defaultModel: "deepseek/deepseek-v4.1-flash-1214-ads-preview",
+    });
+    client.setQueryData(modelSelectionKeys.catalog, SAMPLE_CATALOG);
+
+    const view = await renderWithRouter(
+      client,
+      <ModelPicker agentId="bot-1" />,
+    );
+    const pill = view.getByRole("combobox", { name: "模型选择" });
+    expect(pill.textContent).toContain("deepseek-v4.1-flash-1214-ads-preview");
+    await expectPillTooltip(
+      pill,
+      "当前模型 · deepseek/deepseek-v4.1-flash-1214-ads-preview",
+    );
+  });
+
   test("does not deadlock when /api/models returns 503; clicking opens alert, auto-refetches, and allows manual refresh recovery", async () => {
     const client = createClient("admin");
     let currentState: AgentModelState = seedAgentModel(client);
@@ -296,8 +333,11 @@ describe("ModelPicker", () => {
       }) as HTMLButtonElement;
       expect(pill.className).toContain("model-pill-warn");
       expect(pill.disabled).toBe(false);
-      expect(pill.title).toContain("模型列表暂时无法获取");
     });
+    await expectPillTooltip(
+      view.getByRole("combobox", { name: "模型选择" }),
+      "模型列表暂时无法获取",
+    );
 
     const hitsBeforeClick = catalogHits;
     const pill = view.getByRole("combobox", { name: "模型选择" });
@@ -478,7 +518,7 @@ describe("ModelPicker", () => {
       name: "模型选择",
     }) as HTMLButtonElement;
     expect(pill.disabled).toBe(false);
-    expect(pill.title).toContain("只有此机器人的拥有者或管理员可以更改模型");
+    await expectPillTooltip(pill, "只有此机器人的拥有者或管理员可以更改模型");
 
     fireEvent.click(pill);
     await waitFor(() => {

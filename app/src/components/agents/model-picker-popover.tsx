@@ -20,6 +20,11 @@ import { AsyncContent, Button } from "@/components/ui/button";
 import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import { toast } from "@/components/ui/toast";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   getThreadReasoningEffortOption,
   setThreadReasoningOverride,
   syncThreadReasoningAccount,
@@ -281,21 +286,29 @@ export function ModelPickerPopover({
       open={open}
       value={selected}
     >
-      <ComboboxPrimitive.Trigger
-        aria-label={t("modelPicker.aria")}
-        className={pillClassName}
-        title={pillTitle}
-        type="button"
-      >
-        <ModelPillContent
-          badHealth={healthOf(effectiveProvider, catalogData) === "bad"}
-          effectiveName={effectiveName}
-          effectiveProvider={effectiveProvider}
-          modelMissing={modelMissing}
-          reasoningEffort={activeReasoningEffort}
-          saving={saving}
-        />
-      </ComboboxPrimitive.Trigger>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ComboboxPrimitive.Trigger
+              aria-label={t("modelPicker.aria")}
+              className={pillClassName}
+              type="button"
+            />
+          }
+        >
+          <ModelPillContent
+            badHealth={healthOf(effectiveProvider, catalogData) === "bad"}
+            effectiveName={effectiveName}
+            effectiveProvider={effectiveProvider}
+            modelMissing={modelMissing}
+            reasoningEffort={activeReasoningEffort}
+            saving={saving}
+          />
+        </TooltipTrigger>
+        <TooltipContent className="whitespace-pre-wrap break-words">
+          {pillTitle}
+        </TooltipContent>
+      </Tooltip>
       <ComboboxPrimitive.Portal>
         <ComboboxPrimitive.Positioner
           align="end"

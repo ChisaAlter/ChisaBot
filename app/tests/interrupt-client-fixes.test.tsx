@@ -283,7 +283,7 @@ describe("F1 · QueueDock failed/paused item actions", () => {
       h(Providers, null, h(mod.QueueDock, { threadId: "t-paused" })),
     );
     expect(view.getByTestId("queue-dock-held-banner").textContent).toContain(
-      "队列已暂停，等待继续发送",
+      "已暂停自动回复 · 队列 2 条",
     );
     fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(view.queryByTestId("queue-dock-edit-p-1")).toBeNull();

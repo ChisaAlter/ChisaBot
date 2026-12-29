@@ -86,44 +86,52 @@ function PillFallbackButton({
 }) {
   const t = useT();
   return (
-    <button
-      aria-expanded={false}
-      aria-haspopup="listbox"
-      aria-label={t("modelPicker.aria")}
-      className={className}
-      disabled={disabled}
-      onClick={onOpen}
-      onFocus={() => LazyModelPickerPopover.preload()}
-      onKeyDown={(event) => {
-        if (
-          disabled ||
-          !onOpen ||
-          event.altKey ||
-          event.ctrlKey ||
-          event.metaKey ||
-          event.shiftKey
-        ) {
-          return;
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            aria-expanded={false}
+            aria-haspopup="listbox"
+            aria-label={t("modelPicker.aria")}
+            className={className}
+            disabled={disabled}
+            onClick={onOpen}
+            onFocus={() => LazyModelPickerPopover.preload()}
+            onKeyDown={(event) => {
+              if (
+                disabled ||
+                !onOpen ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey
+              ) {
+                return;
+              }
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                onOpen();
+              }
+            }}
+            onPointerEnter={() => LazyModelPickerPopover.preload()}
+            role="combobox"
+            type="button"
+          />
         }
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
-      onPointerEnter={() => LazyModelPickerPopover.preload()}
-      role="combobox"
-      title={title}
-      type="button"
-    >
-      <ModelPillContent
-        badHealth={badHealth}
-        effectiveName={effectiveName}
-        effectiveProvider={effectiveProvider}
-        modelMissing={modelMissing}
-        reasoningEffort={reasoningEffort}
-        saving={saving}
-      />
-    </button>
+      >
+        <ModelPillContent
+          badHealth={badHealth}
+          effectiveName={effectiveName}
+          effectiveProvider={effectiveProvider}
+          modelMissing={modelMissing}
+          reasoningEffort={reasoningEffort}
+          saving={saving}
+        />
+      </TooltipTrigger>
+      <TooltipContent className="whitespace-pre-wrap break-words">
+        {title}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -305,7 +313,6 @@ function ModelPickerImpl({
               aria-label={tooltipText}
               className="model-pill model-pill-static"
               data-testid="model-picker-provider-managed"
-              title={tooltipText}
               to="/settings/agent-providers"
             />
           }

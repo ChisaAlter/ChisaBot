@@ -1420,6 +1420,8 @@ export const en: MessageDictionary = {
   "find.matchesHeader": "Find in conversation · Matching messages",
   "find.message": "Message",
   "find.history": "History",
+  "queue.hold.pausedStatus": "Auto-replies paused",
+  "queue.hold.pausedCount": "{count} queued",
   "queue.hold.userStop": "Current reply stopped; queue paused",
   "queue.hold.runError": "Previous turn did not finish; queue paused",
   "queue.hold.serverRestart":

@@ -403,12 +403,14 @@ function GroupFailedReply({ reason }: { reason: string }) {
         <IconAlertTriangle className="size-4" />
       </span>
       <div className="chat-error-body min-w-0 flex-1">
-        <p className="chat-error-title">{friendly.title}</p>
-        {friendly.hint ? (
-          <p className="chat-error-hint">{friendly.hint}</p>
-        ) : null}
-        {friendly.detail ? (
-          <>
+        <div className="chat-error-line">
+          <p className="chat-error-copy">
+            <span className="chat-error-title">{friendly.title}</span>
+            {friendly.hint ? (
+              <span className="chat-error-hint">{friendly.hint}</span>
+            ) : null}
+          </p>
+          {friendly.detail ? (
             <div className="chat-error-meta-actions">
               <button
                 aria-expanded={open}
@@ -419,10 +421,12 @@ function GroupFailedReply({ reason }: { reason: string }) {
                 {open ? t("group.collapseDetails") : t("group.viewDetails")}
               </button>
             </div>
-            <SmoothCollapse open={open} unmountOnExit>
-              <pre className="chat-error-detail">{friendly.detail}</pre>
-            </SmoothCollapse>
-          </>
+          ) : null}
+        </div>
+        {friendly.detail ? (
+          <SmoothCollapse open={open} unmountOnExit>
+            <pre className="chat-error-detail">{friendly.detail}</pre>
+          </SmoothCollapse>
         ) : null}
       </div>
     </div>

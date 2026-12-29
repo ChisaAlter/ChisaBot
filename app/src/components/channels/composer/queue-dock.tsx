@@ -34,10 +34,7 @@ import {
 } from "@/lib/conversations/thread-inbox";
 import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import {
-  type QueueHoldReason,
-  queueWaitCause,
-} from "../../../../../shared/interaction-protocol";
+import type { QueueHoldReason } from "../../../../../shared/interaction-protocol";
 
 export type QueueDockProps = {
   threadId?: string | null;
@@ -178,16 +175,6 @@ function QueueDockImpl({
     [dockItems],
   );
   const hasHeld = heldItems.length > 0;
-  const primaryHeld = heldItems.find((item) => item.holdReason) ?? heldItems[0];
-  const primaryHoldReason = primaryHeld?.holdReason;
-  // D8：展示口径与 shared queueWaitCause 对齐——同一规则、同一键，服务端 waitCause 字段同源。
-  const primaryWaitCause = primaryHeld
-    ? queueWaitCause({
-        status: primaryHeld.status,
-        holdReason: primaryHeld.holdReason,
-        deliveryMode: primaryHeld.deliveryMode,
-      })
-    : null;
 
   // 若用户在编辑期间该条已被服务端认领出队，把未保存修改退回输入框，避免丢字。
   useEffect(() => {
@@ -426,9 +413,7 @@ function QueueDockImpl({
   const expanded = !collapsed || interactionLocked;
   const hasFailed = dockItems.some((item) => item.status === "failed");
   const summaryText = hasHeld
-    ? primaryWaitCause
-      ? queueWaitCauseLabel(primaryWaitCause)
-      : holdReasonLabel(primaryHoldReason)
+    ? `${t("queue.hold.pausedStatus")} · ${t("queue.hold.pausedCount", { count: dockItems.length })}`
     : hasFailed
       ? t("queue.failedHint")
       : dockItems.length === 1

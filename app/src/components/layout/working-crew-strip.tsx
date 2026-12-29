@@ -449,7 +449,9 @@ function CompactIslandContent({
       {primaryRow}
       <div className="dyn-status-row">
         {renderCompactStatusIcon(islandState)}
-        <span className="dyn-activity working-crew-mood">{compactLine}</span>
+        {islandState === "error" ? null : (
+          <span className="dyn-activity working-crew-mood">{compactLine}</span>
+        )}
         {extraCount > 0 ? (
           <span
             className="lg-badge dyn-multi-count"
@@ -898,7 +900,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
 
   const edgeMode =
     islandState === "error"
-      ? "danger"
+      ? "none"
       : islandState === "attention" || (isBusyState && pendingCount > 0)
         ? "warn"
         : islandState === "done"
@@ -1408,7 +1410,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
 
   const heroBadgeTone =
     islandState === "error"
-      ? "danger"
+      ? ""
       : islandState === "attention" || (isBusyState && pendingCount > 0)
         ? "warn"
         : "ok";

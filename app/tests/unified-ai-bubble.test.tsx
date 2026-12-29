@@ -412,6 +412,12 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
     const errBubble = errView.getByTestId("transcript-error-bubble");
     expect(errBubble.dataset.slot).toBe("bubble");
     expect(errBubble.textContent).toContain("连接暂时中断");
+    expect(
+      errBubble
+        .querySelector('[data-slot="bubble-content"]')
+        ?.getAttribute("data-surface"),
+    ).toBe("bare");
+    expect(errView.container.querySelector(".chat-error-line")).not.toBeNull();
     expect(errView.container.querySelector(".chat-status-slot")).toBeNull();
     errView.unmount();
 
