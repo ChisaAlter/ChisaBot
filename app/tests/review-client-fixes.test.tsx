@@ -673,6 +673,7 @@ describe("HOME-397 P1-5 · QueueDock move matches server movable set", () => {
         h(mod.QueueDock, { threadId: "t-move-paused", items }),
       ),
     );
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     fireEvent.click(view.getByTestId("queue-dock-down-h-1"));
     await act(async () => {
       await Promise.resolve();
@@ -884,8 +885,8 @@ describe("HOME-395 Bug 6 · PendingQuestion busy guard and dismiss failure", () 
   });
 });
 
-describe("HOME-395 Bug 1 · paused thread sends go to the queue", () => {
-  test("queueToServer forces queue mode and keeps the row held while paused", async () => {
+describe("HOME-395 Bug 1 · paused thread sends keep smart mode instead of queueing", () => {
+  test("queueToServer keeps smart mode while paused instead of forcing queue", async () => {
     const fakeAgent = {
       agentId: "bot-1",
       messages: [] as Array<{ id: string; role: string; content: string }>,
@@ -939,7 +940,7 @@ describe("HOME-395 Bug 1 · paused thread sends go to the queue", () => {
       if (method === "POST")
         return json({
           queued: true,
-          mode: "queue",
+          mode: "smart",
           status: "queued",
           messageId: body?.id,
         });
@@ -958,10 +959,81 @@ describe("HOME-395 Bug 1 · paused thread sends go to the queue", () => {
     });
     expect(outcome).toBe("queued");
     const post = fetchLogs.find((log) => log.method === "POST");
-    expect(post?.body?.mode).toBe("queue");
+    expect(post?.body?.mode).toBe("smart");
     const item = mod.queuedFor("t-paused-send")[0];
-    expect(item?.status).toBe("held");
-    expect(item?.deliveryMode).toBe("queue");
+    expect(item?.status).toBe("queued");
+    expect(item?.deliveryMode).toBe("smart");
+  });
+
+  test("askFromComponent sends directly when paused and idle instead of queueing", async () => {
+    const fakeAgent = {
+      agentId: "bot-1",
+      messages: [] as Array<{ id: string; role: string; content: string }>,
+      isRunning: false,
+      isLiveTurnRunning: false,
+      structuralVersion: () => 0,
+      lastActivityTimestamp: () => 0,
+      watchdogStop: () => () => {},
+      isCommandAccepted: () => false,
+      subscribe: () => ({ unsubscribe: () => {} }),
+      addMessage: () => {},
+      setMessages: () => {},
+    };
+    mod.applyInboxState("t-paused-direct", {
+      running: false,
+      paused: true,
+      items: [],
+    });
+    const said: string[] = [];
+    let api: ReturnType<typeof mod.useChannelInbox> | null = null;
+    function Harness() {
+      api = mod.useChannelInbox({
+        agent: fakeAgent as never,
+        agentRef: { current: fakeAgent } as never,
+        channel: {
+          id: "ch-1",
+          name: "频道",
+          agentIds: ["bot-1"],
+          threadId: "t-paused-direct",
+          active: true,
+          lastMessageAt: null,
+        },
+        keptVisibility: { get: () => true, subscribe: () => () => {} },
+        modelQueryClient: createTestClient(),
+        noteRunProgress: { current: () => {} } as never,
+        onOpenSideChatRef: { current: undefined } as never,
+        reconcileStoredTail: async () => {},
+        runProgressAt: { current: 0 } as never,
+        sayRef: {
+          current: async (text: string) => {
+            said.push(text);
+            return "";
+          },
+        } as never,
+        sendInFlightRef: { current: false } as never,
+        setRunsInFlight: () => {},
+        setTurnsInFlight: () => {},
+        skillCommands: [],
+        stopRequestedRef: { current: false } as never,
+        turnFailure: { current: null } as never,
+        turnsInFlight: 0,
+        turnsRef: { current: 0 } as never,
+      });
+      return null;
+    }
+    responder = (_url, method) =>
+      method === "POST"
+        ? json({ queued: true, mode: "queue", status: "held", messageId: "x" })
+        : json({ running: false, paused: true, items: [] });
+    render(h(Providers, null, h(Harness)));
+    await waitFor(() => {
+      expect(api).not.toBeNull();
+    });
+    await act(async () => {
+      api?.askFromComponent("现在再看看");
+    });
+    expect(said).toEqual(["现在再看看"]);
+    expect(fetchLogs.some((log) => log.method === "POST")).toBe(false);
   });
 
   test("paused thread keeps the row held when an older server answers queued:false", async () => {
@@ -1016,6 +1088,7 @@ describe("HOME-395 Bug 2 · idle queued items stay visible and do not fake an un
         h(mod.QueueDock, { threadId: "t-idle-queued", items }),
       ),
     );
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(view.container.textContent).toContain("空闲排队");
   });
 
@@ -1247,11 +1320,11 @@ describe("HOME-397 P2 · retry, dispatch, clear_held, stopping and triage cleanu
       h(Providers, null, h(mod.QueueDock, { threadId: "t-collapse", items })),
     );
     const dock = view.getByTestId("queue-dock");
-    expect(dock.getAttribute("data-open")).toBe("true");
-    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(dock.getAttribute("data-open")).toBe("false");
     fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(dock.getAttribute("data-open")).toBe("true");
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
+    expect(dock.getAttribute("data-open")).toBe("false");
   });
 
   test("retryUnanswered skips a paused held supplement and targets the previous user turn", async () => {

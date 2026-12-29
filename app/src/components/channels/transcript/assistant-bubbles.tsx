@@ -1,8 +1,6 @@
 import {
   IconAlertTriangle,
   IconArrowBackUp,
-  IconCheck,
-  IconCopy,
   IconExternalLink,
   IconRefresh,
   IconSparkles,
@@ -12,13 +10,10 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTimelineOpen } from "@/components/chat/turn-timeline";
 import { hasVisibleWorkRow, WorkRow } from "@/components/chat/work-card";
-import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { writeClipboard } from "@/components/ui/copy-button";
 import { MessageContent, Message as MessageRow } from "@/components/ui/message";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useTimeout } from "@/hooks";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { friendlyError } from "@/lib/chat/friendly-error";
 import { tryOpenActiveModelPicker } from "@/lib/chat/quote-event";
@@ -471,18 +466,6 @@ export function Stopped({
   const friendly = friendlyError(reason);
   const [open, setOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
-  const [copied, setCopied] = useState(false);
-  useTimeout(() => setCopied(false), copied ? 1800 : null);
-  const copyDetail = useAsyncAction(
-    async () => {
-      if (!friendly.detail) return;
-      await writeClipboard(friendly.detail);
-      setCopied(true);
-    },
-    {
-      errorToast: t("bubbles.copyErrorFailed"),
-    },
-  );
   const settingsLink = friendly.settingsLink;
   const needsAdminRole = Boolean(settingsLink?.to.startsWith("/admin"));
   const { data: isAdminUser = false } = useQuery({
@@ -497,8 +480,18 @@ export function Stopped({
   const showRetry = Boolean(onRetry && friendly.retryable);
   const showSwitchModel = Boolean(friendly.suggestModelSwitch);
   const showSettingsLink = Boolean(allowedSettingsLink);
-  const showCopy = Boolean(friendly.copyable && friendly.detail);
-  const switchPrimary = !showRetry && !showSettingsLink;
+  const showWithdraw = Boolean(onWithdraw);
+  // 报错只给一个明确动作：去设置 > 重试 > 切换模型 > 撤回，避免多按钮堆叠。
+  const primaryAction: "settings" | "retry" | "switch" | "withdraw" | null =
+    showSettingsLink
+      ? "settings"
+      : showRetry
+        ? "retry"
+        : showSwitchModel
+          ? "switch"
+          : showWithdraw
+            ? "withdraw"
+            : null;
   const handleWithdraw = () => {
     if (!onWithdraw || withdrawing) return;
     const result = onWithdraw();
@@ -521,53 +514,26 @@ export function Stopped({
         {friendly.hint ? (
           <p className="chat-error-hint">{friendly.hint}</p>
         ) : null}
-        {friendly.detail || showCopy ? (
+        {friendly.detail ? (
           <>
             <div className="chat-error-meta-actions">
-              {friendly.detail ? (
-                <button
-                  aria-expanded={open}
-                  className="chat-error-toggle"
-                  onClick={() => setOpen((value) => !value)}
-                  type="button"
-                >
-                  {open ? t("group.collapseDetails") : t("common.viewDetails")}
-                </button>
-              ) : null}
-              {showCopy ? (
-                <button
-                  className={cn("chat-error-copy", copied && "is-copied")}
-                  data-copied={copied ? "true" : "false"}
-                  data-testid="transcript-copy-error"
-                  disabled={copyDetail.state === "pending"}
-                  onClick={() => void copyDetail.run()}
-                  type="button"
-                >
-                  {copied ? (
-                    <IconCheck
-                      aria-hidden="true"
-                      className="size-3.5 shrink-0"
-                    />
-                  ) : (
-                    <IconCopy
-                      aria-hidden="true"
-                      className="size-3.5 shrink-0"
-                    />
-                  )}
-                  {copied ? t("common.copied") : t("bubbles.copyErrorDetail")}
-                </button>
-              ) : null}
+              <button
+                aria-expanded={open}
+                className="chat-error-toggle"
+                onClick={() => setOpen((value) => !value)}
+                type="button"
+              >
+                {open ? t("group.collapseDetails") : t("common.details")}
+              </button>
             </div>
-            {friendly.detail ? (
-              <SmoothCollapse open={open} unmountOnExit>
-                <pre className="chat-error-detail">{friendly.detail}</pre>
-              </SmoothCollapse>
-            ) : null}
+            <SmoothCollapse open={open} unmountOnExit>
+              <pre className="chat-error-detail">{friendly.detail}</pre>
+            </SmoothCollapse>
           </>
         ) : null}
-        {allowedSettingsLink || onWithdraw || showRetry || showSwitchModel ? (
+        {primaryAction ? (
           <div className="chat-error-actions">
-            {allowedSettingsLink ? (
+            {primaryAction === "settings" && allowedSettingsLink ? (
               <Button
                 data-model-setup={
                   allowedSettingsLink.to === "/admin/models" || undefined
@@ -575,7 +541,7 @@ export function Stopped({
                 data-testid="transcript-settings-link"
                 render={<Link to={allowedSettingsLink.to} />}
                 size="sm"
-                variant={showRetry ? "outline" : "default"}
+                variant="default"
               >
                 <IconExternalLink
                   aria-hidden="true"
@@ -584,19 +550,19 @@ export function Stopped({
                 {allowedSettingsLink.label}
               </Button>
             ) : null}
-            {showSwitchModel ? (
+            {primaryAction === "switch" ? (
               <Button
                 data-testid="transcript-switch-model"
                 onClick={tryOpenActiveModelPicker}
                 size="sm"
                 type="button"
-                variant={switchPrimary ? "default" : "outline"}
+                variant="default"
               >
                 <IconSparkles className="size-3.5 shrink-0" />
                 {t("bubbles.switchModel")}
               </Button>
             ) : null}
-            {onWithdraw ? (
+            {primaryAction === "withdraw" ? (
               <Button
                 data-testid="transcript-withdraw"
                 disabled={withdrawing}
@@ -606,15 +572,11 @@ export function Stopped({
                 variant="outline"
               >
                 <IconArrowBackUp className="size-3.5 shrink-0" />
-                {withdrawing
-                  ? t("msg.withdrawing")
-                  : showRetry
-                    ? t("msg.withdraw")
-                    : t("bubbles.withdrawThis")}
+                {withdrawing ? t("msg.withdrawing") : t("bubbles.withdrawThis")}
               </Button>
             ) : null}
-            {showRetry ? (
-              <Button onClick={onRetry} size="sm" type="button">
+            {primaryAction === "retry" ? (
+              <Button onClick={onRetry} size="sm" type="button" variant="default">
                 <IconRefresh className="size-3.5 shrink-0" />
                 {t("common.retry")}
               </Button>

@@ -1089,7 +1089,7 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
   gap: 6px;
   flex-shrink: 0;
   min-width: 0;
-  max-width: 160px;
+  max-width: 240px;
   height: 28px;
   padding: 0 7px 0 4px;
   overflow: hidden;

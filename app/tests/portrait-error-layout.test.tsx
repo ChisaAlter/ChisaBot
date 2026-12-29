@@ -349,7 +349,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     expect(isFollowingInDom(hint, meta)).toBe(true);
     expect(isFollowingInDom(meta, actions)).toBe(true);
 
-    const toggleBtn = view.getByRole("button", { name: "查看详情" });
+    const toggleBtn = view.getByRole("button", { name: "详情" });
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggleBtn);
 
@@ -362,21 +362,18 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       expect(isFollowingInDom(detail, actions)).toBe(true);
     });
 
-    const switchBtn = view.getByTestId("transcript-switch-model");
-    const withdrawBtn = view.getByTestId("transcript-withdraw");
     const retryBtn = view.getByRole("button", { name: "重试" });
-    expect(actions?.contains(switchBtn)).toBe(true);
-    expect(actions?.contains(withdrawBtn)).toBe(true);
     expect(actions?.contains(retryBtn)).toBe(true);
+    expect(actions?.children.length).toBe(1);
+    expect(view.queryByTestId("transcript-switch-model")).toBeNull();
+    expect(view.queryByTestId("transcript-withdraw")).toBeNull();
 
-    fireEvent.click(switchBtn);
-    fireEvent.click(withdrawBtn);
     fireEvent.click(retryBtn);
-    expect(withdrawn).toBe(1);
+    expect(withdrawn).toBe(0);
     expect(retried).toBe(1);
   });
 
-  test("upstream 402 & 403 admin errors keep all buttons inside .chat-error-actions and support navigation and callbacks", async () => {
+  test("upstream 402 & 403 admin errors keep one primary settings action inside .chat-error-actions", async () => {
     const adminUser = {
       id: "admin-portrait-1",
       email: "admin@example.com",
@@ -386,7 +383,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       onboardingCompletedAt: "2026-12-01T00:00:00.000Z",
     };
 
-    // 403 管理员同时包含 4 个操作按钮：模型设置 + 切换模型 + 撤回 + 重试
+    // 403 管理员只保留一个主操作：模型设置
     let retried = 0;
     let withdrawn = 0;
     const admin403Client = createTestClient();
@@ -412,19 +409,13 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     expect(actions403?.parentElement).toBe(body403);
 
     const settings403 = view403.view.getByTestId("transcript-settings-link");
-    const switch403 = view403.view.getByTestId("transcript-switch-model");
-    const withdraw403 = view403.view.getByTestId("transcript-withdraw");
-    const retry403 = view403.view.getByRole("button", { name: "重试" });
-    expect(actions403?.children.length).toBe(4);
+    expect(actions403?.children.length).toBe(1);
     expect(actions403?.contains(settings403)).toBe(true);
-    expect(actions403?.contains(switch403)).toBe(true);
-    expect(actions403?.contains(withdraw403)).toBe(true);
-    expect(actions403?.contains(retry403)).toBe(true);
-
-    fireEvent.click(withdraw403);
-    fireEvent.click(retry403);
-    expect(withdrawn).toBe(1);
-    expect(retried).toBe(1);
+    expect(view403.view.queryByTestId("transcript-switch-model")).toBeNull();
+    expect(view403.view.queryByTestId("transcript-withdraw")).toBeNull();
+    expect(view403.view.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(withdrawn).toBe(0);
+    expect(retried).toBe(0);
 
     fireEvent.click(settings403);
     await waitFor(() => {
@@ -453,14 +444,12 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     expect(view402.view.getByTestId("transcript-settings-link").textContent).toContain(
       "模型设置",
     );
-    expect(view402.view.getByTestId("transcript-switch-model")).toBeTruthy();
-    expect(view402.view.getByTestId("transcript-withdraw").textContent).toContain(
-      "撤回这条消息",
-    );
+    expect(view402.view.queryByTestId("transcript-switch-model")).toBeNull();
+    expect(view402.view.queryByTestId("transcript-withdraw")).toBeNull();
     expect(view402.view.queryByRole("button", { name: "重试" })).toBeNull();
   });
 
-  test("account quota error hides retry/switch-model, stacks /settings/quota and withdraw inside .chat-error-body", async () => {
+  test("account quota error keeps only the /settings/quota action inside .chat-error-body", async () => {
     const rawReason =
       "已达到每日 Token 配额上限（100,000 / 100,000），将在 UTC 00:00 重置";
     let withdrawn = 0;
@@ -483,16 +472,15 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
 
     expect(view.queryByTestId("transcript-switch-model")).toBeNull();
     expect(view.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(view.queryByTestId("transcript-withdraw")).toBeNull();
+    expect(withdrawn).toBe(0);
 
-    fireEvent.click(view.getByRole("button", { name: "查看详情" }));
+    fireEvent.click(view.getByRole("button", { name: "详情" }));
     await waitFor(() => {
       const detail = card.querySelector<HTMLElement>(".chat-error-detail");
       expect(detail?.textContent).toContain(rawReason);
       expect(isFollowingInDom(detail, actions)).toBe(true);
     });
-
-    fireEvent.click(view.getByTestId("transcript-withdraw"));
-    expect(withdrawn).toBe(1);
 
     const quotaLink = view.getByTestId("transcript-settings-link");
     expect(quotaLink.textContent).toContain("查看配额与用量");
@@ -502,8 +490,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     });
   });
 
-  test("long unspaced error detail toggles expand/collapse cleanly and copies verbatim text", async () => {
-    const copied = installClipboardMock();
+  test("long unspaced error detail toggles expand/collapse cleanly without a copy button", async () => {
     const longUnspacedReason =
       "Error 502 Bad Gateway: https://upstream-gateway.internal.example.com/v1/responses/trace_id=9f8e7d6c5b4a32109f8e7d6c5b4a3210&payload=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -518,10 +505,11 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
 
     const card = view.getByTestId("transcript-stopped");
     const actions = card.querySelector<HTMLElement>(".chat-error-actions");
-    const toggle = view.getByRole("button", { name: "查看详情" });
+    const toggle = view.getByRole("button", { name: "详情" });
 
     expect(card.querySelector(".chat-error-detail")).toBeNull();
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(view.queryByTestId("transcript-copy-error")).toBeNull();
 
     fireEvent.click(toggle);
     await waitFor(() => {
@@ -532,18 +520,10 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       expect(isFollowingInDom(detail, actions)).toBe(true);
     });
 
-    const copyBtn = view.getByTestId("transcript-copy-error");
-    fireEvent.click(copyBtn);
-    await waitFor(() => {
-      expect(copied).toEqual([longUnspacedReason]);
-      expect(copyBtn.dataset.copied).toBe("true");
-      expect(copyBtn.textContent).toContain("已复制");
-    });
-
     fireEvent.click(toggle);
     await waitFor(() => {
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(toggle.textContent).toBe("查看详情");
+      expect(toggle.textContent).toBe("详情");
     });
   });
 
@@ -576,9 +556,9 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     expect(actions?.parentElement).toBe(body);
 
     fireEvent.click(view.getByRole("button", { name: "重试" }));
-    fireEvent.click(view.getByTestId("transcript-withdraw"));
     expect(retried).toBe(1);
-    expect(withdrawn).toBe(1);
+    expect(withdrawn).toBe(0);
+    expect(view.queryByTestId("transcript-withdraw")).toBeNull();
   });
 
   test("ChatTranscript mounting after fallback inside ComposerDock pane syncs bottom padding for tail error card", async () => {
@@ -675,7 +655,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       const stoppedCard = await view.findByTestId("transcript-stopped");
       expect(stoppedCard.textContent).toContain("请求被主模型拒绝");
       expect(view.getByRole("button", { name: "重试" })).toBeTruthy();
-      expect(view.getByTestId("transcript-switch-model")).toBeTruthy();
+      expect(view.queryByTestId("transcript-switch-model")).toBeNull();
 
       await waitFor(() => {
         expect(transcript.style.paddingBottom).toBe("calc(24px + 64px)");
@@ -685,7 +665,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       });
 
       // Expand error detail and verify bottom clearance remains intact.
-      fireEvent.click(view.getByRole("button", { name: "查看详情" }));
+      fireEvent.click(view.getByRole("button", { name: "详情" }));
       await waitFor(() => {
         expect(stoppedCard.querySelector(".chat-error-detail")).toBeTruthy();
       });

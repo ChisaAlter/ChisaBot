@@ -133,6 +133,21 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+/** 内部文件路径（如 api/chat-files/...）不是用户关心的页面标题，展示时一律过滤。 */
+function isInternalPathLabel(value: string | undefined): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  return (
+    /^\/?api\//i.test(trimmed) ||
+    /\/api\/chat-files\//i.test(trimmed) ||
+    trimmed.startsWith("/")
+  );
+}
+
+function safePageTitle(value: string | undefined): string | undefined {
+  return value && !isInternalPathLabel(value) ? value : undefined;
+}
+
 function numericTabId(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value)
     ? value
@@ -162,7 +177,7 @@ function inferStepActionText(
   const elementName = nonEmptyString(elementObj?.name);
 
   if (name === "computer_navigate" || name === "browser_navigate") {
-    const target = title || host || t("browser.page");
+    const target = safePageTitle(title) || host || t("browser.page");
     return pending
       ? t("browser.step.openPending", { target })
       : t("browser.step.openDone", { target });
@@ -272,10 +287,11 @@ export function browserStepDetails(step: BrowserStep) {
       url = undefined;
     }
   }
-  const rawTitle =
+  const rawTitle = safePageTitle(
     nonEmptyString(result.title) ??
-    nonEmptyString(result.tabTitle) ??
-    nonEmptyString(pageObj?.title);
+      nonEmptyString(result.tabTitle) ??
+      nonEmptyString(pageObj?.title),
+  );
   const failed =
     result.ok === false ||
     result.refused === true ||

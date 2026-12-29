@@ -266,7 +266,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
           compact: true,
           portrait: true,
         }),
-      ).toBe("可直接输入插话…");
+      ).toBe("正在回复，可继续输入…");
 
       expect(
         resolveComposerPlaceholder({
@@ -277,7 +277,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
           compact: true,
           portrait: false,
         }),
-      ).toBe("正在回复，可直接输入插话…（Esc 停止）");
+      ).toBe("正在回复，可继续输入…（Esc 停止）");
 
       expect(
         resolveComposerPlaceholder({
@@ -317,7 +317,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
       const { container, rerender } = render(
         <PortalPromptArea
           onChange={() => {}}
-          placeholder="可直接输入插话…"
+          placeholder="正在回复，可继续输入…"
           value={[]}
         />,
       );
@@ -326,7 +326,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
         ".prompt-area-placeholder",
       );
       expect(placeholder).not.toBeNull();
-      expect(placeholder?.textContent).toBe("可直接输入插话…");
+      expect(placeholder?.textContent).toBe("正在回复，可继续输入…");
       expect(placeholder?.className).toContain("inset-x-0");
       expect(placeholder?.className).toContain("top-0");
       expect(placeholder?.parentElement?.className).toContain("min-w-0");
@@ -334,7 +334,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
       rerender(
         <PortalPromptArea
           onChange={() => {}}
-          placeholder="可直接输入插话…"
+          placeholder="正在回复，可继续输入…"
           value={[{ type: "text", text: "你好" }]}
         />,
       );

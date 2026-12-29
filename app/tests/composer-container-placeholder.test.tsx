@@ -37,7 +37,7 @@ describe("composer busy placeholder follows container width, not viewport (F3)",
     const narrowWidth = COMPOSER_PLACEHOLDER_NARROW_PX - 100;
     const view = render(<PlaceholderProbe containerWidth={narrowWidth} />);
     const text = view.getByTestId("placeholder").textContent ?? "";
-    expect(text).toBe("可直接输入插话…");
+    expect(text).toBe("正在回复，可继续输入…");
     expect(text).not.toContain("Esc");
   });
 
@@ -54,7 +54,7 @@ describe("composer busy placeholder follows container width, not viewport (F3)",
       <PlaceholderProbe containerWidth={460} busySendMode="queue" />,
     );
     const text = view.getByTestId("placeholder").textContent ?? "";
-    expect(text).toBe("输入后加入队列…");
+    expect(text).toBe("输入后稍后发送…");
   });
 
   test("unmeasured container (width 0) keeps the wide copy, matching the old behavior", () => {

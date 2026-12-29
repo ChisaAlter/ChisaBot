@@ -17,6 +17,7 @@ import {
   channelKeys,
 } from "@/lib/channels/queries";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import { useBusySendMode } from "@/lib/chat/busy-send-mode";
 import { ConversationScopeProvider } from "@/lib/chat/conversation-scope";
 import { tryOpenActiveModelPicker } from "@/lib/chat/quote-event";
 import { noteSendWhileBusy } from "@/lib/chat/send-scroll";
@@ -1149,6 +1150,10 @@ export function ChannelChat({
     setRunError,
     turnsInFlight,
   });
+  const inboxPaused = useInboxPaused(channel.threadId);
+  const busySendMode = useBusySendMode();
+  const composerPending =
+    agentLive || (inboxPaused && busySendMode === "queue");
   const {
     activeMessages,
     directDeliveryByMessageId,
@@ -1181,7 +1186,6 @@ export function ChannelChat({
     withdrawInboxItem,
   });
   const stopAndRetryRef = useRef(false);
-  const inboxPaused = useInboxPaused(channel.threadId);
   useHotkey(
     "stop-generation",
     (event) => {
@@ -1397,7 +1401,7 @@ export function ChannelChat({
                * middle of an answer: a second turn racing the first on one thread, with a fabricated
                * result stitched over a tool call that is still executing.
                */
-              pending={agentLive || inboxPaused}
+              pending={composerPending}
               /*
                * A channel outlives its turns, so it is the screen where waiting is worth offering. A
                * correction typed mid-answer is held here, in this tab, and runs as one follow-up turn the

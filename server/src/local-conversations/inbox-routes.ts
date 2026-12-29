@@ -1445,8 +1445,12 @@ export async function handleInboxPostRoute(
       });
     }
 
-    // Paused thread: a new message is parked as a held item (never starts a run or clears pause).
+    // Paused thread: queue-mode messages stay held; smart sends while idle fall through to a
+    // fresh user turn so the client can send them directly instead of parking them in the queue.
     if (await inbox.isPaused(threadId)) {
+      if (effectiveMode !== "queue" && !runner.isActive(threadId)) {
+        return Response.json({ queued: false });
+      }
       try {
         await inbox.enqueue({
           threadId,

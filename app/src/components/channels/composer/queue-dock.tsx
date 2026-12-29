@@ -160,7 +160,6 @@ function QueueDockImpl({
   );
 
   const [collapsed, setCollapsed] = useState(true);
-  const [toggled, setToggled] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState<"resume" | "clear" | null>(null);
   const [editing, setEditing] = useState<{
@@ -192,10 +191,7 @@ function QueueDockImpl({
 
   // 若用户在编辑期间该条已被服务端认领出队，把未保存修改退回输入框，避免丢字。
   useEffect(() => {
-    if (dockItems.length === 0) {
-      if (!collapsed) setCollapsed(true);
-      if (toggled) setToggled(false);
-    }
+    if (dockItems.length === 0 && !collapsed) setCollapsed(true);
     if (!editing || busyId === editing.id) return;
     if (dockItems.some((item) => item.id === editing.id)) return;
     if (editing.text.trim() && editing.text !== editing.original) {
@@ -203,7 +199,7 @@ function QueueDockImpl({
       toast.info(t("queue.prefillSaved"));
     }
     setEditing(null);
-  }, [busyId, collapsed, dockItems, editing, toggled]);
+  }, [busyId, collapsed, dockItems, editing]);
 
   const editingId = editing?.id;
   useEffect(() => {
@@ -426,12 +422,19 @@ function QueueDockImpl({
 
   if (dockItems.length === 0) return null;
 
-  const isSingleSimple = dockItems.length === 1 && !hasHeld;
   const interactionLocked = editing !== null || busyId !== null;
-  const expanded =
-    isSingleSimple || !collapsed || interactionLocked || (hasHeld && !toggled);
-  const firstPreview =
-    dockItems[0]?.text.trim() || t("queue.attachmentMessage");
+  const expanded = !collapsed || interactionLocked;
+  const hasFailed = dockItems.some((item) => item.status === "failed");
+  const summaryText = hasHeld
+    ? primaryWaitCause
+      ? queueWaitCauseLabel(primaryWaitCause)
+      : holdReasonLabel(primaryHoldReason)
+    : hasFailed
+      ? t("queue.failedHint")
+      : dockItems.length === 1
+        ? t("queue.queuedHint")
+        : t("queue.queuedHintCount", { count: dockItems.length });
+  const toggleLabel = expanded ? t("queue.collapse") : t("queue.expand");
 
   return (
     <div
@@ -449,11 +452,7 @@ function QueueDockImpl({
         >
           <span className="queue-dock-held-info">
             <span aria-hidden="true" className="triage-dot is-warn" />
-            <span className="min-w-0 truncate">
-              {primaryWaitCause
-                ? queueWaitCauseLabel(primaryWaitCause)
-                : holdReasonLabel(primaryHoldReason)}
-            </span>
+            <span className="min-w-0 truncate">{summaryText}</span>
           </span>
           <div className="queue-dock-held-ops">
             <button
@@ -471,31 +470,34 @@ function QueueDockImpl({
               </span>
             </button>
             <button
-              className="queue-dock-pill"
-              data-testid="queue-dock-clear-held"
-              disabled={batchBusy !== null || busyId !== null}
-              onClick={() => void handleClearHeld()}
+              aria-controls={listId}
+              aria-expanded={expanded}
+              aria-label={toggleLabel}
+              className="queue-dock-icon-btn"
+              data-testid="queue-dock-toggle"
+              disabled={interactionLocked}
+              onClick={() => setCollapsed((value) => !value)}
+              title={toggleLabel}
               type="button"
             >
-              <span>
-                {batchBusy === "clear" ? t("queue.clearing") : t("queue.clear")}
-              </span>
+              <IconChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                  expanded && "rotate-180",
+                )}
+              />
             </button>
           </div>
         </div>
-      ) : null}
-
-      {!isSingleSimple ? (
+      ) : (
         <button
           aria-controls={listId}
           aria-expanded={expanded}
           className="queue-dock-head"
           data-testid="queue-dock-toggle"
           disabled={interactionLocked}
-          onClick={() => {
-            setToggled(true);
-            setCollapsed(expanded);
-          }}
+          onClick={() => setCollapsed((value) => !value)}
           type="button"
         >
           <span className="queue-dock-head-left">
@@ -503,17 +505,10 @@ function QueueDockImpl({
               aria-hidden="true"
               className="size-3.5 shrink-0 text-[var(--ink-3)]"
             />
-            <span className="queue-dock-title">
-              {t("queue.title", { count: dockItems.length })}
-            </span>
-            {!expanded ? (
-              <span className="queue-dock-brief" title={firstPreview}>
-                {firstPreview}
-              </span>
-            ) : null}
+            <span className="queue-dock-title">{summaryText}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[var(--ink-3)]">
-            <span>{expanded ? t("queue.collapse") : t("queue.expand")}</span>
+            <span>{toggleLabel}</span>
             <IconChevronDown
               aria-hidden="true"
               className={cn(
@@ -523,278 +518,290 @@ function QueueDockImpl({
             />
           </span>
         </button>
-      ) : null}
+      )}
 
       {expanded ? (
-        <ul
-          aria-label={t("queue.listAria")}
-          className="queue-dock-list m-0 list-none"
-          id={listId}
-        >
-          {dockItems.map((item, index) => {
-            const isEditing = editing?.id === item.id;
-            const isSending = item.status === "sending";
-            const isFailed = item.status === "failed";
-            const isPaused = item.status === "paused";
-            const rowDisabled =
-              isSending || busyId !== null || batchBusy !== null;
-            const displayText =
-              item.text.trim() || t("queue.attachmentMessage");
+        <>
+          <ul
+            aria-label={t("queue.listAria")}
+            className="queue-dock-list m-0 list-none"
+            id={listId}
+          >
+            {dockItems.map((item, index) => {
+              const isEditing = editing?.id === item.id;
+              const isSending = item.status === "sending";
+              const isFailed = item.status === "failed";
+              const isPaused = item.status === "paused";
+              const rowDisabled =
+                isSending || busyId !== null || batchBusy !== null;
+              const displayText =
+                item.text.trim() || t("queue.attachmentMessage");
 
-            return (
-              <li
-                className={cn(
-                  "queue-dock-row",
-                  isSending && "is-sending",
-                  isFailed && "is-failed",
-                )}
-                data-item-id={item.id}
-                data-status={item.status}
-                data-testid={`queue-dock-item-${item.id}`}
-                key={item.id}
-              >
-                {isSingleSimple ? (
-                  <IconList
-                    aria-hidden="true"
-                    className="size-3.5 shrink-0 text-[var(--ink-3)]"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="queue-dock-index tabular-nums"
-                  >
-                    {index + 1}
-                  </span>
-                )}
-
-                {isEditing ? (
-                  <input
-                    aria-label={t("queue.editAria")}
-                    className="queue-dock-edit-input"
-                    data-testid={`queue-dock-edit-input-${item.id}`}
-                    dir="auto"
-                    onChange={(event) =>
-                      setEditing((cur) =>
-                        cur ? { ...cur, text: event.target.value } : null,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === "Enter" &&
-                        !event.nativeEvent.isComposing &&
-                        event.keyCode !== 229
-                      ) {
-                        event.preventDefault();
-                        void handleEditSave();
-                      } else if (event.key === "Escape") {
-                        event.preventDefault();
-                        setEditing(null);
-                      }
-                    }}
-                    ref={editInputRef}
-                    type="text"
-                    value={editing.text}
-                  />
-                ) : (
-                  <span className="queue-dock-preview" title={displayText}>
-                    {displayText}
-                  </span>
-                )}
-
-                {isSending ? (
-                  <span className="queue-dock-status" role="status">
-                    {t("queue.sending")}
-                  </span>
-                ) : isFailed ? (
-                  <span className="queue-dock-status is-danger" role="status">
-                    {item.error || t("queue.sendFailed")}
-                  </span>
-                ) : isPaused ? (
-                  <span className="queue-dock-status" role="status">
-                    {t("queue.paused")}
-                  </span>
-                ) : item.remote ? (
-                  <span className="queue-dock-status">
-                    {t("queue.otherDevice")}
-                  </span>
-                ) : null}
-
-                <div className="queue-dock-actions">
-                  {isEditing ? (
-                    <>
-                      <button
-                        aria-label={t("queue.saveEdit")}
-                        className="queue-dock-icon-btn"
-                        data-testid={`queue-dock-save-${item.id}`}
-                        disabled={
-                          busyId !== null || editing.text.trim().length === 0
-                        }
-                        onClick={() => void handleEditSave()}
-                        title={t("queue.saveTitle")}
-                        type="button"
-                      >
-                        <IconCheck aria-hidden="true" className="size-3.5" />
-                      </button>
-                      <button
-                        aria-label={t("queue.cancelEdit")}
-                        className="queue-dock-icon-btn"
-                        data-testid={`queue-dock-cancel-edit-${item.id}`}
-                        disabled={busyId !== null}
-                        onClick={() => setEditing(null)}
-                        title={t("queue.cancelTitle")}
-                        type="button"
-                      >
-                        <IconX aria-hidden="true" className="size-3.5" />
-                      </button>
-                    </>
-                  ) : isPaused ? (
-                    <button
-                      aria-label={t("queue.removePausedAria")}
-                      className="queue-dock-icon-btn is-danger"
-                      data-testid={`queue-dock-remove-${item.id}`}
-                      disabled={rowDisabled}
-                      onClick={() => void handleRemove(item.id)}
-                      title={t("queue.remove")}
-                      type="button"
-                    >
-                      <IconTrash aria-hidden="true" className="size-3.5" />
-                    </button>
-                  ) : isFailed ? (
-                    <>
-                      <button
-                        aria-label={t("queue.retrySendAria")}
-                        className="queue-dock-pill"
-                        data-testid={`queue-dock-retry-${item.id}`}
-                        disabled={rowDisabled}
-                        onClick={() => void handleRetry(item.id)}
-                        title={t("queue.resendTitle")}
-                        type="button"
-                      >
-                        <IconSend2
-                          aria-hidden="true"
-                          className="size-3 shrink-0"
-                        />
-                        <span>{t("queue.retry")}</span>
-                      </button>
-                      <button
-                        aria-label={t("queue.editFailedAria")}
-                        className="queue-dock-icon-btn"
-                        data-testid={`queue-dock-edit-${item.id}`}
-                        disabled={rowDisabled}
-                        onClick={() =>
-                          setEditing({
-                            id: item.id,
-                            text: item.text,
-                            original: item.text,
-                          })
-                        }
-                        title={t("queue.edit")}
-                        type="button"
-                      >
-                        <IconEdit aria-hidden="true" className="size-3.5" />
-                      </button>
-                      <button
-                        aria-label={t("queue.removeFailedAria")}
-                        className="queue-dock-icon-btn is-danger"
-                        data-testid={`queue-dock-remove-${item.id}`}
-                        disabled={rowDisabled}
-                        onClick={() => void handleRemove(item.id)}
-                        title={t("queue.remove")}
-                        type="button"
-                      >
-                        <IconTrash aria-hidden="true" className="size-3.5" />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {dockItems.length > 1 ? (
-                        <>
-                          <button
-                            aria-label={t("queue.moveUpAria", {
-                              index: index + 1,
-                            })}
-                            className="queue-dock-icon-btn"
-                            data-testid={`queue-dock-up-${item.id}`}
-                            disabled={rowDisabled || index === 0}
-                            onClick={() => void handleMove(item.id, index - 1)}
-                            title={t("queue.moveUp")}
-                            type="button"
-                          >
-                            <IconArrowUp
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                          </button>
-                          <button
-                            aria-label={t("queue.moveDownAria", {
-                              index: index + 1,
-                            })}
-                            className="queue-dock-icon-btn"
-                            data-testid={`queue-dock-down-${item.id}`}
-                            disabled={
-                              rowDisabled || index === dockItems.length - 1
-                            }
-                            onClick={() => void handleMove(item.id, index + 1)}
-                            title={t("queue.moveDown")}
-                            type="button"
-                          >
-                            <IconArrowDown
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                          </button>
-                        </>
-                      ) : null}
-                      <button
-                        aria-label={t("queue.editAria")}
-                        className="queue-dock-icon-btn"
-                        data-testid={`queue-dock-edit-${item.id}`}
-                        disabled={rowDisabled}
-                        onClick={() =>
-                          setEditing({
-                            id: item.id,
-                            text: item.text,
-                            original: item.text,
-                          })
-                        }
-                        title={t("queue.edit")}
-                        type="button"
-                      >
-                        <IconEdit aria-hidden="true" className="size-3.5" />
-                      </button>
-                      <button
-                        aria-label={t("queue.promoteAria")}
-                        className="queue-dock-pill"
-                        data-testid={`queue-dock-promote-${item.id}`}
-                        disabled={rowDisabled}
-                        onClick={() => void handlePromote(item.id)}
-                        title={t("queue.promoteTitle")}
-                        type="button"
-                      >
-                        <IconSend2
-                          aria-hidden="true"
-                          className="size-3 shrink-0"
-                        />
-                        <span>{t("queue.promote")}</span>
-                      </button>
-                      <button
-                        aria-label={t("queue.removeQueuedAria")}
-                        className="queue-dock-icon-btn is-danger"
-                        data-testid={`queue-dock-remove-${item.id}`}
-                        disabled={rowDisabled}
-                        onClick={() => void handleRemove(item.id)}
-                        title={t("queue.remove")}
-                        type="button"
-                      >
-                        <IconTrash aria-hidden="true" className="size-3.5" />
-                      </button>
-                    </>
+              return (
+                <li
+                  className={cn(
+                    "queue-dock-row",
+                    isSending && "is-sending",
+                    isFailed && "is-failed",
                   )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                  data-item-id={item.id}
+                  data-status={item.status}
+                  data-testid={`queue-dock-item-${item.id}`}
+                  key={item.id}
+                >
+                  {dockItems.length > 1 ? (
+                    <span
+                      aria-hidden="true"
+                      className="queue-dock-index tabular-nums"
+                    >
+                      {index + 1}
+                    </span>
+                  ) : null}
+
+                  {isEditing ? (
+                    <input
+                      aria-label={t("queue.editAria")}
+                      className="queue-dock-edit-input"
+                      data-testid={`queue-dock-edit-input-${item.id}`}
+                      dir="auto"
+                      onChange={(event) =>
+                        setEditing((cur) =>
+                          cur ? { ...cur, text: event.target.value } : null,
+                        )
+                      }
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          !event.nativeEvent.isComposing &&
+                          event.keyCode !== 229
+                        ) {
+                          event.preventDefault();
+                          void handleEditSave();
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          setEditing(null);
+                        }
+                      }}
+                      ref={editInputRef}
+                      type="text"
+                      value={editing.text}
+                    />
+                  ) : (
+                    <span className="queue-dock-preview" title={displayText}>
+                      {displayText}
+                    </span>
+                  )}
+
+                  {isSending ? (
+                    <span className="queue-dock-status" role="status">
+                      {t("queue.sending")}
+                    </span>
+                  ) : isFailed ? (
+                    <span className="queue-dock-status is-danger" role="status">
+                      {item.error || t("queue.sendFailed")}
+                    </span>
+                  ) : isPaused ? (
+                    <span className="queue-dock-status" role="status">
+                      {t("queue.paused")}
+                    </span>
+                  ) : item.remote ? (
+                    <span className="queue-dock-status">
+                      {t("queue.otherDevice")}
+                    </span>
+                  ) : null}
+
+                  <div className="queue-dock-actions">
+                    {isEditing ? (
+                      <>
+                        <button
+                          aria-label={t("queue.saveEdit")}
+                          className="queue-dock-icon-btn"
+                          data-testid={`queue-dock-save-${item.id}`}
+                          disabled={
+                            busyId !== null || editing.text.trim().length === 0
+                          }
+                          onClick={() => void handleEditSave()}
+                          title={t("queue.saveTitle")}
+                          type="button"
+                        >
+                          <IconCheck aria-hidden="true" className="size-3.5" />
+                        </button>
+                        <button
+                          aria-label={t("queue.cancelEdit")}
+                          className="queue-dock-icon-btn"
+                          data-testid={`queue-dock-cancel-edit-${item.id}`}
+                          disabled={busyId !== null}
+                          onClick={() => setEditing(null)}
+                          title={t("queue.cancelTitle")}
+                          type="button"
+                        >
+                          <IconX aria-hidden="true" className="size-3.5" />
+                        </button>
+                      </>
+                    ) : isPaused ? (
+                      <button
+                        aria-label={t("queue.removePausedAria")}
+                        className="queue-dock-icon-btn is-danger"
+                        data-testid={`queue-dock-remove-${item.id}`}
+                        disabled={rowDisabled}
+                        onClick={() => void handleRemove(item.id)}
+                        title={t("queue.remove")}
+                        type="button"
+                      >
+                        <IconTrash aria-hidden="true" className="size-3.5" />
+                      </button>
+                    ) : isFailed ? (
+                      <>
+                        <button
+                          aria-label={t("queue.retrySendAria")}
+                          className="queue-dock-pill"
+                          data-testid={`queue-dock-retry-${item.id}`}
+                          disabled={rowDisabled}
+                          onClick={() => void handleRetry(item.id)}
+                          title={t("queue.resendTitle")}
+                          type="button"
+                        >
+                          <IconSend2
+                            aria-hidden="true"
+                            className="size-3 shrink-0"
+                          />
+                          <span>{t("queue.retry")}</span>
+                        </button>
+                        <button
+                          aria-label={t("queue.editFailedAria")}
+                          className="queue-dock-icon-btn"
+                          data-testid={`queue-dock-edit-${item.id}`}
+                          disabled={rowDisabled}
+                          onClick={() =>
+                            setEditing({
+                              id: item.id,
+                              text: item.text,
+                              original: item.text,
+                            })
+                          }
+                          title={t("queue.edit")}
+                          type="button"
+                        >
+                          <IconEdit aria-hidden="true" className="size-3.5" />
+                        </button>
+                        <button
+                          aria-label={t("queue.removeFailedAria")}
+                          className="queue-dock-icon-btn is-danger"
+                          data-testid={`queue-dock-remove-${item.id}`}
+                          disabled={rowDisabled}
+                          onClick={() => void handleRemove(item.id)}
+                          title={t("queue.remove")}
+                          type="button"
+                        >
+                          <IconTrash aria-hidden="true" className="size-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {dockItems.length > 1 ? (
+                          <>
+                            <button
+                              aria-label={t("queue.moveUpAria", {
+                                index: index + 1,
+                              })}
+                              className="queue-dock-icon-btn"
+                              data-testid={`queue-dock-up-${item.id}`}
+                              disabled={rowDisabled || index === 0}
+                              onClick={() => void handleMove(item.id, index - 1)}
+                              title={t("queue.moveUp")}
+                              type="button"
+                            >
+                              <IconArrowUp
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                            </button>
+                            <button
+                              aria-label={t("queue.moveDownAria", {
+                                index: index + 1,
+                              })}
+                              className="queue-dock-icon-btn"
+                              data-testid={`queue-dock-down-${item.id}`}
+                              disabled={
+                                rowDisabled || index === dockItems.length - 1
+                              }
+                              onClick={() => void handleMove(item.id, index + 1)}
+                              title={t("queue.moveDown")}
+                              type="button"
+                            >
+                              <IconArrowDown
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                            </button>
+                          </>
+                        ) : null}
+                        <button
+                          aria-label={t("queue.editAria")}
+                          className="queue-dock-icon-btn"
+                          data-testid={`queue-dock-edit-${item.id}`}
+                          disabled={rowDisabled}
+                          onClick={() =>
+                            setEditing({
+                              id: item.id,
+                              text: item.text,
+                              original: item.text,
+                            })
+                          }
+                          title={t("queue.edit")}
+                          type="button"
+                        >
+                          <IconEdit aria-hidden="true" className="size-3.5" />
+                        </button>
+                        <button
+                          aria-label={t("queue.promoteAria")}
+                          className="queue-dock-pill"
+                          data-testid={`queue-dock-promote-${item.id}`}
+                          disabled={rowDisabled}
+                          onClick={() => void handlePromote(item.id)}
+                          title={t("queue.promoteTitle")}
+                          type="button"
+                        >
+                          <IconSend2
+                            aria-hidden="true"
+                            className="size-3 shrink-0"
+                          />
+                          <span>{t("queue.promote")}</span>
+                        </button>
+                        <button
+                          aria-label={t("queue.removeQueuedAria")}
+                          className="queue-dock-icon-btn is-danger"
+                          data-testid={`queue-dock-remove-${item.id}`}
+                          disabled={rowDisabled}
+                          onClick={() => void handleRemove(item.id)}
+                          title={t("queue.remove")}
+                          type="button"
+                        >
+                          <IconTrash aria-hidden="true" className="size-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {hasHeld ? (
+            <div className="queue-dock-expanded-ops">
+              <button
+                className="queue-dock-pill"
+                data-testid="queue-dock-clear-held"
+                disabled={batchBusy !== null || busyId !== null}
+                onClick={() => void handleClearHeld()}
+                type="button"
+              >
+                <span>
+                  {batchBusy === "clear" ? t("queue.clearing") : t("queue.clear")}
+                </span>
+              </button>
+            </div>
+          ) : null}
+        </>
       ) : null}
     </div>
   );

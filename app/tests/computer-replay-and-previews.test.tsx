@@ -655,3 +655,52 @@ describe("Safe Escape forwarding and Shift+Escape takeover exit", () => {
     });
   });
 });
+
+test("browser activity and browse chip hide internal chat-files paths and step counts", async () => {
+  const { browserStepDetails, projectBrowserGroup } = await import(
+    "../src/components/channels/browser-activity"
+  );
+  const { browseChipLabel } = await import(
+    "../src/components/computer/browse-chip"
+  );
+  const step = {
+    id: "s1",
+    toolCall: {
+      id: "tc1",
+      type: "function",
+      function: {
+        name: "computer_navigate",
+        arguments: JSON.stringify({ url: "/api/chat-files/d3e218ca-1234" }),
+      },
+    },
+    result: JSON.stringify({
+      ok: true,
+      url: "/api/chat-files/d3e218ca-1234",
+      title: "api/chat-files/d3e218ca-1234",
+    }),
+  };
+  const details = browserStepDetails(step as never);
+  expect(details.stepText).toBe("已打开 页面");
+  expect(details.title).toBeUndefined();
+  const projected = projectBrowserGroup(
+    { kind: "browser", id: "g1", steps: [step as never] },
+    { active: false },
+  );
+  expect(projected.payload.stepLabel).not.toContain("chat-files");
+  expect(projected.payload.stepLabel).not.toContain("api/");
+  expect(projected.payload.phaseBadge).not.toContain("chat-files");
+  expect(
+    browseChipLabel({
+      url: "/api/chat-files/d3e218ca-1234",
+      title: "api/chat-files/d3e218ca-1234",
+      state: "done",
+    }),
+  ).toBe("已打开网页");
+  expect(
+    browseChipLabel({
+      url: "https://example.com/a",
+      title: "示例页面",
+      state: "done",
+    }),
+  ).toBe("示例页面");
+});

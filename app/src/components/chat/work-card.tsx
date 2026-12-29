@@ -183,7 +183,13 @@ export function hasVisibleWorkRow({
     if (workCount > 0) return true;
     return visibleReasoning;
   }
-  if (workCount > 0) return true;
+  if (workCount > 0) {
+    if (showThinking) return true;
+    const done = summarizeDoneWork(calls);
+    if (!done) return false;
+    if (done.generic && !done.failed && !done.stopped) return false;
+    return true;
+  }
   return visibleReasoning;
 }
 
@@ -387,6 +393,9 @@ export const WorkRow = memo(function WorkRow({
   const summary = live && workCount > 0 ? summarizeWork(effectiveCalls) : null;
   const done =
     !live && workCount > 0 ? summarizeDoneWork(effectiveCalls) : null;
+  const genericDone = Boolean(
+    done && (done.generic || /^(做了 |Took )/.test(done.label)),
+  );
 
   const isWaitingApproval = awaitingApproval && !live;
   const text = isWaitingApproval
@@ -408,7 +417,11 @@ export const WorkRow = memo(function WorkRow({
           ? t("work.thoughtDoneSteps", { count: workCount })
           : t("work.thoughtWith", { label: done.label })
         : done
-          ? done.label
+          ? !showThinking && genericDone
+            ? done.failed || done.stopped
+              ? t("work.partialDone")
+              : null
+            : done.label
           : hasReasoning
             ? t("work.thought")
             : null;
@@ -430,15 +443,16 @@ export const WorkRow = memo(function WorkRow({
     hasReasoning && workCount === 0
       ? t("work.thinkingProcess")
       : t("work.steps");
-  // 当关闭思考显示且仅有工具步进行中时，仅在失败或完成后展示克制耗时，避免把纯思考秒表外露。
-  const showSeconds =
-    seconds !== null && seconds >= 1 && (showThinking || workCount > 0);
-  const metaText = [
-    metaFailed ? t("work.done.failed", { count: metaFailed }) : "",
-    showSeconds ? t("work.seconds", { count: seconds }) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // 默认（未开启显示思考过程）不向用户展示耗时与步数，避免把内部过程指标铺在主聊天流里。
+  const showSeconds = seconds !== null && seconds >= 1 && showThinking;
+  const metaText = showThinking
+    ? [
+        metaFailed ? t("work.done.failed", { count: metaFailed }) : "",
+        showSeconds ? t("work.seconds", { count: seconds }) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   const liveReasoningPreview =
     showThinking &&

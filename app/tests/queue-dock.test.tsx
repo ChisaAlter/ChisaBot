@@ -128,7 +128,7 @@ afterAll(() => {
 });
 
 describe("QueueDock", () => {
-  test("returns null when empty and renders a compact single row without header for 1 queued item", async () => {
+  test("returns null when empty and shows a light queued hint that expands to edit/promote for 1 queued item", async () => {
     const emptyView = render(
       h(Providers, null, h(mod.QueueDock, { threadId: "thread-1" })),
     );
@@ -171,7 +171,10 @@ describe("QueueDock", () => {
     );
 
     expect(view.getByTestId("queue-dock")).toBeTruthy();
-    expect(view.queryByTestId("queue-dock-toggle")).toBeNull();
+    const toggle = view.getByTestId("queue-dock-toggle");
+    expect(toggle.textContent).toContain("已排队，稍后发送");
+    expect(view.queryByTestId("queue-dock-item-q-1")).toBeNull();
+    fireEvent.click(toggle);
     expect(view.getByTestId("queue-dock-item-q-1").textContent).toContain(
       "等下帮我把单测补全",
     );
@@ -235,7 +238,7 @@ describe("QueueDock", () => {
 
     const toggle = view.getByTestId("queue-dock-toggle");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.textContent).toContain("待发队列 · 2 条");
+    expect(toggle.textContent).toContain("已排队 2 条，稍后发送");
     expect(view.queryByTestId("queue-dock-item-q-a")).toBeNull();
 
     fireEvent.click(toggle);
@@ -332,6 +335,7 @@ describe("QueueDock", () => {
       await Promise.resolve();
     });
 
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     fireEvent.click(view.getByTestId("queue-dock-clear-held"));
     await act(async () => {
       await Promise.resolve();
@@ -369,6 +373,7 @@ describe("QueueDock", () => {
       const view = render(
         h(Providers, null, h(mod.QueueDock, { threadId: "thread-race" })),
       );
+      fireEvent.click(view.getByTestId("queue-dock-toggle"));
       fireEvent.click(view.getByTestId("queue-dock-edit-q-race"));
       const input = view.getByTestId(
         "queue-dock-edit-input-q-race",
