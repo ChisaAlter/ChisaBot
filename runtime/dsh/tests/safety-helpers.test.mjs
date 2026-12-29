@@ -141,3 +141,86 @@ describe("runtime/dsh pure safety helpers", () => {
     });
   });
 });
+
+
+describe("runtime/dsh redaction contract", () => {
+  it("masks every credential, token, private address and internal host shape", () => {
+    const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abcdefghijklmnop"].join(".");
+    const skKey = ["sk-", "proj1234567890"].join("");
+    const ghp = ["ghp_", "abcdefgh12345678"].join("");
+    const gho = ["gho_", "abcdefgh12345678"].join("");
+    const githubPat = ["github_pat_", "abcdefgh12345678"].join("");
+    const slackToken = ["xoxb-", "1234567890-abcdefgh"].join("");
+    const awsKey = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
+    const googleKey = ["AIza", "SyA1234567890abcdefghijklmnop"].join("");
+    const raw = [
+      "socks5://worker:hunter2@proxy.example.com:1080",
+      "Authorization: Bearer supersecrettoken123",
+      "token abcdef123456",
+      "Basic dXNlcjpwYXNz",
+      "api_key=mykey999",
+      '"secret": "mysecret123"',
+      skKey,
+      ghp,
+      gho,
+      githubPat,
+      slackToken,
+      awsKey,
+      googleKey,
+      jwt,
+      "10.0.0.5:8080",
+      "192.168.1.20",
+      "172.16.0.9",
+      "169.254.1.1",
+      "100.64.0.1",
+      "127.0.0.1",
+      "[::1]:3000",
+      "[fd00::1]",
+      "localhost:3000",
+      "db.internal",
+      "api.corp",
+    ].join(" ");
+    const masked = redactFailureText(raw);
+    for (const secret of [
+      "hunter2",
+      "supersecrettoken123",
+      "abcdef123456",
+      "dXNlcjpwYXNz",
+      "mykey999",
+      "mysecret123",
+      skKey,
+      ghp,
+      gho,
+      githubPat,
+      slackToken,
+      awsKey,
+      googleKey,
+      jwt,
+      "10.0.0.5",
+      "192.168.1.20",
+      "172.16.0.9",
+      "169.254.1.1",
+      "100.64.0.1",
+      "127.0.0.1",
+      "::1",
+      "fd00::1",
+      "localhost",
+      "db.internal",
+      "api.corp",
+    ]) {
+      assert.equal(masked.includes(secret), false, `${secret} must not leak`);
+    }
+    assert.ok(masked.includes("••••"));
+    assert.ok(masked.includes("[内网地址]"));
+    assert.equal(redactFailureText(masked), masked);
+  });
+
+  it("handles empty and non-string input and caps long text", () => {
+    assert.equal(redactFailureText(null), "");
+    assert.equal(redactFailureText(undefined), "");
+    assert.equal(redactFailureText(42), "42");
+    const capped = redactFailureText("x".repeat(FAILURE_TEXT_MAX + 50));
+    assert.equal(capped.length, FAILURE_TEXT_MAX + 1);
+    assert.ok(capped.endsWith("…"));
+  });
+});

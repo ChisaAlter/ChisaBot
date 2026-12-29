@@ -132,3 +132,45 @@ describe("redactDiagnosticText", () => {
     );
   });
 });
+
+
+describe("redaction contract", () => {
+  test("redacts every credential shape in the single rule table", () => {
+    const samples = [
+      fakeToken("Basic ", "dXNlcjpwYXNz"),
+      fakeToken("Token ", "abcdef123456"),
+      fakeToken("api_key=", "abcdef123456"),
+      fakeToken("access_token:", "abcdef123456"),
+      fakeToken("ghp_", "abcdefghijklmnop"),
+      fakeToken("github_pat_", "abcdefghijklmnop"),
+      fakeToken("AKIA", "ABCDEFGHIJKLMNOP"),
+      fakeToken("AIza", "SyA1234567890abcdefghijklmnop"),
+    ];
+    for (const sample of samples) {
+      const out = redactDiagnosticText(sample);
+      expect(out).not.toContain(sample.split(/[ =:]/).at(-1) ?? sample);
+      expect(out).toContain("<redacted>");
+    }
+  });
+
+  test("routes embedded http(s) URLs through redactUrlForLog", () => {
+    const url = `https://example.com/callback?code=${fakeToken("abc", "123456")}&state=ok#access_token=${fakeToken("frag", "123456")}`;
+    const out = redactDiagnosticText(`failed at ${url} now`);
+    expect(out).toBe(`failed at ${redactUrlForLog(url)} now`);
+    expect(out).not.toContain("abc123456");
+    expect(out).not.toContain("frag123456");
+  });
+
+  test("is idempotent, caps long text, and stringifies non-strings", () => {
+    const once = redactDiagnosticText(
+      `Bearer ${fakeToken("abcdef", "123456")} sk-${fakeToken("abcdefghij", "123456")}`,
+    );
+    expect(redactDiagnosticText(once)).toBe(once);
+    const capped = redactDiagnosticText("x".repeat(2500));
+    expect(capped.length).toBe(2000);
+    expect(capped.endsWith("…")).toBe(true);
+    expect(redactDiagnosticText(null)).toBe("");
+    expect(redactDiagnosticText(undefined)).toBe("");
+    expect(redactDiagnosticText(42)).toBe("42");
+  });
+});

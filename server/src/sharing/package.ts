@@ -13,6 +13,7 @@ import {
   type ShareSkillEntry,
   type ShareSkillFile,
 } from "../../../shared/sharing";
+import { redactText } from "../lib/redact";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { decodeZip, encodeZip, normalizeZipEntryPath } from "./zip";
 
@@ -61,7 +62,10 @@ export function isForbiddenShareFilePath(rawPath: string): boolean {
 function redactSecret(raw: string): string {
   const cleaned = raw.replace(/\s+/g, " ").trim();
   if (cleaned.length <= 8) return "***";
-  return `${cleaned.slice(0, 4)}…${cleaned.slice(-2)}`;
+  const excerpt = `${cleaned.slice(0, 4)}…${cleaned.slice(-2)}`;
+  // 摘要是给用户看的线索，不是第二套脱敏规则：最终再过 server 唯一脱敏实现，
+  // 防止截断后的片段本身仍命中密钥形状。
+  return redactText(excerpt);
 }
 
 type SecretRule = {
