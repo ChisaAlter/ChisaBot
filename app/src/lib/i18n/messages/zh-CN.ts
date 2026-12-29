@@ -1329,6 +1329,8 @@ export const zhCN = {
   "find.matchesHeader": "在对话中查找 · 匹配消息",
   "find.message": "消息",
   "find.history": "历史",
+  "queue.hold.pausedStatus": "已暂停自动回复",
+  "queue.hold.pausedCount": "队列 {count} 条",
   "queue.hold.userStop": "已停止当前回复，队列已暂停",
   "queue.hold.runError": "上一轮未完成，队列已暂停",
   "queue.hold.serverRestart": "服务已重启，请确认是否继续发送队列",

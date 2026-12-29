@@ -311,7 +311,7 @@ afterAll(async () => {
 });
 
 describe("Stopped & ChatTranscript error bubble layout and interactions", () => {
-  test("HTTP 400 invalid_request stacks .chat-error-actions inside .chat-error-body after prose, meta, and expanded detail", async () => {
+  test("HTTP 400 invalid_request renders a quiet inline row with one text action and folded detail", async () => {
     let retried = 0;
     let withdrawn = 0;
     const rawReason =
@@ -336,18 +336,23 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     expect(card.classList.contains("is-embedded")).toBe(true);
 
     const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const line = card.querySelector<HTMLElement>(".chat-error-line");
+    const copy = card.querySelector<HTMLElement>(".chat-error-copy");
     const title = card.querySelector<HTMLElement>(".chat-error-title");
     const hint = card.querySelector<HTMLElement>(".chat-error-hint");
     const meta = card.querySelector<HTMLElement>(".chat-error-meta-actions");
     const actions = card.querySelector<HTMLElement>(".chat-error-actions");
 
     expect(body).not.toBeNull();
+    expect(line).not.toBeNull();
+    expect(copy).not.toBeNull();
     expect(title?.textContent).toBe("请求被主模型拒绝");
     expect(hint?.textContent).toContain("换个模型或换种问法再试");
-    expect(actions?.parentElement).toBe(body);
+    expect(actions?.parentElement).toBe(line);
+    expect(line?.contains(copy)).toBe(true);
     expect(isFollowingInDom(title, hint)).toBe(true);
-    expect(isFollowingInDom(hint, meta)).toBe(true);
-    expect(isFollowingInDom(meta, actions)).toBe(true);
+    expect(isFollowingInDom(copy, actions)).toBe(true);
+    expect(isFollowingInDom(actions, meta)).toBe(true);
 
     const toggleBtn = view.getByRole("button", { name: "详情" });
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
@@ -358,13 +363,14 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       expect(detail).not.toBeNull();
       expect(detail?.textContent).toContain(rawReason);
       expect(body?.contains(detail)).toBe(true);
-      expect(isFollowingInDom(meta, detail)).toBe(true);
-      expect(isFollowingInDom(detail, actions)).toBe(true);
+      expect(isFollowingInDom(line, detail)).toBe(true);
     });
 
     const retryBtn = view.getByRole("button", { name: "重试" });
     expect(actions?.contains(retryBtn)).toBe(true);
     expect(actions?.children.length).toBe(1);
+    expect(retryBtn.className).not.toContain("bg-primary");
+    expect(retryBtn.className).toContain("hover:bg-muted");
     expect(view.queryByTestId("transcript-switch-model")).toBeNull();
     expect(view.queryByTestId("transcript-withdraw")).toBeNull();
 
@@ -403,10 +409,10 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     );
 
     const card403 = view403.view.getByTestId("transcript-stopped");
-    const body403 = card403.querySelector<HTMLElement>(".chat-error-body");
+    const line403 = card403.querySelector<HTMLElement>(".chat-error-line");
     const actions403 =
       card403.querySelector<HTMLElement>(".chat-error-actions");
-    expect(actions403?.parentElement).toBe(body403);
+    expect(actions403?.parentElement).toBe(line403);
 
     const settings403 = view403.view.getByTestId("transcript-settings-link");
     expect(actions403?.children.length).toBe(1);
@@ -437,10 +443,10 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       admin402Client,
     );
     const card402 = view402.view.getByTestId("transcript-stopped");
-    const body402 = card402.querySelector<HTMLElement>(".chat-error-body");
+    const line402 = card402.querySelector<HTMLElement>(".chat-error-line");
     const actions402 =
       card402.querySelector<HTMLElement>(".chat-error-actions");
-    expect(actions402?.parentElement).toBe(body402);
+    expect(actions402?.parentElement).toBe(line402);
     expect(view402.view.getByTestId("transcript-settings-link").textContent).toContain(
       "模型设置",
     );
@@ -466,9 +472,9 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     );
 
     const card = view.getByTestId("transcript-stopped");
-    const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const line = card.querySelector<HTMLElement>(".chat-error-line");
     const actions = card.querySelector<HTMLElement>(".chat-error-actions");
-    expect(actions?.parentElement).toBe(body);
+    expect(actions?.parentElement).toBe(line);
 
     expect(view.queryByTestId("transcript-switch-model")).toBeNull();
     expect(view.queryByRole("button", { name: "重试" })).toBeNull();
@@ -479,7 +485,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     await waitFor(() => {
       const detail = card.querySelector<HTMLElement>(".chat-error-detail");
       expect(detail?.textContent).toContain(rawReason);
-      expect(isFollowingInDom(detail, actions)).toBe(true);
+      expect(isFollowingInDom(line, detail)).toBe(true);
     });
 
     const quotaLink = view.getByTestId("transcript-settings-link");
@@ -504,7 +510,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     );
 
     const card = view.getByTestId("transcript-stopped");
-    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+    const line = card.querySelector<HTMLElement>(".chat-error-line");
     const toggle = view.getByRole("button", { name: "详情" });
 
     expect(card.querySelector(".chat-error-detail")).toBeNull();
@@ -517,7 +523,7 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
       expect(toggle.textContent).toBe("收起详情");
       const detail = card.querySelector<HTMLElement>(".chat-error-detail");
       expect(detail?.textContent).toBe(longUnspacedReason);
-      expect(isFollowingInDom(detail, actions)).toBe(true);
+      expect(isFollowingInDom(line, detail)).toBe(true);
     });
 
     fireEvent.click(toggle);
@@ -550,10 +556,10 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     );
 
     const card = await view.findByTestId("transcript-stopped");
-    const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const line = card.querySelector<HTMLElement>(".chat-error-line");
     const actions = card.querySelector<HTMLElement>(".chat-error-actions");
     expect(card.classList.contains("is-embedded")).toBe(true);
-    expect(actions?.parentElement).toBe(body);
+    expect(actions?.parentElement).toBe(line);
 
     fireEvent.click(view.getByRole("button", { name: "重试" }));
     expect(retried).toBe(1);

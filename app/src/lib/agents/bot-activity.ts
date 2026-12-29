@@ -900,11 +900,8 @@ export function resolveIslandSummary(
 
     case "error": {
       const title = telemetry?.errorTitle?.trim() ?? "";
-      const compactLine = title
-        ? `中断：${clipText(title, 10)}`
-        : "中断：本轮未能完成";
       return {
-        compactLine,
+        compactLine: "本轮未完成",
         expandedLine:
           telemetry?.errorHint?.trim() ||
           title ||

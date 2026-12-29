@@ -231,19 +231,6 @@ html.dark
   padding: 0;
 }
 
-[data-slot="bubble"].chat-turn-error-bubble
-  > [data-slot="bubble-content"]:not([data-surface="bare"]) {
-  --surface-bg: color-mix(
-    in srgb,
-    var(--sem-danger-soft) 38%,
-    var(--surface-solid-bubble)
-  );
-  --surface-border: var(--sem-danger-border);
-  --surface-shadow: 0 0 0 0 transparent;
-  --surface-highlight: 0 0 0 0 transparent;
-  padding: 12px 16px;
-}
-
 .chat-wait-row {
   display: inline-flex;
   align-items: center;

@@ -478,8 +478,11 @@ describe("灵动岛 v7 高维文案与遥测引擎", () => {
           busy: false,
           runError: "timeout",
         }),
-      }).compactLine,
-    ).toBe("中断：模型响应超时");
+      }),
+    ).toEqual({
+      compactLine: "本轮未完成",
+      expandedLine: "可能是网络或服务商繁忙，稍后重试或切换模型。",
+    });
   });
 });
 
@@ -1056,9 +1059,18 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
         advanceTime(10_000);
       });
       expect(shell.getAttribute("data-state")).toBe("error");
-      expect(shell.textContent).toContain("中断：模型响应超时");
+      expect(shell.getAttribute("data-edge-mode")).toBe("none");
+      expect(shell.textContent).not.toContain("中断：");
+      const errorChip = view.getByTestId("working-crew-chip-bot-xingling");
+      expect(errorChip.querySelector(".dyn-activity")).toBeNull();
+      expect(errorChip.querySelector(".dyn-error-ico")).not.toBeNull();
 
-      fireEvent.click(view.getByTestId("working-crew-chip-bot-xingling"));
+      fireEvent.click(errorChip);
+      const heroBadge = view.container.querySelector(".dyn-hero-badge");
+      expect(heroBadge?.classList.contains("danger")).toBe(false);
+      expect(
+        view.container.querySelector(".dyn-outcome-card")?.getAttribute("data-outcome"),
+      ).toBe("error");
       fireEvent.click(view.getByTestId("living-island-retry"));
       expect(retryCalls).toBe(1);
     } finally {

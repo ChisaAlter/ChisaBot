@@ -3992,7 +3992,7 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-
 }
 .queue-dock-held-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 10px;
@@ -4007,7 +4007,9 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-
   align-items: center;
   gap: 7px;
   min-width: 0;
-  flex: 1 1 10rem;
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
   font-weight: 500;
 }
 .queue-dock-held-ops {

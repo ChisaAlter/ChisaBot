@@ -298,10 +298,6 @@
     );
     border-color: var(--surface-border);
   }
-  html:not(#chisabot-no-blur) .dyn-shell[data-state="error"] {
-    --surface-border: var(--sem-danger);
-    border-color: var(--surface-border);
-  }
   html:not(#chisabot-no-blur) .dyn-shell .dyn-edge-glow {
     -webkit-mask-image: none;
     mask-image: none;
@@ -340,9 +336,7 @@
     background: var(--sem-warn);
   }
   html:not(#chisabot-no-blur)
-    .dyn-shell:is([data-edge-mode="danger"], [data-state="error"]):not(
-      [data-expanded="true"]
-    )
+    .dyn-shell[data-edge-mode="danger"]:not([data-expanded="true"])
     .dyn-edge-glow {
     opacity: 0.92;
     background: var(--sem-danger);
@@ -686,11 +680,6 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   border-color: var(--surface-border);
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  .dyn-shell[data-state="error"] {
-  --surface-border: var(--sem-danger);
-  border-color: var(--surface-border);
-}
-html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .dyn-shell
   .dyn-edge-glow {
   -webkit-mask-image: none;
@@ -732,9 +721,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   background: var(--sem-warn);
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  .dyn-shell:is([data-edge-mode="danger"], [data-state="error"]):not(
-    [data-expanded="true"]
-  )
+  .dyn-shell[data-edge-mode="danger"]:not([data-expanded="true"])
   .dyn-edge-glow {
   opacity: 0.92;
   background: var(--sem-danger);

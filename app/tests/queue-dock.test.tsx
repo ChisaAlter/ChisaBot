@@ -301,7 +301,7 @@ describe("QueueDock", () => {
     );
 
     const banner = view.getByTestId("queue-dock-held-banner");
-    expect(banner.textContent).toContain("已停止当前回复，队列已暂停");
+    expect(banner.textContent).toContain("已暂停自动回复 · 队列 1 条");
     expect(mod.holdReasonLabel("run_error")).toContain("上一轮未完成");
 
     fireEvent.click(view.getByTestId("queue-dock-resume"));
@@ -335,6 +335,9 @@ describe("QueueDock", () => {
       await Promise.resolve();
     });
 
+    expect(
+      view.getByTestId("queue-dock-held-banner").textContent,
+    ).toContain("已暂停自动回复 · 队列 1 条");
     fireEvent.click(view.getByTestId("queue-dock-toggle"));
     fireEvent.click(view.getByTestId("queue-dock-clear-held"));
     await act(async () => {
@@ -343,6 +346,43 @@ describe("QueueDock", () => {
     const clearReq = fetchLogs.find((log) => log.body?.action === "clear_held");
     expect(clearReq?.body).toEqual({ action: "clear_held" });
     expect(mod.queuedFor("thread-held")).toHaveLength(0);
+  });
+
+  test("paused banner keeps a compact single-line summary with the queue count", () => {
+    mod.applyInboxState("thread-held-count", {
+      running: false,
+      paused: true,
+      items: [
+        {
+          id: "q-count-1",
+          status: "held",
+          holdReason: "run_error",
+          kind: "message",
+          deliveryMode: "queue",
+          queueOrder: 1,
+          message: { content: "第一条" },
+        },
+        {
+          id: "q-count-2",
+          status: "held",
+          holdReason: "run_error",
+          kind: "message",
+          deliveryMode: "queue",
+          queueOrder: 2,
+          message: { content: "第二条" },
+        },
+      ],
+    });
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(mod.QueueDock, { threadId: "thread-held-count" }),
+      ),
+    );
+    const banner = view.getByTestId("queue-dock-held-banner");
+    expect(banner.textContent).toContain("已暂停自动回复 · 队列 2 条");
+    expect(banner.textContent).not.toContain("已停止当前回复");
   });
 
   test("preserves unsaved inline edit to composer draft if the row is claimed mid-edit", async () => {
