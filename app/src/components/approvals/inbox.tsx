@@ -46,6 +46,7 @@ import {
   bulkDecideApprovals,
   decideApproval,
   dismissPersonQuestion,
+  questionAnswerErrorMessage,
 } from "@/lib/approvals";
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
 import {
@@ -792,27 +793,52 @@ function QuestionCard({
 }) {
   const send = useAsyncAction(
     async (input: { response: string; answers?: Record<string, unknown> }) => {
-      await ensureThreadUnpaused(question.threadId);
-      await answerPersonQuestion(question.id, input.response, input.answers);
-      await onDone();
-      return true as const;
+      try {
+        await ensureThreadUnpaused(question.threadId);
+        await answerPersonQuestion(question.id, input.response, input.answers);
+        await onDone();
+        return true as const;
+      } catch (error) {
+        await onDone().catch(() => undefined);
+        throw error;
+      }
     },
     {
       errorToast: (error) =>
-        formatUserError(error, "回答没发出去，请稍后重试。"),
+        questionAnswerErrorMessage(
+          error,
+          formatUserError(error, "回答没发出去，请稍后重试。"),
+        ),
     },
   );
   const dismiss = useAsyncAction(
     async () => {
-      await dismissPersonQuestion(question.id);
-      await onDone();
+      try {
+        await dismissPersonQuestion(question.id);
+        await onDone();
+      } catch (error) {
+        await onDone().catch(() => undefined);
+        throw error;
+      }
     },
     {
       errorToast: (error) =>
-        formatUserError(error, "这个问题没能关掉，请稍后重试。"),
+        questionAnswerErrorMessage(
+          error,
+          formatUserError(error, "这个问题没能关掉，请稍后重试。"),
+        ),
     },
   );
-  const busy = send.state === "pending" || dismiss.state === "pending";
+  const serverLocked = question.answerState === "submitting";
+  const busy =
+    send.state === "pending" || dismiss.state === "pending" || serverLocked;
+  const statusText = serverLocked
+    ? "答案已提交，正在传输…"
+    : send.state === "pending"
+      ? "正在提交…"
+      : dismiss.state === "pending"
+        ? "正在关闭…"
+        : null;
   const expired = Boolean(
     question.expiresAt && Date.parse(question.expiresAt) <= Date.now(),
   );
@@ -821,6 +847,17 @@ function QuestionCard({
     <DecisionCard
       className="pending-card"
       eyebrow={`${botName}在等你回答`}
+      footerNote={
+        statusText ? (
+          <p
+            className="text-xs leading-relaxed text-[var(--ink-3)]"
+            data-testid="question-submitting"
+            role="status"
+          >
+            {statusText}
+          </p>
+        ) : undefined
+      }
       fullWidth
       icon={<IconHelpCircle className="size-4" />}
       originTaskTitle={question.originTaskTitle ?? null}
@@ -871,7 +908,7 @@ function QuestionCard({
           }}
           placeholder="你的回答"
           questionText={question.question}
-          sending={send.state === "pending"}
+          sending={send.state === "pending" || serverLocked}
         />
       </DecisionInsetSlot>
     </DecisionCard>

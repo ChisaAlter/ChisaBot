@@ -307,9 +307,12 @@ export type ApprovalStore = {
   policy?: ApprovalPolicyStore;
 };
 export class ApprovalRefusedError extends Error {
-  constructor(message: string) {
+  /** Machine-readable refusal reason for callers that must branch on it (e.g. duplicate answers). */
+  readonly code?: string;
+  constructor(message: string, code?: string) {
     super(message);
     this.name = "ApprovalRefusedError";
+    this.code = code;
   }
 }
 export class ApprovalNotFoundError extends Error {

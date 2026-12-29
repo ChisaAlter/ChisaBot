@@ -93,6 +93,10 @@ export type ApprovalInboxData = {
     fields?: import("../../../shared/user-form").UserFormField[] | null;
     /** CB-147：超时终态——过期问题不可答，UI 呈「已过期」。 */
     expiresAt?: string | null;
+    /** Server-owned answer lock: "submitting" survives switching chats and remounting. */
+    answerState?: "open" | "submitting";
+    /** When the server-side submission lock expires if the client never finishes. */
+    submissionExpiresAt?: string | null;
     /** 后台并行任务触发提问时的来源归属（供 DecisionCard `.decision-origin-row` 展示）。 */
     originTaskId?: string | null;
     originTaskTitle?: string | null;
@@ -331,12 +335,67 @@ export const answerPersonQuestion = (
     body: answers ? { response, answers } : { response },
     fallback: "您的回答无法保存。",
   });
+
+export type QuestionSubmissionClaim = {
+  id: string;
+  token: string;
+  expiresAt: string;
+};
+
+/**
+ * Claim the server-side answer lock before an in-place chat answer. Every tab/device sees the
+ * question as "submitting" until the answer is accepted, released, or the claim times out.
+ */
+export const claimQuestionSubmission = async (
+  id: string,
+): Promise<QuestionSubmissionClaim> => {
+  const response = await client(
+    `/api/approvals/questions/${encodeURIComponent(id)}/submission`,
+    {
+      method: "POST",
+      body: {},
+      fallback: "无法锁定这个问题。",
+    },
+  );
+  return response.json();
+};
+
+/** Release the answer lock after a failed send so the person can retry immediately. */
+export const releaseQuestionSubmission = async (id: string, token: string) => {
+  const response = await client(
+    `/api/approvals/questions/${encodeURIComponent(id)}/submission/release`,
+    {
+      method: "POST",
+      body: { token },
+      fallback: "无法释放问题锁。",
+    },
+  );
+  return response.json();
+};
+
 /**
  * 关掉一个答不了的问题（它那段对话已经不在了）：不写回答、不恢复那一轮，只把这条记录结束掉。
  * 没有这个出口，侧栏那个数就永远清不掉（DESIGN.md §110）。
  */
-export const dismissPersonQuestion = (id: string) =>
+export const dismissPersonQuestion = (id: string, token?: string) =>
   client(`/api/approvals/questions/${encodeURIComponent(id)}/dismiss`, {
     method: "POST",
+    ...(token ? { body: { token } } : {}),
     fallback: "这个问题无法关闭。",
   });
+
+/** Server refusal codes for question answers; callers show a specific sentence for each. */
+export function questionAnswerErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  if (code === "QUESTION_ALREADY_ANSWERED") return "这个问题已经回答过了。";
+  if (code === "QUESTION_ANSWER_IN_PROGRESS")
+    return "答案正在提交中，请稍候。";
+  if (code === "QUESTION_EXPIRED") return "这个问题已经过期了。";
+  return fallback;
+}

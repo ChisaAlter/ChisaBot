@@ -58,10 +58,11 @@ export function UserFormFields({
   fields: readonly UserFormField[];
   busy: boolean;
   expired: boolean;
-  onSubmit: (answers: Record<string, unknown>) => void;
+  onSubmit: (answers: Record<string, unknown>) => unknown;
 }) {
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
+  const submittingRef = useRef(false);
   const [answers, setAnswers] = useState<Record<string, unknown>>(() => {
     const initial: Record<string, unknown> = {};
     for (const field of fields) {
@@ -123,6 +124,7 @@ export function UserFormFields({
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submittingRef.current || busy || expired) return;
     const nextErrors: Record<string, string> = {};
     const normalized: Record<string, unknown> = {};
     let firstInvalid: UserFormField | null = null;
@@ -143,8 +145,17 @@ export function UserFormFields({
       return;
     }
 
+    submittingRef.current = true;
     setErrors({});
-    onSubmit(normalized);
+    try {
+      void Promise.resolve(onSubmit(normalized))
+        .catch(() => undefined)
+        .finally(() => {
+          submittingRef.current = false;
+        });
+    } catch {
+      submittingRef.current = false;
+    }
   };
 
   return (
@@ -394,6 +405,7 @@ export function StructuredQuestionBody({
   const [text, setText] = useState("");
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const options = extractQuestionOptions(questionText);
   const hasFields = Boolean(fields && fields.length > 0);
   const isBusy = busy || submitting;
@@ -429,7 +441,8 @@ export function StructuredQuestionBody({
 
   const submit = async (value: string, option?: string) => {
     const trimmed = value.trim();
-    if (!trimmed || isBusy) return;
+    if (!trimmed || isBusy || submittingRef.current) return;
+    submittingRef.current = true;
     if (option) setSelectedOption(option);
     setSubmitting(true);
     try {
@@ -442,6 +455,7 @@ export function StructuredQuestionBody({
     } catch {
       if (option) setSelectedOption(null);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

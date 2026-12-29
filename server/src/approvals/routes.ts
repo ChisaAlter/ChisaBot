@@ -60,21 +60,27 @@ export function createApprovalRoutes(
       onError: (context) => context.json({ error: "审批请求体过大。" }, 413),
     }),
   );
-  routes.onError((error, context) =>
+  routes.onError((error, context) => {
     // A body that is not JSON is the caller's mistake, as the delivery routes answer it, not a
     // 500 carrying the parser's message.
-    error instanceof SyntaxError
-      ? context.json({ error: "Supply a valid request." }, 400)
-      : context.json(
-          { error: error.message },
-          error instanceof ApprovalNotFoundError
-            ? 404
-            : error instanceof ApprovalRefusedError ||
-                error instanceof z.ZodError
-              ? 400
-              : 500,
-        ),
-  );
+    if (error instanceof SyntaxError)
+      return context.json({ error: "Supply a valid request." }, 400);
+    const code =
+      error instanceof ApprovalRefusedError ? error.code : undefined;
+    const status =
+      error instanceof ApprovalNotFoundError
+        ? 404
+        : error instanceof ApprovalRefusedError || error instanceof z.ZodError
+          ? code === "QUESTION_ALREADY_ANSWERED" ||
+            code === "QUESTION_ANSWER_IN_PROGRESS"
+            ? 409
+            : 400
+          : 500;
+    return context.json(
+      { error: error.message, ...(code ? { code } : {}) },
+      status,
+    );
+  });
   routes.get("/", async (context) => {
     const query = context.req.query();
     const page = query.view === undefined ? undefined : z.object({
@@ -297,17 +303,44 @@ export function createApprovalRoutes(
         context.req.param("id"),
         input.response,
         input.answers,
+        context.req.raw.signal,
       ),
     );
   });
-  routes.post("/questions/:id/dismiss", async (context) =>
+  routes.post("/questions/:id/submission", async (context) =>
     context.json(
-      await service.dismissQuestion(
+      await service.claimQuestionSubmission(
         context.var.actor.id,
         context.req.param("id"),
       ),
     ),
   );
+  routes.post("/questions/:id/submission/release", async (context) => {
+    const input = z
+      .strictObject({ token: z.string().trim().min(1).max(128) })
+      .parse(await context.req.json());
+    return context.json(
+      await service.releaseQuestionSubmission(
+        context.var.actor.id,
+        context.req.param("id"),
+        input.token,
+      ),
+    );
+  });
+  routes.post("/questions/:id/dismiss", async (context) => {
+    const text = await context.req.text();
+    const raw: unknown = text.trim() ? JSON.parse(text) : {};
+    const input = z
+      .strictObject({ token: z.string().trim().min(1).max(128).optional() })
+      .parse(raw);
+    return context.json(
+      await service.dismissQuestion(
+        context.var.actor.id,
+        context.req.param("id"),
+        input.token,
+      ),
+    );
+  });
   routes.post("/bulk-decision", async (context) => {
     const input = z
       .strictObject({

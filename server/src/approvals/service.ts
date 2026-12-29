@@ -503,24 +503,51 @@ export function createApprovalService(
       id: string,
       response: string,
       answers?: Record<string, unknown>,
+      signal?: AbortSignal,
     ) {
       if (!questions)
         throw new ApprovalRefusedError(
           "Questions are unavailable in this deployment.",
         );
-      const result = await questions.respond(ownerUserId, id, response, answers);
+      const result = await questions.respond(
+        ownerUserId,
+        id,
+        response,
+        answers,
+        signal,
+      );
       if (result.threadId) {
         await options.unpauseThread?.(result.threadId).catch(() => undefined);
       }
       return { id: result.id, queued: result.queued };
     },
-    /** Close a question that cannot be answered any more (its conversation is gone). Resumes nothing. */
-    async dismissQuestion(ownerUserId: string, id: string) {
+    /** Claim the answer slot for an in-place chat answer so every client sees the lock. */
+    async claimQuestionSubmission(ownerUserId: string, id: string) {
       if (!questions)
         throw new ApprovalRefusedError(
           "Questions are unavailable in this deployment.",
         );
-      return questions.dismiss(ownerUserId, id);
+      return questions.claim(ownerUserId, id);
+    },
+    /** Release a claim after a failed send so the person can retry. */
+    async releaseQuestionSubmission(
+      ownerUserId: string,
+      id: string,
+      token: string,
+    ) {
+      if (!questions)
+        throw new ApprovalRefusedError(
+          "Questions are unavailable in this deployment.",
+        );
+      return questions.release(ownerUserId, id, token);
+    },
+    /** Close a question that cannot be answered any more (its conversation is gone). Resumes nothing. */
+    async dismissQuestion(ownerUserId: string, id: string, token?: string) {
+      if (!questions)
+        throw new ApprovalRefusedError(
+          "Questions are unavailable in this deployment.",
+        );
+      return questions.dismiss(ownerUserId, id, token);
     },
     async inbox(ownerUserId: string, page?: ApprovalPage) {
       const [result, enabled, rules, openQuestions] = await Promise.all([

@@ -17,7 +17,10 @@ import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   answerPersonQuestion,
   approvalInboxOptions,
+  claimQuestionSubmission,
   dismissPersonQuestion,
+  questionAnswerErrorMessage,
+  releaseQuestionSubmission,
 } from "@/lib/approvals";
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
 import { ensureThreadUnpaused } from "@/lib/conversations/thread-inbox";
@@ -88,14 +91,24 @@ export function PendingQuestion({
         onAnswer &&
         input.initiatorKind !== "responsibility"
       ) {
-        await onAnswer(input.response);
+        // Claim the server-side lock before sending: switching chats or remounting must not reopen
+        // the card while the answer is still in flight.
+        const claim = await claimQuestionSubmission(input.id);
+        try {
+          await onAnswer(input.response);
+        } catch (error) {
+          await releaseQuestionSubmission(input.id, claim.token).catch(
+            () => undefined,
+          );
+          throw error;
+        }
         setAnsweredIds((prev) => {
           const next = new Set(prev);
           next.add(input.id);
           return next;
         });
         try {
-          await dismissPersonQuestion(input.id);
+          await dismissPersonQuestion(input.id, claim.token);
         } catch (error) {
           toast.error(
             formatUserError(
@@ -110,19 +123,40 @@ export function PendingQuestion({
     },
     onSuccess: settled,
     onError: (error) => {
-      toast.error(formatUserError(error, "回答没发出去，请稍后重试。"));
+      void settled();
+      toast.error(
+        questionAnswerErrorMessage(
+          error,
+          formatUserError(error, "回答没发出去，请稍后重试。"),
+        ),
+      );
     },
   });
   const dismiss = useMutation({
-    mutationFn: dismissPersonQuestion,
+    mutationFn: (id: string) => dismissPersonQuestion(id),
     onSuccess: settled,
-    onError: (error) =>
-      toast.error(formatUserError(error, "这个问题没能关掉，请稍后重试。")),
+    onError: (error) => {
+      void settled();
+      toast.error(
+        questionAnswerErrorMessage(
+          error,
+          formatUserError(error, "这个问题没能关掉，请稍后重试。"),
+        ),
+      );
+    },
   });
   if (!presence.mounted || !shown) return null;
   const name =
     bots.data?.find((bot) => bot.id === shown.botId)?.name ?? "机器人";
-  const busy = answer.isPending || dismiss.isPending;
+  const serverLocked = shown.answerState === "submitting";
+  const busy = answer.isPending || dismiss.isPending || serverLocked;
+  const statusText = serverLocked
+    ? "答案已提交，正在传输…"
+    : answer.isPending
+      ? "正在提交…"
+      : dismiss.isPending
+        ? "正在关闭…"
+        : null;
   const expired = Boolean(
     shown.expiresAt && Date.parse(shown.expiresAt) <= Date.now(),
   );
@@ -144,6 +178,17 @@ export function PendingQuestion({
         ariaLabel={active ? `需要你回答：${shown.question}` : undefined}
         className="chat-question"
         eyebrow={`${name}需要你的回答`}
+        footerNote={
+          statusText ? (
+            <p
+              className="text-xs leading-relaxed text-[var(--ink-3)]"
+              data-testid="question-submitting"
+              role="status"
+            >
+              {statusText}
+            </p>
+          ) : undefined
+        }
         fullWidth={fullWidth}
         icon={<IconHelpCircle className="size-4" />}
         originTaskTitle={originTaskTitle ?? shown.originTaskTitle ?? null}
@@ -195,7 +240,7 @@ export function PendingQuestion({
               }
             }}
             questionText={shown.question}
-            sending={answer.isPending}
+            sending={answer.isPending || serverLocked}
           />
         </DecisionInsetSlot>
       </DecisionCard>
