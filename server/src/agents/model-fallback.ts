@@ -1193,6 +1193,7 @@ export function fallbackLanguageModel<T>(
         announceQuotaWait({ phase: "end", model: primaryId, outcome });
       };
       const skipped: { model: string; reason: FallbackSkipReason }[] = [];
+      let lastCandidateError: unknown = null;
       for (const id of list) {
         parentSignal?.throwIfAborted();
         if (id === primaryId) continue;
@@ -1268,6 +1269,7 @@ export function fallbackLanguageModel<T>(
         } catch (error) {
           if (parentSignal?.aborted) throw redactProviderErrorForContext(error);
           if (!stillCurrent()) throw redactProviderErrorForContext(error);
+          lastCandidateError = error;
           // 备用模型的任何错误都不该挡住下一个候选（以前 404「model not found」直接抛出，后面的候选和主模型都没机会，§101）。
           const subError = isSubscriptionError(error);
           if (subError) markModelPlanUnavailable(id, now());
@@ -1300,16 +1302,79 @@ export function fallbackLanguageModel<T>(
           });
         }
       }
-      // 这一次主模型是因为冷却被跳过的（没真的试）：候选都不行就再试一次主模型，它可能已经恢复了。
+      /*
+       * 这一次主模型是因为冷却被跳过的（没真的试）。滞回：冷却期内不回头试探主模型——
+       * 以前候选全失败时会立刻再打一次主模型，主模型仍被限流就每轮都撞一次，冷却到期前
+       * 来回抖动；现在只有冷却确实已经结束（例如候选链耗时跨过了冷却终点）才探测一次。
+       * 探测成功清零连续失败；探测失败按同一套退避继续延长冷却。
+       */
       if (!firstError) {
+        if (coolingDown(primaryId, now())) {
+          log({
+            type: "model-fallback",
+            event: "exhausted",
+            model: primaryId,
+            cooling: true,
+            skipped: skipped.map((row) => ({
+              model: row.model,
+              reason: row.reason,
+            })),
+            candidatesConfigured: list.length > 0,
+          });
+          closeQuotaWait("exhausted");
+          throw new FallbackExhaustedError(
+            lastCandidateError ??
+              new Error(`primary model ${primaryId} is cooling down`),
+            primaryId,
+            skipped,
+            list.length > 0,
+          );
+        }
         try {
           const probed = await primaryCall(primaryOptions);
+          if (stillCurrent()) {
+            failures.delete(primaryId);
+            refusalCounts.delete(primaryId);
+            refusalHolds.delete(primaryId);
+          }
           closeQuotaWait("recovered");
           return probed;
         } catch (probeError) {
           if (parentSignal?.aborted)
             throw redactProviderErrorForContext(probeError);
           if (!stillCurrent()) throw redactProviderErrorForContext(probeError);
+          const probeWhy =
+            probeError instanceof FirstOutputTimeout
+              ? ("unavailable" as const)
+              : fallbackReason(probeError);
+          if (probeWhy && probeWhy !== "rejected") {
+            const ms = cool(primaryId, probeWhy, probeError, now());
+            log({
+              type: "model-fallback",
+              event:
+                probeError instanceof FirstOutputTimeout
+                  ? "primary-timeout"
+                  : probeWhy === "quota"
+                    ? "primary-quota"
+                    : probeWhy === "refused"
+                      ? "primary-refused"
+                      : "primary-unavailable",
+              model: primaryId,
+              cooldownSeconds: Number.isFinite(ms)
+                ? Math.round(ms / 1000)
+                : null,
+              ...(probeWhy === "refused"
+                ? {
+                    refusalHold: Number.isFinite(ms) ? "timed" : "indefinite",
+                    consecutiveRefusals: refusalCounts.get(primaryId),
+                  }
+                : { consecutiveFailures: failures.get(primaryId) }),
+              error:
+                probeError instanceof FirstOutputTimeout
+                  ? probeError.message
+                  : errorSnippet(probeError),
+            });
+          }
           // 探测也失败：主模型与所有候选都不可用，同样按链式兜底耗尽给出原因（R3-2.2）。
           log({
             type: "model-fallback",

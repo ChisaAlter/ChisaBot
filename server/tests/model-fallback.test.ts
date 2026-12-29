@@ -107,7 +107,7 @@ describe("model-fallback", () => {
     expect(timedCooldown).toBe((2 * 60 + 30) * 60_000);
   });
 
-  test("switches to fallback on quota error, cools down primary, skips primary while cooled, and retries primary if all backups fail", async () => {
+  test("switches to fallback on quota error, cools down primary, and skips primary while cooled", async () => {
     let clock = 1_000_000;
     let primaryCalls = 0;
     let backupCalls = 0;
@@ -172,12 +172,195 @@ describe("model-fallback", () => {
     expect(primaryCalls).toBe(1);
     expect(backupCalls).toBe(2);
 
-    // Call 3: backup fails while primary was skipped -> falls back to probing primary
+    // Call 3: backup fails while primary is still cooling -> no probe of primary during cooldown
     primaryMode = "ok";
     backupMode = "fail";
-    const res3 = await wrapped.doGenerate({ prompt: [] });
-    expect(res3).toEqual({ text: "from-primary" });
+    const res3 = await wrapped
+      .doGenerate({ prompt: [] })
+      .catch((error: unknown) => error);
+    expect(res3).toBeInstanceOf(Error);
+    expect((res3 as Error).message).toContain("fallback model call failed:");
+    expect(primaryCalls).toBe(1);
+  });
+
+  test("failover hysteresis: primary is not probed during cooldown even when backups fail, and recovers after cooldown expires", async () => {
+    const { FallbackExhaustedError } = await import(
+      "../src/agents/model-fallback"
+    );
+    let clock = 10_000_000;
+    let primaryCalls = 0;
+    let backupCalls = 0;
+    let primaryMode: "quota" | "ok" = "quota";
+    let backupMode: "ok" | "fail" = "ok";
+    const cooldowns: number[] = [];
+
+    const primary: MockModel = {
+      modelId: "prov/primary",
+      doGenerate: async () => {
+        primaryCalls += 1;
+        if (primaryMode === "quota") {
+          throw Object.assign(new Error("Daily limit reached"), {
+            statusCode: 429,
+          });
+        }
+        return { text: "from-primary" };
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "primary" }]),
+      }),
+    };
+    const backup: MockModel = {
+      modelId: "prov/backup",
+      doGenerate: async () => {
+        backupCalls += 1;
+        if (backupMode === "fail") {
+          throw Object.assign(new Error("503 overloaded"), { statusCode: 503 });
+        }
+        return { text: "from-backup" };
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "backup" }]),
+      }),
+    };
+
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => ["prov/backup"],
+      build: () => backup,
+      now: () => clock,
+      firstOutputMs: 0,
+      log: (entry) => {
+        if (
+          entry.event === "primary-quota" &&
+          typeof entry.cooldownSeconds === "number"
+        ) {
+          cooldowns.push(entry.cooldownSeconds);
+        }
+      },
+    });
+
+    // t0: primary hits quota -> backup takes over, primary cools for 10 minutes.
+    expect(await wrapped.doGenerate({ prompt: [] })).toEqual({
+      text: "from-backup",
+    });
+    expect(primaryCalls).toBe(1);
+    expect(cooldowns).toEqual([600]);
+
+    // Within cooldown: backup answers every turn, primary is never touched.
+    clock += 60_000;
+    expect(await wrapped.doGenerate({ prompt: [] })).toEqual({
+      text: "from-backup",
+    });
+    clock += 8 * 60_000;
+    expect(await wrapped.doGenerate({ prompt: [] })).toEqual({
+      text: "from-backup",
+    });
+    expect(primaryCalls).toBe(1);
+
+    // Backup fails while primary is still cooling: repeated turns must not probe primary.
+    backupMode = "fail";
+    clock += 30_000; // 9m30s
+    const fail1 = await wrapped
+      .doGenerate({ prompt: [] })
+      .catch((error: unknown) => error);
+    expect(fail1).toBeInstanceOf(FallbackExhaustedError);
+    expect(primaryCalls).toBe(1);
+    clock += 10_000; // 9m40s
+    const fail2 = await wrapped
+      .doGenerate({ prompt: [] })
+      .catch((error: unknown) => error);
+    expect(fail2).toBeInstanceOf(FallbackExhaustedError);
+    expect(primaryCalls).toBe(1);
+
+    // Cooldown expires: primary is tried again and recovers.
+    primaryMode = "ok";
+    clock += 30_000; // 10m10s
+    expect(await wrapped.doGenerate({ prompt: [] })).toEqual({
+      text: "from-primary",
+    });
     expect(primaryCalls).toBe(2);
+
+    // Recovery clears the failure streak: the next quota failure starts at 10 minutes again.
+    primaryMode = "quota";
+    backupMode = "ok";
+    clock += 60_000;
+    expect(await wrapped.doGenerate({ prompt: [] })).toEqual({
+      text: "from-backup",
+    });
+    expect(primaryCalls).toBe(3);
+    expect(cooldowns).toEqual([600, 600]);
+    expect(backupCalls).toBeGreaterThan(0);
+  });
+
+  test("consecutive primary failures escalate cooldown without jitter and fallback success does not reset the streak", async () => {
+    let clock = 20_000_000;
+    let primaryCalls = 0;
+    let backupCalls = 0;
+    const cooldowns: number[] = [];
+
+    const primary: MockModel = {
+      modelId: "prov/primary",
+      doGenerate: async () => {
+        primaryCalls += 1;
+        throw Object.assign(new Error("Daily limit reached"), {
+          statusCode: 429,
+        });
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "primary" }]),
+      }),
+    };
+    const backup: MockModel = {
+      modelId: "prov/backup",
+      doGenerate: async () => {
+        backupCalls += 1;
+        return { text: "from-backup" };
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "backup" }]),
+      }),
+    };
+
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => ["prov/backup"],
+      build: () => backup,
+      now: () => clock,
+      firstOutputMs: 0,
+      log: (entry) => {
+        if (
+          entry.event === "primary-quota" &&
+          typeof entry.cooldownSeconds === "number"
+        ) {
+          cooldowns.push(entry.cooldownSeconds);
+        }
+      },
+    });
+
+    // Failure 1: 10 minutes.
+    await wrapped.doGenerate({ prompt: [] });
+    expect(cooldowns).toEqual([600]);
+
+    // 9m59s later still cooling: skipped, no primary call.
+    clock += 599_000;
+    await wrapped.doGenerate({ prompt: [] });
+    expect(primaryCalls).toBe(1);
+
+    // Cooldown expires; primary fails again -> 20 minutes (streak kept across fallback success).
+    clock += 2_000;
+    await wrapped.doGenerate({ prompt: [] });
+    expect(primaryCalls).toBe(2);
+    expect(cooldowns).toEqual([600, 1200]);
+
+    // 19 minutes later still cooling: skipped, no primary call.
+    clock += 19 * 60_000;
+    await wrapped.doGenerate({ prompt: [] });
+    expect(primaryCalls).toBe(2);
+
+    // Cooldown expires; primary fails again -> 40 minutes.
+    clock += 2 * 60_000;
+    await wrapped.doGenerate({ prompt: [] });
+    expect(primaryCalls).toBe(3);
+    expect(cooldowns).toEqual([600, 1200, 2400]);
+    expect(backupCalls).toBe(5);
   });
 
   test("firstOutputMs switches stalled stream before first content, but propagates mid-stream failure without cooling primary", async () => {

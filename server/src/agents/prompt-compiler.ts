@@ -15,6 +15,7 @@ import { chatScopeGuidance, type TurnContext } from "../../../shared/turn-contex
 import { sha256Hex } from "../lib/runtime-helpers";
 import { UNTRUSTED_GUIDANCE } from "../untrusted-content";
 import { type AnswerFirstMessage, answerFirstGuidance } from "./answer-first";
+import { currentTimeContext, USER_TIME_ZONE } from "./current-date";
 
 export type CompileTargetCore = "native" | "provider_core" | "desktop_job";
 
@@ -83,8 +84,13 @@ export interface TurnPromptSpec {
     connectedVendors?: readonly string[];
     bridgeCapabilitiesGuidance?: string;
   };
+  /** 本轮本地时间（测试注入）；缺省取当前时刻。 */
+  now?: Date;
+  /** 用户/部署时区；缺省用 {@link USER_TIME_ZONE}。 */
+  timeZone?: string;
   dynamic?: {
     currentDateContext?: string | null;
+    currentTimeContext?: string | null;
     personalMemoryContext?: string | null;
     answerFirstMessages?: readonly AnswerFirstMessage[];
     answerFirstText?: string | null;
@@ -390,16 +396,25 @@ function buildDynamicSystemMessages(
   spec: TurnPromptSpec,
   includeDynamic: boolean,
 ): Array<{ id: `dynamic:${string}`; label: string; content: string }> {
-  if (!includeDynamic || !spec.dynamic) return [];
+  if (!includeDynamic) return [];
   const items: Array<{ id: `dynamic:${string}`; label: string; content: string }> =
     [];
 
-  const dateCtx = spec.dynamic.currentDateContext?.trim();
+  // 每回合注入当前本地时间（按用户/部署时区），放在动态尾部，静态前缀与 sha256 保持不变。
+  const timeCtx =
+    spec.dynamic?.currentTimeContext?.trim() ||
+    currentTimeContext(
+      spec.now ?? new Date(),
+      spec.timeZone ?? USER_TIME_ZONE,
+    );
+  items.push({ id: "dynamic:time", label: "当前本地时间", content: timeCtx });
+
+  const dateCtx = spec.dynamic?.currentDateContext?.trim();
   if (dateCtx) {
     items.push({ id: "dynamic:date", label: "当前时间上下文", content: dateCtx });
   }
 
-  const memoryCtx = spec.dynamic.personalMemoryContext?.trim();
+  const memoryCtx = spec.dynamic?.personalMemoryContext?.trim();
   if (memoryCtx) {
     items.push({
       id: "dynamic:personal-memory",
@@ -409,8 +424,8 @@ function buildDynamicSystemMessages(
   }
 
   const answerFirstText =
-    spec.dynamic.answerFirstText?.trim() ??
-    (spec.dynamic.answerFirstMessages
+    spec.dynamic?.answerFirstText?.trim() ??
+    (spec.dynamic?.answerFirstMessages
       ? answerFirstGuidance(spec.dynamic.answerFirstMessages)
       : null);
   if (answerFirstText) {
@@ -421,7 +436,7 @@ function buildDynamicSystemMessages(
     });
   }
 
-  for (const [idx, extra] of (spec.dynamic.extraSystemMessages ?? []).entries()) {
+  for (const [idx, extra] of (spec.dynamic?.extraSystemMessages ?? []).entries()) {
     const trimmed = extra.trim();
     if (trimmed) {
       items.push({
