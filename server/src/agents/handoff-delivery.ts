@@ -24,6 +24,7 @@ import { withModelConnectionScope } from "../model-connection-context";
 import type { HandoffDelivery } from "./handoff-runner";
 import { guardBotTurn } from "./lifecycle";
 import { textOf } from "./message-text";
+import { isQuotaError } from "./model-fallback";
 
 /** Whatever runs an agent against a thread and records what it did. */
 
@@ -37,6 +38,44 @@ export class ThreadBusyError extends Error {
     this.name = "ThreadBusyError";
   }
 }
+
+/**
+ * The addressed Bot's model is paused on a quota / rate limit.
+ *
+ * A HOP THAT HIT A LIMIT IS NOT A FAILED HOP. The work is still wanted and the model will recover,
+ * so the runner releases it back to the queue rather than spending its attempts. What the asking
+ * side needs is the truth about why nothing has come back yet: the teammate's model, the reset
+ * time when the provider gave one, and that the task will continue on its own. Without this the
+ * asking Bot keeps telling the person the work is in progress while the hop silently retries.
+ */
+export class HandoffQuotaPausedError extends Error {
+  readonly model: string | null;
+  readonly reason: string | null;
+  readonly cooldownSeconds: number | null;
+  readonly indefinite: boolean;
+
+  constructor(input: {
+    model?: string | null;
+    reason?: string | null;
+    cooldownSeconds?: number | null;
+    indefinite?: boolean;
+    message?: string;
+  }) {
+    super(input.message ?? "The Bot's model is paused on its quota limit.");
+    this.name = "HandoffQuotaPausedError";
+    this.model = input.model ?? null;
+    this.reason = input.reason ?? null;
+    this.cooldownSeconds = input.cooldownSeconds ?? null;
+    this.indefinite = Boolean(input.indefinite);
+  }
+}
+
+type QuotaWaitInfo = {
+  model: string | null;
+  reason: string | null;
+  cooldownSeconds: number | null;
+  indefinite: boolean;
+};
 
 export type ThreadRunner = {
   readonly ownsThreadLease?: boolean;
@@ -558,6 +597,11 @@ function settled(
   return new Promise((resolve, reject) => {
     let failure: Error | undefined;
     let done = false;
+    let capacityWaiting = false;
+    let quotaWaiting = false;
+    let quota: QuotaWaitInfo | null = null;
+    let lastQuota: QuotaWaitInfo | null = null;
+    let quotaExhausted = false;
     /*
      * Declared before the subscription rather than closed over it, because an observable is entitled
      * to finish inside `subscribe` itself: a stream that is already complete calls back before the
@@ -593,6 +637,23 @@ function settled(
     const timer = executionDeadline(deadlineMs, () => {
       cancel(new Error(timedOut()));
     });
+    const syncTimer = () =>
+      timer.state(capacityWaiting || quotaWaiting ? "waiting" : "admitted");
+    const quotaFailure = (error: unknown): HandoffQuotaPausedError | null => {
+      const info = quota ?? lastQuota;
+      const quotaError =
+        isQuotaError(error) ||
+        (error instanceof Error && error.name === "HandoffQuotaPausedError") ||
+        (quotaExhausted && info?.reason === "quota");
+      if (!quotaError) return null;
+      return new HandoffQuotaPausedError({
+        model: info?.model ?? null,
+        reason: info?.reason ?? "quota",
+        cooldownSeconds: info?.cooldownSeconds ?? null,
+        indefinite: info?.indefinite ?? false,
+        message: error instanceof Error ? error.message : undefined,
+      });
+    };
     if (paused.aborted) {
       onPause();
     }
@@ -603,13 +664,61 @@ function settled(
           event.type === "CUSTOM" &&
           "name" in event &&
           event.name === "chisabot.capacity"
-        )
-          timer.state(
+        ) {
+          capacityWaiting =
             (event as BaseEvent & { value?: { status?: string } }).value
-              ?.status === "queued"
-              ? "waiting"
-              : "admitted",
-          );
+              ?.status === "queued";
+          syncTimer();
+        }
+        if (
+          event.type === "CUSTOM" &&
+          "name" in event &&
+          event.name === "chisabot.quota-wait"
+        ) {
+          const wait = (
+            event as BaseEvent & {
+              value?: {
+                phase?: string;
+                model?: string;
+                reason?: string;
+                cooldownSeconds?: number | null;
+                indefinite?: boolean;
+                outcome?: string;
+              };
+            }
+          ).value;
+          if (wait?.phase === "begin") {
+            quota = {
+              model: typeof wait.model === "string" ? wait.model : null,
+              reason: typeof wait.reason === "string" ? wait.reason : null,
+              cooldownSeconds:
+                typeof wait.cooldownSeconds === "number"
+                  ? wait.cooldownSeconds
+                  : null,
+              indefinite: Boolean(wait.indefinite),
+            };
+            lastQuota = quota;
+            quotaWaiting = true;
+            syncTimer();
+          } else if (wait?.phase === "candidate-skip") {
+            if (!quota) {
+              quota = {
+                model: typeof wait.model === "string" ? wait.model : null,
+                reason: null,
+                cooldownSeconds: null,
+                indefinite: false,
+              };
+              lastQuota = quota;
+            }
+            quotaWaiting = true;
+            syncTimer();
+          } else if (wait?.phase === "end") {
+            if (wait.outcome === "exhausted") quotaExhausted = true;
+            quotaWaiting = false;
+            quota = null;
+            syncTimer();
+          }
+        }
         // Compared as a string rather than through the enum: `@ag-ui/client` re-exports the types
         // this file needs and not that value, and adding a second AG-UI package for one constant
         // would be a dependency to keep in step for no gain.
@@ -620,18 +729,21 @@ function settled(
           );
         }
       },
-      error: (error: unknown) =>
+      error: (error: unknown) => {
+        const quotaError = quotaFailure(error);
         finish(() =>
-          reject(error instanceof Error ? error : new Error(String(error))),
-        ),
+          reject(
+            quotaError ??
+              (error instanceof Error ? error : new Error(String(error))),
+          ),
+        );
+      },
       complete: () =>
-        finish(() =>
-          cancellation
-            ? reject(cancellation)
-            : failure
-              ? reject(failure)
-              : resolve(),
-        ),
+        finish(() => {
+          if (cancellation) return reject(cancellation);
+          if (failure) return reject(quotaFailure(failure) ?? failure);
+          resolve();
+        }),
     });
     // The stream that finished inside `subscribe`: `finish` had nothing to unsubscribe from at the
     // time, and the subscription it could not reach is this one.
