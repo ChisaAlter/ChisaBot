@@ -24,6 +24,7 @@ const preferencesPatch = z
     notificationFrequency: z.enum(NOTIFICATION_FREQUENCIES).optional(),
     notificationSound: z.enum(NOTIFICATION_SOUNDS).optional(),
     busySendMode: z.enum(BUSY_SEND_MODES).optional(),
+    continueUnfinishedWork: z.boolean().optional(),
   })
   .refine((patch) => Object.keys(patch).length > 0);
 

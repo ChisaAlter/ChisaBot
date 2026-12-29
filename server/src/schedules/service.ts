@@ -363,7 +363,13 @@ export type ScheduleDeps = {
     instanceRef: string;
     title: string;
     instruction: string;
-  }) => Promise<{ ok: boolean; text: string; error?: string | null }>;
+  }) => Promise<{
+    ok: boolean;
+    text: string;
+    error?: string | null;
+    /** 任务在等待窗口内没跑完，结果稍后由后台投递回合送回原线程。 */
+    timedOut?: boolean;
+  }>;
   /** 可选：自定义只读条件探测执行器；省略时复用当前会话的 runTurn/runImTurn。 */
   probeCondition?: TurnRunner;
   now?: () => Date;
@@ -1506,6 +1512,31 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
     return rows.length;
   }
 
+  /**
+   * 把例程触发消息落进线程历史（幂等）。绑定子代理实例的例程不跑普通回合，触发消息不会由
+   * runTurn 持久化；后台任务完成后的投递回合需要从历史里读到例程指令，所以这里先补上。
+   */
+  async function appendThreadMessage(
+    threadId: string,
+    owner: string,
+    message: Message,
+  ): Promise<boolean> {
+    const rows = await sql.unsafe<{ id: string }[]>(
+      `UPDATE chisabot_local_threads t
+          SET messages = t.messages || $3::jsonb,
+              updated_at = now()
+        WHERE t.id = $1 AND t.owner_user_id = $2
+          AND jsonb_typeof(t.messages) = 'array'
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(t.messages) AS x(m)
+             WHERE x.m->>'id' = $4
+          )
+        RETURNING t.id`,
+      [threadId, owner, JSON.stringify([message]), message.id],
+    );
+    return rows.length > 0;
+  }
+
   async function removeSilentRunMessages(
     threadId: string,
     owner: string,
@@ -1943,20 +1974,47 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             const result =
               instanceRef && runAgentInstance
                 ? await (async () => {
-                    const sub = await runAgentInstance({
-                      ownerUserId: row.owner_user_id,
-                      botId: row.agent_id,
+                    const firingMessage = message;
+                    await appendThreadMessage(
                       threadId,
-                      instanceRef,
-                      title: row.title,
-                      instruction: row.instruction,
+                      row.owner_user_id,
+                      firingMessage,
+                    ).catch((error) => {
+                      logger.warn(
+                        JSON.stringify({
+                          type: "schedule-firing-message-append-failed",
+                          schedule: row.id,
+                          run: runId,
+                          reason: reasonWithoutStatement(error).slice(0, 200),
+                        }),
+                      );
                     });
-                    return {
-                      replyText: sub.text,
-                      toolErrors: sub.ok
-                        ? undefined
-                        : [sub.error || sub.text || "子代理执行失败"],
-                    };
+                    let keepFiringMessage = false;
+                    try {
+                      const sub = await runAgentInstance({
+                        ownerUserId: row.owner_user_id,
+                        botId: row.agent_id,
+                        threadId,
+                        instanceRef,
+                        title: row.title,
+                        instruction: row.instruction,
+                      });
+                      keepFiringMessage = sub.timedOut === true;
+                      return {
+                        replyText: sub.text,
+                        toolErrors: sub.ok
+                          ? undefined
+                          : [sub.error || sub.text || "子代理执行失败"],
+                      };
+                    } finally {
+                      if (!keepFiringMessage) {
+                        await removeSilentRunMessages(
+                          threadId,
+                          row.owner_user_id,
+                          firingMessage.id,
+                        ).catch(() => {});
+                      }
+                    }
                   })()
                 : await runTurn({
                     ownerUserId: row.owner_user_id,

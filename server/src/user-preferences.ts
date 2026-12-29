@@ -7,12 +7,29 @@ import {
 import type { Database } from "./db/client";
 import { users } from "./db/schema";
 
+/**
+ * 服务端扩展偏好：`continueUnfinishedWork` 控制机器人是否在回合结束后继续未完成的工作
+ * （自动 follow-up / 续跑）。默认 true 保持现状；关闭后只停主动续跑，断线恢复与审批续执行不受影响。
+ * 共享类型在 shared/user-preferences.ts（本波不改 shared），这里以扩展类型承载并原样保留未知 JSON。
+ */
+export type ServerUserPreferences = UserPreferences & {
+  /** Optional on the type so existing test doubles and older stored JSON stay assignable. */
+  continueUnfinishedWork?: boolean;
+};
+
+export const DEFAULT_CONTINUE_UNFINISHED_WORK = true;
+
+const DEFAULT_SERVER_USER_PREFERENCES: ServerUserPreferences = {
+  ...DEFAULT_USER_PREFERENCES,
+  continueUnfinishedWork: DEFAULT_CONTINUE_UNFINISHED_WORK,
+};
+
 export type UserPreferencesStore = {
-  read: (userId: string) => Promise<UserPreferences>;
+  read: (userId: string) => Promise<ServerUserPreferences>;
   patch: (
     userId: string,
-    preferences: Partial<UserPreferences>,
-  ) => Promise<UserPreferences>;
+    preferences: Partial<ServerUserPreferences>,
+  ) => Promise<ServerUserPreferences>;
   clearMainBotIfMatches?: (
     userId: string,
     expectedAgentId: string,
@@ -21,25 +38,45 @@ export type UserPreferencesStore = {
 
 /** Expose supported preferences while retaining unrelated stored JSON for other readers. */
 function supportedPreferences(
-  stored: Partial<UserPreferences> | null,
-): UserPreferences {
-  const merged = { ...DEFAULT_USER_PREFERENCES, ...stored };
+  stored: Partial<ServerUserPreferences> | null,
+): ServerUserPreferences {
+  const merged = { ...DEFAULT_SERVER_USER_PREFERENCES, ...stored };
   const result = Object.fromEntries(
-    Object.keys(DEFAULT_USER_PREFERENCES).map((key) => [
+    Object.keys(DEFAULT_SERVER_USER_PREFERENCES).map((key) => [
       key,
-      merged[key as keyof UserPreferences],
+      merged[key as keyof ServerUserPreferences],
     ]),
-  ) as UserPreferences;
+  ) as ServerUserPreferences;
   return {
     ...result,
     busySendMode: normalizeBusySendMode(result.busySendMode),
+    continueUnfinishedWork: result.continueUnfinishedWork !== false,
   };
+}
+
+let configuredStore: UserPreferencesStore | undefined;
+
+/** Register the deployment store so turn entry points can read preferences without a handle. */
+export function configureUserPreferencesStore(store: UserPreferencesStore): void {
+  configuredStore = store;
+}
+
+/** Read the continue-unfinished-work switch; missing store/read failures keep the default (on). */
+export async function readContinueUnfinishedWork(
+  userId: string,
+): Promise<boolean> {
+  if (!configuredStore) return DEFAULT_CONTINUE_UNFINISHED_WORK;
+  try {
+    return (await configuredStore.read(userId)).continueUnfinishedWork !== false;
+  } catch {
+    return DEFAULT_CONTINUE_UNFINISHED_WORK;
+  }
 }
 
 export function createUserPreferencesStore(
   database: Database,
 ): UserPreferencesStore {
-  return {
+  const store: UserPreferencesStore = {
     async read(userId) {
       const [user] = await database
         .select({ preferences: users.preferences })
@@ -79,4 +116,6 @@ export function createUserPreferencesStore(
       return rows.length > 0;
     },
   };
+  configureUserPreferencesStore(store);
+  return store;
 }

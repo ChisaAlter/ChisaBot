@@ -532,6 +532,7 @@ export async function createAutomationServices(deps: {
             if (timedOut) {
               return {
                 ok: true,
+                timedOut: true,
                 text: `子代理任务「${task.title}」（#${task.id.slice(0, 8)}）仍在后台运行，完成后会回到对话。`,
               };
             }

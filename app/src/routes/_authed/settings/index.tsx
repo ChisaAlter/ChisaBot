@@ -7,6 +7,7 @@ import { useState } from "react";
 import { PageRows, PageShell } from "@/components/layout/page-shell";
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
 import { BusySendModePreference } from "@/components/settings/busy-send-mode-preference";
+import { ContinueUnfinishedWorkPreference } from "@/components/settings/continue-unfinished-work-preference";
 import { LanguagePreference } from "@/components/settings/language-preference";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
 import { SettingsRow } from "@/components/settings/settings-primitives";
@@ -81,6 +82,7 @@ function RouteComponent() {
           <LanguagePreference />
           <DesktopPreferences />
           <BusySendModePreference />
+          <ContinueUnfinishedWorkPreference />
           <ShowThinkingPreference />
           <PrivacyMaskPreference />
           <SettingsRow

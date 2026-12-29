@@ -368,6 +368,11 @@ export const en: MessageDictionary = {
     "No queue: send while the AI is replying and let it decide whether to interrupt the current task or move it to the background. Press ⌘/Ctrl + Enter to queue just this once.",
   "settings.general.busySend.description.queue":
     "Queue: messages wait above the composer and send in order after the current turn, and you can edit, reorder, or jump the queue at any time. Press ⌘/Ctrl + Enter to interrupt just this once.",
+  "settings.general.continueUnfinishedWork.title": "Continue unfinished work",
+  "settings.general.continueUnfinishedWork.description":
+    "On by default: the bot keeps working on unfinished tasks after a reply. Turn off to stop automatic continuation while keeping disconnect recovery.",
+  "settings.general.continueUnfinishedWork.saveFailed":
+    "Could not save the continue unfinished work setting",
   "settings.general.showThinking.title": "Show thinking process",
   "settings.general.showThinking.description":
     "Show the model's reasoning and elapsed time above each reply.",
@@ -500,6 +505,12 @@ export const en: MessageDictionary = {
     "Choose whether messages interrupt the AI (it decides whether to interrupt or move the task to the background) or wait in a queue",
   "settings.item.general.busy-send-mode.keywords":
     "busy send queue interrupt 忙碌 排队 插话",
+  "settings.item.general.continue-unfinished-work.title":
+    "Continue unfinished work",
+  "settings.item.general.continue-unfinished-work.description":
+    "On by default: the bot keeps working on unfinished tasks after a reply. Turn off to stop automatic continuation while keeping disconnect recovery.",
+  "settings.item.general.continue-unfinished-work.keywords":
+    "continue unfinished follow-up 继续 未完成 续跑",
   "settings.item.general.show-thinking.title": "Show thinking process",
   "settings.item.general.show-thinking.description":
     "Off by default to keep replies concise; when on, shows the reasoning and elapsed time above AI replies",

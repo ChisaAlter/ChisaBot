@@ -399,6 +399,24 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         ],
       },
       {
+        id: "continue-unfinished-work",
+        title: "继续未完成的工作",
+        description:
+          "默认开启：机器人完成回合后会主动续跑未完成的工作；关闭后不再自动续跑，断线恢复仍保留",
+        find: "继续未完成的工作",
+        keywords: [
+          "继续",
+          "未完成",
+          "续跑",
+          "自动继续",
+          "follow-up",
+          "continue",
+          "unfinished",
+          "continueUnfinishedWork",
+          "jxww",
+        ],
+      },
+      {
         id: "show-thinking",
         title: "显示思考过程",
         description:
