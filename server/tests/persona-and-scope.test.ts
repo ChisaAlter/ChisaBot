@@ -735,6 +735,8 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
       claim: async () => workQueueItems.splice(0, 1),
       renew: async () => true,
       release: async () => true,
+      requeue: async () => true,
+      requeueOwned: async () => 0,
       finish: async () => true,
       purge: async () => 0,
     };

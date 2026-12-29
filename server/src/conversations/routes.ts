@@ -34,6 +34,7 @@ import {
   createTurnConcurrencyLimiter,
   TurnConcurrencyLimitError,
 } from "../rate-limit";
+import { getRuntimeQuiesceController } from "../runtime/quiesce";
 import { admitCommandWithCorePin } from "./admit-with-core-pin";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
@@ -215,6 +216,35 @@ export function createConversationRoutes(options: {
     const verified = getVerifiedConversationContext(context.req.raw);
     return verified?.hasParsedBody ? verified.parsedBody : context.req.json();
   };
+  /**
+   * 把在途命令写回与崩溃恢复相同的持久入口：命令回到 `accepted` 并分配新 runId，
+   * 重启后由 `recoverConversations` 的 `commands.pending()` 自动开始一次。
+   * 幂等：重复调用只会命中同一条命令，不会产生第二条待执行记录。
+   */
+  async function requeueInFlightCommand(
+    record: ConversationCommandRecord,
+  ): Promise<boolean> {
+    const current = await backend.commands.get(
+      record.owner_user_id,
+      record.thread_id,
+      record.command_id,
+    );
+    if (
+      !current ||
+      !["accepted", "queued", "dispatched"].includes(current.status)
+    ) {
+      return false;
+    }
+    await backend.commands.status(record.thread_id, record.run_id, "failed");
+    const nextRunId = randomUUID();
+    const accepted = await backend.commands.accept(
+      record.owner_user_id,
+      record.bot_id,
+      { ...record.input, runId: nextRunId },
+      { runId: nextRunId },
+    );
+    return accepted.record.status === "accepted";
+  }
   async function dispatch(
     record: ConversationCommandRecord,
     agent: AbstractAgent,
@@ -222,9 +252,17 @@ export function createConversationRoutes(options: {
     onSettled?: () => void,
   ) {
     let settled = false;
+    const unregisterRequeue = getRuntimeQuiesceController().registerTurnRequeue(
+      record.run_id,
+      async () => {
+        if (settled) return;
+        await requeueInFlightCommand(record);
+      },
+    );
     const settle = () => {
       if (settled) return;
       settled = true;
+      unregisterRequeue();
       onSettled?.();
     };
     const logDispatchError = (error: unknown) => {

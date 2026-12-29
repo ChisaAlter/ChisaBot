@@ -48,6 +48,10 @@ import {
   type MidTurnControlParticipant,
 } from "../conversations/mid-turn-control";
 import { deviceCwdResourceKey } from "../conversations/runtime-resource-locks";
+import {
+  registerProviderCoreStopBridge,
+  retireOtherEngineSessions,
+} from "./core-engine-service";
 import type { CoreSessionLedger } from "./core-session-ledger";
 import type {
   AgentCoreStore,
@@ -334,6 +338,10 @@ export class ProviderCoreRuntimeAgent
     private readonly configuration: ProviderCoreRuntimeConfiguration,
   ) {
     super({ agentId: configuration.botId });
+    registerProviderCoreStopBridge(
+      configuration.ownerUserId,
+      configuration.localAgents,
+    );
   }
 
   run(input: RunAgentInput): Observable<BaseEvent> {
@@ -854,6 +862,19 @@ export class ProviderCoreRuntimeAgent
           throw new Error("用户已停止这一轮。");
         }
 
+        // 切到新的 provider 前先把旧 provider 任务与旧 DSH 会话真正停掉，再失效会话缓存。
+        await retireOtherEngineSessions({
+          runInTx: cfg.coreStore.runInTx,
+          ownerUserId: cfg.ownerUserId,
+          botId: cfg.botId,
+          threadId: input.threadId,
+          keepCanonicalTarget: canonicalTarget,
+          keepRunId: input.runId,
+          localAgents: cfg.localAgents,
+          reason: "已切换到新的智能体提供方，旧会话已停止。",
+          graceMs: stopGraceMs,
+          timeoutMs: stopGraceMs,
+        }).catch(() => {});
         await cfg.coreStore
           .invalidateOtherEngineSessions({
             threadId: input.threadId,
