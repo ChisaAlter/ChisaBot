@@ -30,7 +30,6 @@ import {
   BUSY_SEND_AWAIT_ACTIVE_MS,
   type QueuedMessage as InboxQueuedMessage,
   type InboxTriagePayload,
-  inboxPausedFor,
   inboxSourceIdForRetry,
   normalizeInboxTriage,
   type QueueMessageResponse,
@@ -367,9 +366,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         onOpenSideChatRef.current?.(initialQuestion || undefined);
         return "queued";
       }
-      const mode: BusySendMode = inboxPausedFor(channel.threadId)
-        ? "queue"
-        : (modeOverride ?? getBusySendMode());
+      const mode: BusySendMode = modeOverride ?? getBusySendMode();
       const messageId = newId();
       const message = {
         id: messageId,
@@ -764,16 +761,12 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     (text: string) => {
       const said = text.trim();
       if (!said) return;
-      const paused = inboxPausedFor(channel.threadId);
-      // 正在回答或队列暂停时：进收件箱走当前 BusySendMode（§38.1），不再报「代理仍在处理另一个请求」。
-      if (
-        paused ||
-        turnsRef.current > 0 ||
-        agentRef.current.isLiveTurnRunning
-      ) {
+      // 正在回答时：进收件箱走当前 BusySendMode（§38.1），不再报「代理仍在处理另一个请求」。
+      // 暂停且空闲时直接发新消息（服务端 fresh user turn 会自动解除暂停），不再把消息塞进待发队列。
+      if (turnsRef.current > 0 || agentRef.current.isLiveTurnRunning) {
         const messageId = newId();
         void queueMessage(channel.threadId, said, messageId, {
-          mode: paused ? "queue" : getBusySendMode(),
+          mode: getBusySendMode(),
           onResponse: (body) => recordInboxTriage(messageId, body),
         }).then((outcome) => {
           if (outcome === "send")

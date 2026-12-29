@@ -373,15 +373,15 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         id: "busy-send-mode",
         title: "AI 忙碌时发送消息",
         description:
-          "控制 AI 回复期间直接智能插话（自动判断打断或将当前任务转入后台）或进入排队等待",
+          "控制 AI 回复期间直接发送（自动判断继续当前回复或将当前任务转入后台）或排队等待",
         find: "AI 忙碌时发送消息",
         weight: 2,
         keywords: [
           "排队",
           "不排队",
           "排队等待",
-          "插话",
-          "智能插话",
+          "直接发送",
+          "智能发送",
           "打断",
           "转后台",
           "后台子代理",

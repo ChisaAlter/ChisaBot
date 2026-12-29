@@ -945,14 +945,14 @@ export async function queueMessage(
       return "failed";
     }
     if (!body.queued) {
-      if (inboxPausedFor(threadId)) {
-        // 旧服务端在暂停且 runner 空闲时会回 queued:false；客户端仍按队列暂停语义留住这条，
+      if (inboxPausedFor(threadId) && mode === "queue") {
+        // 旧服务端在暂停且 runner 空闲时会回 queued:false；排队模式仍按暂停语义留住这条，
         // 等继续队列时再发送，绝不把暂停态消息直接开成新 run。
         update("held", { deliveryMode: "queue", holdReason: "user_stop" });
         broadcastInboxSync(threadId);
         return "queued";
       }
-      if (options.parkWhenInactive) {
+      if (options.parkWhenInactive && !inboxPausedFor(threadId)) {
         update("queued", { deliveryMode: mode });
         broadcastInboxSync(threadId);
         return "queued";
@@ -1012,6 +1012,7 @@ export async function queueMessage(
       update(
         body.status === "held" ||
           (inboxPausedFor(threadId) &&
+            (body.mode ?? mode) === "queue" &&
             !["paused", "owed", "stopped"].includes(body.status ?? ""))
           ? "held"
           : ["paused", "owed", "stopped"].includes(body.status ?? "")
@@ -1963,7 +1964,8 @@ export function applyInboxState(threadId: string, state: InboxState) {
           ? "held"
           : item.status === "paused"
             ? "paused"
-            : item.status === "queued" && !state.paused
+            : item.status === "queued" &&
+                (!state.paused || item.deliveryMode !== "queue")
               ? "queued"
               : resolvedHoldReason
                 ? "held"
@@ -1982,7 +1984,9 @@ export function applyInboxState(threadId: string, state: InboxState) {
       active.delete(old.id);
     } else if (!known.has(old.id) && !old.remote) {
       next.push(
-        state.paused && old.status === "queued"
+        state.paused &&
+        old.status === "queued" &&
+        old.deliveryMode === "queue"
           ? { ...old, status: "held" }
           : old,
       );
@@ -2003,7 +2007,8 @@ export function applyInboxState(threadId: string, state: InboxState) {
         ? "held"
         : item.status === "paused"
           ? "paused"
-          : item.status === "queued" && !state.paused
+          : item.status === "queued" &&
+              (!state.paused || item.deliveryMode !== "queue")
             ? "queued"
             : resolvedHoldReason
               ? "held"

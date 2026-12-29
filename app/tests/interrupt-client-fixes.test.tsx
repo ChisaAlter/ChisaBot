@@ -167,6 +167,7 @@ describe("F1 · QueueDock failed/paused item actions", () => {
     const view = render(
       h(Providers, null, h(mod.QueueDock, { threadId: "t-fail" })),
     );
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(view.getByTestId("queue-dock-retry-fail-1")).toBeTruthy();
     expect(view.getByTestId("queue-dock-edit-fail-1")).toBeTruthy();
     expect(view.getByTestId("queue-dock-remove-fail-1")).toBeTruthy();
@@ -246,6 +247,7 @@ describe("F1 · QueueDock failed/paused item actions", () => {
     const view = render(
       h(Providers, null, h(mod.QueueDock, { threadId: "t-clear" })),
     );
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     fireEvent.click(view.getByTestId("queue-dock-clear-held"));
     await act(async () => {
       await Promise.resolve();
@@ -283,6 +285,7 @@ describe("F1 · QueueDock failed/paused item actions", () => {
     expect(view.getByTestId("queue-dock-held-banner").textContent).toContain(
       "队列已暂停，等待继续发送",
     );
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(view.queryByTestId("queue-dock-edit-p-1")).toBeNull();
     expect(view.queryByTestId("queue-dock-promote-p-1")).toBeNull();
     expect(view.queryByTestId("queue-dock-up-p-1")).toBeNull();

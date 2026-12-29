@@ -7,6 +7,7 @@ export const zhCN = {
   // ── Common ─────────────────────────────────────────────
   "common.retry": "重试",
   "common.viewDetails": "查看详情",
+  "common.details": "详情",
   "common.cancel": "取消",
   "common.save": "保存",
   "common.back": "返回",
@@ -336,12 +337,12 @@ export const zhCN = {
   "settings.general.language.zh-CN": "简体中文",
   "settings.general.language.en": "English",
   "settings.general.busySend.title": "AI 忙碌时发送消息",
-  "settings.general.busySend.smart": "智能插话",
+  "settings.general.busySend.smart": "直接发送",
   "settings.general.busySend.queue": "排队等待",
   "settings.general.busySend.description.smart":
-    "不排队：AI 正在回复时直接发送，由 AI 自动判断打断当前任务，或将当前任务转入后台继续。按 ⌘/Ctrl + Enter 可临时改为排队。",
+    "不排队：AI 正在回复时直接发送，由 AI 判断是继续当前回复还是把当前任务转入后台。按 ⌘/Ctrl + Enter 可临时改为排队。",
   "settings.general.busySend.description.queue":
-    "排队：先进入输入框上方队列，本轮结束后按顺序发送，支持随时编辑、排序或插队。按 ⌘/Ctrl + Enter 可临时直接插话。",
+    "排队：消息先排队，本轮结束后按顺序发送，可随时编辑、排序或提前发送。按 ⌘/Ctrl + Enter 可临时直接发送。",
   "settings.general.continueUnfinishedWork.title": "继续未完成的工作",
   "settings.general.continueUnfinishedWork.description":
     "默认开启：机器人完成回合后会主动续跑未完成的工作；关闭后不再自动续跑，断线恢复仍保留。",
@@ -544,7 +545,7 @@ export const zhCN = {
   "chat.composer.configureModelTitle":
     "前往配置聊天模型，保存后可一键返回继续发送草稿",
   "chat.composer.sendTitle": "发送消息 (Enter)",
-  "chat.composer.interjectTitle": "插话发送 (Enter)",
+  "chat.composer.interjectTitle": "发送 (Enter)",
   "chat.composer.queueTitle": "加入队列 (Enter)",
   "chat.composer.adminModelHint": "请联系管理员配置模型",
   "chat.composer.selectFile": "选择文件",
@@ -588,19 +589,19 @@ export const zhCN = {
   "chat.composer.placeholder.default": "输入消息…",
   "chat.composer.placeholder.full": "有什么想让机器人帮你做的？用 @ 指定机器人",
   "chat.composer.placeholder.agent": "给{name}发消息",
-  "chat.composer.placeholder.busySmartPortrait": "可直接输入插话…",
+  "chat.composer.placeholder.busySmartPortrait": "正在回复，可继续输入…",
   "chat.composer.placeholder.busySmart":
-    "正在回复，可直接输入插话…（Esc 停止）",
-  "chat.composer.placeholder.busyQueuePortrait": "输入后加入队列…",
+    "正在回复，可继续输入…（Esc 停止）",
+  "chat.composer.placeholder.busyQueuePortrait": "输入后稍后发送…",
   "chat.composer.placeholder.busyQueue":
-    "{subject}，回车加入队列…（{shortcut} 插话 · Esc 停止）",
+    "{subject}，回车稍后发送…（{shortcut} 直接发送 · Esc 停止）",
   "chat.composer.placeholder.busySmartSubject":
     "{subject}，回车直接发送…（{shortcut} 排队 · Esc 停止）",
   "chat.composer.placeholder.replying": "正在回复",
   "chat.composer.placeholder.replyingAgent": "{name}正在回复",
-  "chat.composer.busySendAria.queue": "加入待发队列",
-  "chat.composer.busySendAria.smart": "立即发送（智能打断或转后台）",
-  "chat.composer.busySendTitle.queue": "加入队列 (Enter) · {shortcut} 直接插话",
+  "chat.composer.busySendAria.queue": "排队发送",
+  "chat.composer.busySendAria.smart": "直接发送",
+  "chat.composer.busySendTitle.queue": "排队发送 (Enter) · {shortcut} 直接发送",
   "chat.composer.busySendTitle.smart": "直接发送 (Enter) · {shortcut} 改为排队",
 
   // ── Errors ─────────────────────────────────────────────
@@ -920,6 +921,7 @@ export const zhCN = {
   "work.thought": "已思考",
   "work.thoughtDoneSteps": "已思考并完成 {count} 步",
   "work.thoughtWith": "已思考 · {label}",
+  "work.partialDone": "部分步骤未完成",
   "work.thinkingProcess": "思考过程",
   "work.steps": "步骤",
   "work.seconds": "{count} 秒",
@@ -1348,7 +1350,10 @@ export const zhCN = {
   "queue.resume": "继续队列",
   "queue.clearing": "清空中…",
   "queue.clear": "清空队列",
-  "queue.title": "待发队列 · {count} 条",
+  "queue.title": "已排队 {count} 条",
+  "queue.queuedHint": "已排队，稍后发送",
+  "queue.queuedHintCount": "已排队 {count} 条，稍后发送",
+  "queue.failedHint": "有消息未发送成功",
   "queue.collapse": "收起",
   "queue.expand": "展开",
   "queue.listAria": "待发送消息队列",
@@ -1374,7 +1379,7 @@ export const zhCN = {
   "queue.moveDownAria": "下移第 {index} 条消息",
   "queue.moveDown": "下移",
   "queue.promoteAria": "立刻发送",
-  "queue.promoteTitle": "插队立刻发送",
+  "queue.promoteTitle": "立刻发送",
   "queue.promote": "立刻发送",
   "queue.removeQueuedAria": "移除排队消息",
   "quotes.contextAria": "已引用的上下文",
@@ -1675,48 +1680,38 @@ export const zhCN = {
   "friendly.fallback.hint":
     "可能是模型不可用（例如已下线）或这一轮被打断了。换一个模型再试，或点「重试」。",
   "friendly.r0.title": "还没有配置模型密钥",
-  "friendly.r0.hint": "请在模型设置中添加密钥，或联系管理员配置后再发送。",
+  "friendly.r0.hint": "请管理员在模型设置里配置后再试。",
   "friendly.r0.link": "配置模型",
   "friendly.r1.title": "当前模型网关开启了本地隐私脱敏，不能直接发送图片",
   "friendly.r1.hint":
-    "本地隐私脱敏仅处理文字，这张图片没有发出去。请点「撤回这条消息」移除图片后再继续对话，或在网关设置（Settings → Privacy）中调整隐私策略。",
+    "这张图没有发出去。可以撤回这条消息，或换用支持图片的模型。",
   "friendly.r2.title": "当前所选模型不支持读取图片",
-  "friendly.r2.hint":
-    "点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型再试，也可以点「撤回这条消息」改用文字描述。",
+  "friendly.r2.hint": "这张图我看不了。换一个支持图片的模型再试。",
   "friendly.r3.title": "备用模型也未能完成回答",
-  "friendly.r3.hint":
-    "主模型未能继续，备用模型也没能接管——原因附在错误详情里（额度冷却、服务暂不可用、不在套餐内或模型已下线）。请按原因稍候重试、切换模型；没有备用模型或全部不可用时，管理员可在模型设置中配置或检查备用模型。",
+  "friendly.r3.hint": "主模型和备用模型都没能完成这次回答。稍后重试，或换一个模型。",
   "friendly.r4.title": "这一步操作未能确认结果",
   "friendly.r4.hint":
     "工具连接中断或本轮授权已结束。已有操作可能已经执行，请先核对结果，再决定是否重试。",
   "friendly.r5.title": "智能体运行时无法连接",
-  "friendly.r5.hint":
-    "服务器连不上智能体运行时。请管理员检查运行时服务后点「重试」。",
+  "friendly.r5.hint": "服务器暂时连不上智能体运行时。请稍后重试。",
   "friendly.r6.title": "服务器内部处理出错",
-  "friendly.r6.hint":
-    "这是服务端内部异常，不是模型本身不可用，切换模型无法解决。请点「复制错误详情」发给管理员排查，或稍后点「重试」。",
+  "friendly.r6.hint": "这是服务端内部异常，不是模型问题。请稍后重试。",
   "friendly.r7.title": "模型服务商要求先完成实名认证",
-  "friendly.r7.hint":
-    "请到该模型服务商的控制台完成实名认证，或在下方切换到其他模型后重试。",
+  "friendly.r7.hint": "请到模型服务商控制台完成实名认证，或换一个模型。",
   "friendly.r8.title": "模型服务商不支持服务器所在地区",
-  "friendly.r8.hint":
-    "该服务商不向服务器所在的国家或地区提供这个模型。请在下方切换到其他模型，或请管理员换用可用的服务商或线路。",
+  "friendly.r8.hint": "该服务商不向服务器所在地区提供这个模型。请换一个模型。",
   "friendly.r9.title": "这个模型需要 ClinePass 对应套餐",
-  "friendly.r9.hint":
-    "当前 ClinePass 账号没有订阅这个模型所需的套餐。点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型，也可以开通对应套餐后点「重试」。",
+  "friendly.r9.hint": "当前账号没有订阅这个模型所需的套餐。换一个模型，或开通套餐后重试。",
   "friendly.r10.title": "这个模型需要对应的订阅套餐",
-  "friendly.r10.hint":
-    "当前账号没有订阅这个模型所需的套餐。换一个模型，或开通对应套餐后点「重试」。",
+  "friendly.r10.hint": "当前账号没有订阅这个模型所需的套餐。换一个模型，或开通套餐后重试。",
   "friendly.r11.title": "模型登录已失效",
-  "friendly.r11.hint":
-    "服务商登录已过期或被撤销，请到管理后台（模型 / Magpie）重新登录后再试，或先切换到其他模型。",
+  "friendly.r11.hint": "服务商登录已过期，请管理员重新登录后再试，或先换一个模型。",
   "friendly.r12.title": "模型密钥无效或已过期",
-  "friendly.r12.hint": "请检查管理后台中的模型凭据，或切换到其他模型。",
+  "friendly.r12.hint": "请管理员检查模型凭据，或换一个模型。",
   "friendly.r13.title": "模型额度不足",
   "friendly.r13.hint": "账户余额或额度已用完。充值后重试，或切换到其他模型。",
   "friendly.r14.title": "模型服务商拒绝了这次请求（403）",
-  "friendly.r14.hint":
-    "当前凭据没有使用这个模型的权限。换一个模型，或请管理员检查模型凭据和套餐。",
+  "friendly.r14.hint": "当前凭据没有使用这个模型的权限。换一个模型，或请管理员检查凭据和套餐。",
   "friendly.r15.title": "请求太频繁，被模型服务商限流",
   "friendly.r15.hint": "稍等片刻再重试，或切换到其他模型。",
   "friendly.r16.title": "请求被模型的内容安全策略拦截",
@@ -1740,10 +1735,9 @@ export const zhCN = {
   "friendly.r24.title": "网络连接中断",
   "friendly.r24.hint": "请检查网络后重试。",
   "friendly.r25.title": "找不到所选模型",
-  "friendly.r25.hint": "该模型可能已下线，请在下方切换模型。",
+  "friendly.r25.hint": "该模型可能已下线，请换一个模型。",
   "friendly.r26.title": "这个模型已经下线了",
-  "friendly.r26.hint":
-    "服务商不再提供这个模型。点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型再发。",
+  "friendly.r26.hint": "服务商不再提供这个模型。请换一个模型再发。",
   "friendly.link.modelSettings": "模型设置",
   "browser.tool.computer_navigate": "打开了页面",
   "browser.tool.computer_read": "读取了页面",

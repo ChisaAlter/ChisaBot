@@ -379,13 +379,14 @@ function ModelPickerImpl({
   const hasCompactBadges = activeReasoningEffort !== "default";
   const pillClassName = cn(
     "model-pill",
-    hasCompactBadges && "max-w-[248px]",
+    hasCompactBadges && "max-w-[320px]",
     (modelMissing || catalogFailed) && "model-pill-warn",
     saving && "model-pill-busy",
   );
   const pillTitle = setupRequired
     ? "配置模型后即可选择"
     : [
+        `当前模型 · ${state.data.model}`,
         state.data.overrideModel
           ? `机器人默认模型 · ${state.data.model}`
           : `部署默认 · ${state.data.defaultModel}`,

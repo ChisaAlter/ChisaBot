@@ -472,13 +472,13 @@ function BrowserLiveCardImpl({
         {stepCount > 0 ? (
           <button
             aria-expanded={stepsOpen}
-            aria-label={stepsOpen ? "收起详细步骤" : "展开详细步骤"}
+            aria-label={stepsOpen ? "收起详情" : "展开详情"}
             className="tl-inline-btn shrink-0"
             data-testid="browser-live-steps-toggle"
             onClick={() => setStepsOpen((open) => !open)}
             type="button"
           >
-            <span>{`${stepCount} 步`}</span>
+            <span>{"详情"}</span>
             <IconChevronDown
               aria-hidden="true"
               className={cn(
@@ -605,7 +605,6 @@ function BrowserLiveCardImpl({
     >
       {embeddedInTimeline ? (
         <TurnTimelineNode
-          meta={stepCount > 0 ? `${stepCount} 步` : undefined}
           state={running ? "running" : issues > 0 ? "failed" : "done"}
           title={resolvedPhase}
         >
@@ -613,7 +612,6 @@ function BrowserLiveCardImpl({
         </TurnTimelineNode>
       ) : (
         <TurnTimeline
-          meta={stepCount > 0 ? `${stepCount} 步` : undefined}
           open={running ? true : undefined}
           streaming={running}
           summary={stepLabel}

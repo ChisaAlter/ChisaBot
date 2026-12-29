@@ -559,6 +559,7 @@ describe("HOME-395 retest Bug C · held steer ownership", () => {
         h(mod.QueueDock, { threadId: "t-c1", items: mod.queuedFor("t-c1") }),
       ),
     );
+    fireEvent.click(view.getByTestId("queue-dock-toggle"));
     expect(view.getByTestId("queue-dock-item-m-own").textContent).not.toContain(
       "其他设备",
     );

@@ -206,6 +206,59 @@ describe("work-card thinking duration freeze & restart", () => {
     expect(toolView.queryByTestId("chat-work-reasoning")).toBeNull();
   });
 
+
+  test("default showThinking=false hides generic done step counts and elapsed time", () => {
+    const key = `turn-generic-hidden-${Math.random()}`;
+    workCard.turnStartedAt(key, 10_000);
+    workCard.markTurnRunEnded(key, 20_000);
+    const calls = Array.from({ length: 3 }, (_, index) => ({
+      id: `c-${index}`,
+      name: "computer_read_file",
+      arguments: "{}",
+      done: true,
+    }));
+    const view = render(
+      h(workCard.WorkRow, {
+        calls,
+        live: false,
+        showThinking: false,
+        turnKey: key,
+      }),
+    );
+    expect(view.container.firstChild).toBeNull();
+    expect(
+      workCard.hasVisibleWorkRow({
+        calls,
+        live: false,
+        showThinking: false,
+      }),
+    ).toBe(false);
+
+    const webKey = `turn-web-visible-${Math.random()}`;
+    workCard.turnStartedAt(webKey, 10_000);
+    workCard.markTurnRunEnded(webKey, 20_000);
+    const webCalls = [
+      {
+        id: "w-1",
+        name: "web_search",
+        arguments: JSON.stringify({ query: "天气" }),
+        done: true,
+      },
+    ];
+    const webView = render(
+      h(workCard.WorkRow, {
+        calls: webCalls,
+        live: false,
+        showThinking: false,
+        turnKey: webKey,
+      }),
+    );
+    const trigger = webView.getByTestId("chat-work-done");
+    expect(trigger.textContent).toContain("搜索 1 次");
+    expect(trigger.textContent).not.toContain("秒");
+    expect(trigger.textContent).not.toContain("步");
+  });
+
   test("unknown turnKey and sub-second turns return null safely", () => {
     const unknownKey = `turn-unknown-${Math.random()}`;
     workCard.markTurnRunEnded(unknownKey, 50_000);

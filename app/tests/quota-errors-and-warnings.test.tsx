@@ -393,17 +393,7 @@ describe("selectQuotaWarning and myQuotaQueryOptions", () => {
 });
 
 describe("Stopped error card UI", () => {
-  test("account quota error hides retry & switch-model, navigates to /settings/quota, and copies detail", async () => {
-    const copiedTexts: string[] = [];
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (text: string) => {
-          copiedTexts.push(text);
-        },
-      },
-    });
-
+  test("account quota error keeps only the /settings/quota action and no copy button", async () => {
     const rawReason =
       "已达到每日 Token 配额上限（100,000 / 100,000），将在 UTC 00:00 重置";
     const { view, router } = await renderWithRouter(
@@ -416,16 +406,8 @@ describe("Stopped error card UI", () => {
 
     expect(view.queryByTestId("transcript-switch-model")).toBeNull();
     expect(view.queryByText("重试")).toBeNull();
-    expect(view.getByTestId("transcript-withdraw")).toBeTruthy();
-
-    const copyBtn = view.getByTestId("transcript-copy-error");
-    expect(copyBtn.textContent).toContain("复制错误详情");
-    fireEvent.click(copyBtn);
-    await waitFor(() => {
-      expect(copiedTexts).toEqual([rawReason]);
-      expect(copyBtn.dataset.copied).toBe("true");
-      expect(copyBtn.textContent).toContain("已复制");
-    });
+    expect(view.queryByTestId("transcript-withdraw")).toBeNull();
+    expect(view.queryByTestId("transcript-copy-error")).toBeNull();
 
     const settingsLink = view.getByTestId("transcript-settings-link");
     expect(settingsLink.textContent).toContain("查看配额与用量");
@@ -435,7 +417,7 @@ describe("Stopped error card UI", () => {
     });
   });
 
-  test("upstream 402 error keeps switch-model and links to /admin/models only for admins", async () => {
+  test("upstream 402 error links admins to /admin/models and offers members only switch-model", async () => {
     const adminClient = createTestClient();
     adminClient.setQueryData(mods.authKeys.currentUser(), {
       id: "admin-1",
@@ -454,8 +436,8 @@ describe("Stopped error card UI", () => {
       adminClient,
     );
 
-    expect(view.getByTestId("transcript-switch-model")).toBeTruthy();
-    expect(view.getByTestId("transcript-copy-error")).toBeTruthy();
+    expect(view.queryByTestId("transcript-switch-model")).toBeNull();
+    expect(view.queryByTestId("transcript-copy-error")).toBeNull();
     const settingsLink = view.getByTestId("transcript-settings-link");
     expect(settingsLink.textContent).toContain("模型设置");
     fireEvent.click(settingsLink);
@@ -485,9 +467,10 @@ describe("Stopped error card UI", () => {
 
     expect(memberResult.view.getByTestId("transcript-switch-model")).toBeTruthy();
     expect(memberResult.view.queryByTestId("transcript-settings-link")).toBeNull();
+    expect(memberResult.view.queryByTestId("transcript-withdraw")).toBeNull();
   });
 
-  test("stacks action buttons inside .chat-error-body below prose and collapsible detail", async () => {
+  test("keeps one retry action inside .chat-error-body below prose and collapsible detail", async () => {
     let retried = 0;
     let withdrawn = 0;
     const rawReason = "HTTP 400 invalid_request: unsupported attachment format";
@@ -520,7 +503,7 @@ describe("Stopped error card UI", () => {
     expect(body?.contains(actions)).toBe(true);
     expect(actions?.parentElement).toBe(body);
 
-    const toggle = view.getByRole("button", { name: "查看详情" });
+    const toggle = view.getByRole("button", { name: "详情" });
     fireEvent.click(toggle);
     await waitFor(() => {
       const detail = card.querySelector<HTMLElement>(".chat-error-detail");
@@ -537,10 +520,10 @@ describe("Stopped error card UI", () => {
       ).toBe(true);
     });
 
-    expect(view.getByTestId("transcript-switch-model")).toBeTruthy();
-    fireEvent.click(view.getByTestId("transcript-withdraw"));
+    expect(view.queryByTestId("transcript-switch-model")).toBeNull();
+    expect(view.queryByTestId("transcript-withdraw")).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "重试" }));
-    expect(withdrawn).toBe(1);
+    expect(withdrawn).toBe(0);
     expect(retried).toBe(1);
   });
 });

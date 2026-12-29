@@ -170,7 +170,7 @@ describe("busySendMode store & BusySendModePreference", () => {
     expect(queueBtn.getAttribute("aria-checked")).toBe("true");
     expect(smartBtn.getAttribute("aria-checked")).toBe("false");
     expect(view.getByTestId("busy-send-mode-row").textContent).toContain(
-      "输入框上方队列",
+      "消息先排队",
     );
 
     await act(async () => {
@@ -243,7 +243,7 @@ describe("busySendMode store & BusySendModePreference", () => {
   });
 
   test("is discoverable via settings search keywords", () => {
-    for (const query of ["排队", "不排队", "插话", "后台子代理", "busySendMode"]) {
+    for (const query of ["排队", "不排队", "直接发送", "后台子代理", "busySendMode"]) {
       const hits = mod.searchSettings(query, {
         admin: false,
         desktop: false,
@@ -322,16 +322,16 @@ describe("resolveBusySubmitMode & composer busy copy", () => {
     expect(mod.busyComposerPlaceholder("smart", "Chisa")).toContain(
       "Chisa正在回复",
     );
-    expect(mod.busyComposerPlaceholder("queue")).toContain("加入队列");
+    expect(mod.busyComposerPlaceholder("queue")).toContain("稍后发送");
     expect(
       mod.busyComposerPlaceholder("queue", "Chisa", { portrait: true }),
-    ).toBe("输入后加入队列…");
+    ).toBe("输入后稍后发送…");
     expect(
       mod.busyComposerPlaceholder("smart", undefined, { portrait: true }),
-    ).toBe("可直接输入插话…");
+    ).toBe("正在回复，可继续输入…");
 
-    expect(mod.busySendAriaLabel("smart")).toContain("智能打断");
-    expect(mod.busySendAriaLabel("queue")).toBe("加入待发队列");
+    expect(mod.busySendAriaLabel("smart")).toBe("直接发送");
+    expect(mod.busySendAriaLabel("queue")).toBe("排队发送");
     expect(mod.busySendTitle("smart", { isMac: true })).toContain("⌘↵");
     expect(mod.busySendTitle("queue", { isMac: false })).toContain("Ctrl+↵");
   });

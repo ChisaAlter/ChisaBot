@@ -1130,57 +1130,6 @@ export async function executeRun(
     const forwardedProps = input.forwardedProps as
       | Record<string, unknown>
       | undefined;
-    const explicitResume = Boolean(forwardedProps?.chisabotInboxResume);
-    const serverDispatchedTurn = Boolean(
-      forwardedProps?.chisabotQueueDrain ||
-        forwardedProps?.chisabotDemoteHandoff ||
-        forwardedProps?.chisabotWorkerDelivery ||
-        request.persistedInputMessages !== undefined ||
-        request.continuationRunId,
-    );
-    if (
-      !request.recover &&
-      !explicitResume &&
-      !serverDispatchedTurn &&
-      (await host.inbox.isPaused(threadId))
-    ) {
-      const [admittedCommand] = await host.store.database.$client.unsafe(
-        "SELECT 1 FROM chisabot_conversation_commands WHERE thread_id=$1 AND run_id=$2 LIMIT 1",
-        [threadId, entry.runId],
-      );
-      if (admittedCommand) {
-        const pausedRow = await host.store.thread(threadId);
-        const pausedStoredIds = new Set(
-          pausedRow.messages.map((message) => message.id),
-        );
-        const pausedDead = await tombstones(host.store.database, threadId);
-        const freshWhilePaused = dropTombstoned(
-          input.messages,
-          pausedDead,
-        ).filter(
-          (message) =>
-            message.role === "user" &&
-            !pausedStoredIds.has(message.id) &&
-            !isWorkerResult(message),
-        );
-        if (freshWhilePaused.length) {
-          for (const message of freshWhilePaused) {
-            await host.inbox.enqueue({
-              threadId,
-              ownerUserId: pausedRow.owner_user_id,
-              message,
-              deliveryMode: "steer",
-              initialStatus: "held",
-              holdReason: "user_stop",
-            });
-          }
-          throw new LocalConversationError(
-            "队列已暂停，消息已加入待继续队列。",
-            409,
-          );
-        }
-      }
-    }
     // Claim and run-record creation are atomic. A duplicate ID never releases the existing lease.
     let alreadyTerminal = false;
     await host.store.database.$client.begin(async (transaction) => {

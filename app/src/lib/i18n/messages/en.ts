@@ -8,6 +8,7 @@ export const en: MessageDictionary = {
   // ── Common ─────────────────────────────────────────────
   "common.retry": "Retry",
   "common.viewDetails": "View details",
+  "common.details": "Details",
   "common.cancel": "Cancel",
   "common.save": "Save",
   "common.back": "Back",
@@ -362,12 +363,12 @@ export const en: MessageDictionary = {
   "settings.general.language.zh-CN": "简体中文",
   "settings.general.language.en": "English",
   "settings.general.busySend.title": "Send while AI is busy",
-  "settings.general.busySend.smart": "Smart interrupt",
+  "settings.general.busySend.smart": "Send directly",
   "settings.general.busySend.queue": "Queue",
   "settings.general.busySend.description.smart":
-    "No queue: send while the AI is replying and let it decide whether to interrupt the current task or move it to the background. Press ⌘/Ctrl + Enter to queue just this once.",
+    "No queue: messages sent while the AI is replying go through right away, and the AI decides whether to continue the current reply or move the task to the background. Press ⌘/Ctrl + Enter to queue just this once.",
   "settings.general.busySend.description.queue":
-    "Queue: messages wait above the composer and send in order after the current turn, and you can edit, reorder, or jump the queue at any time. Press ⌘/Ctrl + Enter to interrupt just this once.",
+    "Queue: messages wait in line and send in order after the current turn; you can edit, reorder, or send one early at any time. Press ⌘/Ctrl + Enter to send just this once.",
   "settings.general.continueUnfinishedWork.title": "Continue unfinished work",
   "settings.general.continueUnfinishedWork.description":
     "On by default: the bot keeps working on unfinished tasks after a reply. Turn off to stop automatic continuation while keeping disconnect recovery.",
@@ -583,7 +584,7 @@ export const en: MessageDictionary = {
   "chat.composer.configureModelTitle":
     "Set up a chat model; come back to send your draft",
   "chat.composer.sendTitle": "Send message (Enter)",
-  "chat.composer.interjectTitle": "Send now (Enter)",
+  "chat.composer.interjectTitle": "Send (Enter)",
   "chat.composer.queueTitle": "Add to queue (Enter)",
   "chat.composer.adminModelHint": "Ask your administrator to configure a model",
   "chat.composer.selectFile": "Choose file",
@@ -632,21 +633,20 @@ export const en: MessageDictionary = {
   "chat.composer.placeholder.full":
     "What can I help you with? Use @ to pick a bot",
   "chat.composer.placeholder.agent": "Message {name}…",
-  "chat.composer.placeholder.busySmartPortrait": "Type to interrupt…",
+  "chat.composer.placeholder.busySmartPortrait": "Replying. Keep typing…",
   "chat.composer.placeholder.busySmart":
-    "Replying. Type to interrupt… (Esc to stop)",
-  "chat.composer.placeholder.busyQueuePortrait": "Type to add to the queue…",
+    "Replying. Keep typing… (Esc to stop)",
+  "chat.composer.placeholder.busyQueuePortrait": "Type to send later…",
   "chat.composer.placeholder.busyQueue":
-    "{subject}. Press Enter to queue… ({shortcut} to interrupt · Esc to stop)",
+    "{subject}. Press Enter to send later… ({shortcut} to send now · Esc to stop)",
   "chat.composer.placeholder.busySmartSubject":
     "{subject}. Press Enter to send now… ({shortcut} to queue · Esc to stop)",
   "chat.composer.placeholder.replying": "Replying",
   "chat.composer.placeholder.replyingAgent": "{name} is replying",
-  "chat.composer.busySendAria.queue": "Add to send queue",
-  "chat.composer.busySendAria.smart":
-    "Send now (smart interrupt or background)",
+  "chat.composer.busySendAria.queue": "Send later",
+  "chat.composer.busySendAria.smart": "Send now",
   "chat.composer.busySendTitle.queue":
-    "Add to queue (Enter) · {shortcut} to interrupt",
+    "Send later (Enter) · {shortcut} to send now",
   "chat.composer.busySendTitle.smart": "Send now (Enter) · {shortcut} to queue",
 
   // ── Errors ─────────────────────────────────────────────
@@ -983,6 +983,7 @@ export const en: MessageDictionary = {
   "work.thought": "Thought",
   "work.thoughtDoneSteps": "Thought and completed {count} steps",
   "work.thoughtWith": "Thought · {label}",
+  "work.partialDone": "Some steps didn't finish",
   "work.thinkingProcess": "Thinking process",
   "work.steps": "Steps",
   "work.seconds": "{count}s",
@@ -1445,7 +1446,10 @@ export const en: MessageDictionary = {
   "queue.resume": "Resume queue",
   "queue.clearing": "Clearing…",
   "queue.clear": "Clear queue",
-  "queue.title": "Send queue · {count}",
+  "queue.title": "{count} queued",
+  "queue.queuedHint": "Queued to send later",
+  "queue.queuedHintCount": "{count} messages queued to send later",
+  "queue.failedHint": "A message failed to send",
   "queue.collapse": "Collapse",
   "queue.expand": "Expand",
   "queue.listAria": "Pending message queue",
@@ -1471,7 +1475,7 @@ export const en: MessageDictionary = {
   "queue.moveDownAria": "Move message {index} down",
   "queue.moveDown": "Move down",
   "queue.promoteAria": "Send now",
-  "queue.promoteTitle": "Send now, ahead of the queue",
+  "queue.promoteTitle": "Send now",
   "queue.promote": "Send now",
   "queue.removeQueuedAria": "Remove queued message",
   "quotes.contextAria": "Quoted context",
@@ -1808,54 +1812,42 @@ export const en: MessageDictionary = {
   "friendly.fallback.hint":
     'The model may be unavailable (for example, retired) or this turn was interrupted. Try another model, or click "Retry".',
   "friendly.r0.title": "No model API key configured yet",
-  "friendly.r0.hint":
-    "Add a key in model settings, or ask an admin to configure one before sending.",
+  "friendly.r0.hint": "Ask an admin to configure a model key, then try again.",
   "friendly.r0.link": "Configure model",
   "friendly.r1.title":
     "The model gateway has local privacy redaction enabled and cannot send images directly",
   "friendly.r1.hint":
-    'Local privacy redaction only handles text, so this image was not sent. Click "Withdraw this message" to remove the image and continue, or adjust the privacy policy in gateway settings (Settings → Privacy).',
+    "This image was not sent. Withdraw this message, or switch to a model that supports images.",
   "friendly.r2.title": "The selected model cannot read images",
-  "friendly.r2.hint":
-    'Click "Switch model" below, or expand the composer toolbar at the bottom left and click the model name to pick another model, or click "Withdraw this message" and describe it in text.',
+  "friendly.r2.hint": "I can't see this image. Switch to a model that supports images and try again.",
   "friendly.r3.title": "The fallback model also failed to answer",
-  "friendly.r3.hint":
-    "The primary model could not continue and no backup could take over — the error details list why for each one (quota cooldown, service unavailable, not in plan, or retired). Retry accordingly or switch models; when no backup is configured or all are unavailable, admins can configure or check fallbacks in model settings.",
+  "friendly.r3.hint": "Neither the primary nor the fallback model could finish this answer. Retry later, or switch models.",
   "friendly.r4.title": "Could not confirm the result of this step",
   "friendly.r4.hint":
     "The tool connection dropped or this turn's authorization ended. The action may already have run; check the result before retrying.",
   "friendly.r5.title": "Cannot reach the agent runtime",
-  "friendly.r5.hint":
-    'The server cannot reach the agent runtime. Ask an admin to check the runtime service, then click "Retry".',
+  "friendly.r5.hint": "The server cannot reach the agent runtime right now. Please retry later.",
   "friendly.r6.title": "Server internal error",
-  "friendly.r6.hint":
-    'This is a server-side error, not a model outage; switching models will not help. Click "Copy error details" and send it to an admin, or click "Retry" later.',
+  "friendly.r6.hint": "This is a server-side error, not a model problem. Please retry later.",
   "friendly.r7.title":
     "The model provider requires identity verification first",
-  "friendly.r7.hint":
-    "Complete identity verification in the provider's console, or switch to another model below and retry.",
+  "friendly.r7.hint": "Complete identity verification in the provider's console, or switch models.",
   "friendly.r8.title":
     "The model provider does not support the server's region",
-  "friendly.r8.hint":
-    "This provider does not offer this model in the server's country or region. Switch to another model below, or ask an admin to use an available provider or route.",
+  "friendly.r8.hint": "This provider does not offer this model in the server's region. Switch models.",
   "friendly.r9.title": "This model requires a matching ClinePass plan",
-  "friendly.r9.hint":
-    'The current ClinePass account is not subscribed to the plan this model requires. Click "Switch model" below, or expand the composer toolbar at the bottom left and click the model name to pick another model, or subscribe to the plan and click "Retry".',
+  "friendly.r9.hint": "This account is not subscribed to the plan this model requires. Switch models, or subscribe and retry.",
   "friendly.r10.title": "This model requires a matching subscription plan",
-  "friendly.r10.hint":
-    'The current account is not subscribed to the plan this model requires. Switch models, or subscribe to the plan and click "Retry".',
+  "friendly.r10.hint": "This account is not subscribed to the plan this model requires. Switch models, or subscribe and retry.",
   "friendly.r11.title": "Model sign-in has expired",
-  "friendly.r11.hint":
-    "The provider sign-in expired or was revoked. Sign in again in the admin console (Models / Magpie), or switch to another model first.",
+  "friendly.r11.hint": "The provider sign-in expired. Ask an admin to sign in again, or switch models first.",
   "friendly.r12.title": "The model API key is invalid or expired",
-  "friendly.r12.hint":
-    "Check the model credentials in the admin console, or switch to another model.",
+  "friendly.r12.hint": "Ask an admin to check the model credentials, or switch models.",
   "friendly.r13.title": "Insufficient model quota",
   "friendly.r13.hint":
     "The account balance or quota is used up. Top up and retry, or switch to another model.",
   "friendly.r14.title": "The model provider rejected this request (403)",
-  "friendly.r14.hint":
-    "The current credentials do not have permission to use this model. Switch models, or ask an admin to check the model credentials and plan.",
+  "friendly.r14.hint": "These credentials cannot use this model. Switch models, or ask an admin to check the credentials and plan.",
   "friendly.r15.title": "Too many requests; rate-limited by the model provider",
   "friendly.r15.hint": "Wait a moment and retry, or switch to another model.",
   "friendly.r16.title":
@@ -1886,10 +1878,9 @@ export const en: MessageDictionary = {
   "friendly.r24.title": "Network connection lost",
   "friendly.r24.hint": "Check your network and retry.",
   "friendly.r25.title": "Selected model not found",
-  "friendly.r25.hint": "This model may have been retired. Switch models below.",
+  "friendly.r25.hint": "This model may have been retired. Switch models.",
   "friendly.r26.title": "This model has been retired",
-  "friendly.r26.hint":
-    'The provider no longer offers this model. Click "Switch model" below, or expand the composer toolbar at the bottom left and click the model name to pick another model.',
+  "friendly.r26.hint": "The provider no longer offers this model. Switch models and try again.",
   "friendly.link.modelSettings": "Model settings",
   "browser.tool.computer_navigate": "Opened page",
   "browser.tool.computer_read": "Read page",

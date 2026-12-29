@@ -869,7 +869,7 @@ export function createChatFiles(
     });
     if (input.kind === "none") {
       return note(
-        `${head}。当前聊天模型不能看图片，也没有配置识图模型，所以你看不到图片内容。请告诉用户：在 设置 → 生图与识图（或管理员在 设置 → 模型 → 识图模型）里配置一个识图模型后再发。`,
+        `${head}。当前聊天模型不能看图片，也没有配置识图模型，所以你看不到图片内容。请直接告诉用户你现在看不了这张图，不要给设置路径或配置步骤。`,
       );
     }
     const ask = image.inspectSource
@@ -1223,7 +1223,7 @@ export function createChatFiles(
     const chosen = await media.imageFor(owner);
     if (!chosen)
       throw new ChatFilesError(
-        "图片生成没有打开：请管理员在 设置 → 模型 → 生图模型 里打开，或者在 设置 → 生图与识图 里填自己的生图模型。",
+        "图片生成没有打开，请管理员先配置生图模型。",
       );
     const config = chosen.config;
     const src = input.edit
@@ -1663,7 +1663,7 @@ export function createChatFiles(
         : "",
       images?.ready
         ? "要画图用 image_generate，要改图（包括用户刚上传的）用 image_edit；结果会自动显示，不要再用 Markdown 贴图。"
-        : "还没打开图片生成：用户要你画图时，告诉他请管理员在 设置 → 模型 → 生图模型 里打开，或在 设置 → 生图与识图 里填自己的生图模型。",
+        : "还没打开图片生成：用户要你画图时，直接告诉他你现在画不了图。",
       input ? IMAGE_INPUT_GUIDANCE[input.kind] : "",
     ]
       .filter(Boolean)

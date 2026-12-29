@@ -582,7 +582,7 @@ describe("review wave 1 server regressions", () => {
     }
   }, 30000);
 
-  test("paused thread holds POST /inbox message without starting a run or clearing pause", async () => {
+  test("paused thread smart send while idle returns queued:false without starting a run or clearing pause", async () => {
     const { handle, backend, dispatched } = await setup();
     try {
       const threadId = `th-paused-post-${Date.now()}`;
@@ -598,13 +598,8 @@ describe("review wave 1 server regressions", () => {
         mode: "smart",
       });
       expect(res.status).toBe(200);
-      expect(res.json.queued).toBe(true);
-      expect(res.json.held).toBe(true);
-      expect(res.json.status).toBe("held");
-      expect(res.json.inboxItemId).toBe("p1");
-      const item = await backend.inbox.get(threadId, "p1");
-      expect(item?.status).toBe("held");
-      expect(item?.holdReason).toBe("user_stop");
+      expect(res.json.queued).toBe(false);
+      expect(await backend.inbox.get(threadId, "p1")).toBeNull();
       expect(await backend.inbox.isPaused(threadId)).toBe(true);
       expect(dispatched).toEqual([]);
       expect(await transcriptIds(handle, threadId)).not.toContain("p1");
@@ -613,7 +608,38 @@ describe("review wave 1 server regressions", () => {
     }
   }, 30000);
 
-  test("paused thread normal send is held and rejected without starting a run", async () => {
+  test("paused thread queue-mode send stays held without starting a run or clearing pause", async () => {
+    const { handle, backend, dispatched } = await setup();
+    try {
+      const threadId = `th-paused-queue-post-${Date.now()}`;
+      await backend.client.getOrCreateThread({
+        threadId,
+        userId: OWNER_ID,
+        agentId: BOT_ID,
+      });
+      await backend.inbox.pause(threadId, undefined, "user_stop");
+      const res = await req(backend, threadId, "POST", {
+        id: "p1q",
+        text: "暂停时排队的新消息",
+        mode: "queue",
+      });
+      expect(res.status).toBe(200);
+      expect(res.json.queued).toBe(true);
+      expect(res.json.held).toBe(true);
+      expect(res.json.status).toBe("held");
+      expect(res.json.inboxItemId).toBe("p1q");
+      const item = await backend.inbox.get(threadId, "p1q");
+      expect(item?.status).toBe("held");
+      expect(item?.holdReason).toBe("user_stop");
+      expect(await backend.inbox.isPaused(threadId)).toBe(true);
+      expect(dispatched).toEqual([]);
+      expect(await transcriptIds(handle, threadId)).not.toContain("p1q");
+    } finally {
+      await handle.close();
+    }
+  }, 30000);
+
+  test("paused thread fresh user send unpauses and runs instead of holding", async () => {
     const { handle, backend } = await setup();
     try {
       const threadId = `th-paused-run-${Date.now()}`;
@@ -664,15 +690,14 @@ describe("review wave 1 server regressions", () => {
             complete: () => resolve(),
           });
       });
+      await ctrl.started;
+      ctrl.finish();
       await done;
-      expect(error).toBeInstanceOf(Error);
-      expect((error as { status?: number }).status).toBe(409);
-      const item = await backend.inbox.get(threadId, "p2");
-      expect(item?.status).toBe("held");
-      expect(item?.holdReason).toBe("user_stop");
-      expect(await backend.inbox.isPaused(threadId)).toBe(true);
-      expect(ctrl.runCount()).toBe(0);
-      expect(await transcriptIds(handle, threadId)).not.toContain("p2");
+      expect(error).toBeUndefined();
+      expect(await backend.inbox.isPaused(threadId)).toBe(false);
+      expect(ctrl.runCount()).toBe(1);
+      expect(await backend.inbox.get(threadId, "p2")).toBeNull();
+      expect(await transcriptIds(handle, threadId)).toContain("p2");
     } finally {
       await handle.close();
     }
