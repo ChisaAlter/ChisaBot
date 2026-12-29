@@ -3,6 +3,14 @@ import {
   SHAPE_ANCHORS,
   type ShapeGeometry,
 } from "@/lib/agents/avatar-shapes";
+import {
+  createSpring,
+  retargetSpring,
+  type SpringConfig,
+  type SpringState,
+  springSettled,
+  stepSpring,
+} from "@/lib/motion";
 
 /**
  * 形象头像「活着」的样子（DESIGN.md §81）：果冻一样的轮廓，沿边缘流动的波，挤压 / 拉伸，会眨眼、会看的眼睛。
@@ -62,7 +70,22 @@ const JELLY_C = 7;
 /** 眼睛的弹簧。 */
 const GAZE_K = 160;
 const GAZE_C = 18;
-const SETTLE = 0.002;
+const WEIGHT_CONFIG: SpringConfig = {
+  stiffness: WEIGHT_K,
+  damping: WEIGHT_C,
+};
+const SEL_CONFIG: SpringConfig = {
+  stiffness: WEIGHT_K / 3,
+  damping: WEIGHT_C / 1.7,
+};
+const JELLY_CONFIG: SpringConfig = {
+  stiffness: JELLY_K,
+  damping: JELLY_C,
+};
+const GAZE_CONFIG: SpringConfig = {
+  stiffness: GAZE_K,
+  damping: GAZE_C,
+};
 const DONE_HOP_S = 1.3;
 /** 选中之后动多久再慢慢停下。 */
 export const SELECTED_CALM_S = 4;
@@ -97,19 +120,18 @@ export type MorphHandle = {
   detach: () => void;
 };
 
-type Spring = { x: number; v: number };
 type Entry = {
   target: MorphTarget;
   goal: MorphState;
-  sel: Spring;
-  think: Spring;
-  work: Spring;
-  done: Spring;
-  /** 只用 setIntensity 时的额外强度。 */
-  extra: { goal: number; s: Spring };
-  jelly: Spring;
-  gx: Spring;
-  gy: Spring;
+  sel: SpringState;
+  think: SpringState;
+  work: SpringState;
+  done: SpringState;
+  /** 只用 setIntensity 时的额外强度（goal 即强度）。 */
+  extra: SpringState;
+  jelly: SpringState;
+  gx: SpringState;
+  gy: SpringState;
   doneAt: number | null;
   /** 什么时候被选中的（-1 = 下一帧定）；选中满 SELECTED_CALM_S 秒后停下。 */
   selectedAt: number | null;
@@ -190,15 +212,6 @@ function ensureLoop() {
   frameId = requestAnimationFrame(frame);
 }
 
-function step(spring: Spring, goal: number, k: number, c: number, dt: number) {
-  spring.v += (k * (goal - spring.x) - c * spring.v) * dt;
-  spring.x += spring.v * dt;
-}
-
-function settled(spring: Spring, goal = 0) {
-  return Math.abs(spring.x - goal) < SETTLE && Math.abs(spring.v) < SETTLE * 10;
-}
-
 const num = (on: boolean) => (on ? 1 : 0);
 
 /**
@@ -258,15 +271,20 @@ function frame(now: number) {
       t - entry.selectedAt < SELECTED_CALM_S
         ? 1
         : 0;
-    step(entry.sel, selGoal, WEIGHT_K / 3, WEIGHT_C / 1.7, dt);
-    step(entry.think, num(g.thinking), WEIGHT_K, WEIGHT_C, dt);
-    step(entry.work, num(g.working), WEIGHT_K, WEIGHT_C, dt);
-    step(entry.done, num(g.done), WEIGHT_K, WEIGHT_C, dt);
-    step(entry.extra.s, entry.extra.goal, WEIGHT_K, WEIGHT_C, dt);
-    step(entry.jelly, 0, JELLY_K, JELLY_C, dt);
+    retargetSpring(entry.sel, selGoal);
+    stepSpring(entry.sel, SEL_CONFIG, dt);
+    retargetSpring(entry.think, num(g.thinking));
+    stepSpring(entry.think, WEIGHT_CONFIG, dt);
+    retargetSpring(entry.work, num(g.working));
+    stepSpring(entry.work, WEIGHT_CONFIG, dt);
+    retargetSpring(entry.done, num(g.done));
+    stepSpring(entry.done, WEIGHT_CONFIG, dt);
+    stepSpring(entry.extra, WEIGHT_CONFIG, dt);
+    retargetSpring(entry.jelly, 0);
+    stepSpring(entry.jelly, JELLY_CONFIG, dt);
     const sel = entry.sel.x;
     const think = entry.think.x;
-    const work = Math.max(entry.work.x, entry.extra.s.x);
+    const work = Math.max(entry.work.x, entry.extra.x);
     const done = entry.done.x;
     const ph = entry.phase;
 
@@ -283,8 +301,10 @@ function frame(now: number) {
     const gazeX =
       eyeGain * (work * (3.5 * glance + 1) + think * 3.5 * wave(3.8, 1));
     const gazeY = eyeGain * (work * 1.6 - think * 3);
-    step(entry.gx, gazeX, GAZE_K, GAZE_C, dt);
-    step(entry.gy, gazeY, GAZE_K, GAZE_C, dt);
+    retargetSpring(entry.gx, gazeX);
+    stepSpring(entry.gx, GAZE_CONFIG, dt);
+    retargetSpring(entry.gy, gazeY);
+    stepSpring(entry.gy, GAZE_CONFIG, dt);
 
     // 眨眼：随机 2–5 s 一次，0.16 s。
     let blink = 1;
@@ -371,11 +391,11 @@ function frame(now: number) {
         entry.think,
         entry.work,
         entry.done,
-        entry.extra.s,
+        entry.extra,
         entry.jelly,
         entry.gx,
         entry.gy,
-      ].every((s) => settled(s))
+      ].every((s) => springSettled(s))
     ) {
       // 回到自己的形状，退出循环。
       entry.target.paint(base, REST_POSE);
@@ -406,20 +426,18 @@ function deactivate(entry: Entry) {
   observer?.unobserve(entry.target.element);
 }
 
-const spring = (): Spring => ({ x: 0, v: 0 });
-
 export function attachMorph(target: MorphTarget): MorphHandle {
   const entry: Entry = {
     target,
     goal: IDLE_STATE,
-    sel: spring(),
-    think: spring(),
-    work: spring(),
-    done: spring(),
-    extra: { goal: 0, s: spring() },
-    jelly: spring(),
-    gx: spring(),
-    gy: spring(),
+    sel: createSpring(),
+    think: createSpring(),
+    work: createSpring(),
+    done: createSpring(),
+    extra: createSpring(),
+    jelly: createSpring(),
+    gx: createSpring(),
+    gy: createSpring(),
     doneAt: null,
     selectedAt: null,
     nextBlink: 0,
@@ -455,8 +473,8 @@ export function attachMorph(target: MorphTarget): MorphHandle {
       if (next.selected && !before.selected) entry.jelly.v += 1.6;
       else if (entry.active || next.working || next.thinking)
         entry.jelly.v -= 0.8;
-      // 跳的起点在下一帧定（-1 = 待定）。
-      if (next.done && !before.done) entry.doneAt = -1;
+      // 跳的起点在下一帧定（-1 = 待定）；已经在跳时改目标不重置起点，保持位置连续。
+      if (next.done && !before.done && entry.doneAt === null) entry.doneAt = -1;
       entry.selectedAt = next.selected
         ? before.selected
           ? entry.selectedAt
