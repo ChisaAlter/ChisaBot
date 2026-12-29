@@ -38,7 +38,11 @@ import {
   PUT_TO,
 } from "./escalation";
 import { HANDOFF_KIND, type HandoffCaps, type HandoffDesk } from "./handoff";
-import type { HandoffWork } from "./handoff-runner";
+import {
+  type HandoffWork,
+  requestWouldCycle,
+  withSilentDeliveryMarker,
+} from "./handoff-runner";
 import { coordinationSourceRun } from "./handoff-signing";
 
 /** What the model is offered. One name, so a transcript can find every hop by searching for it. */
@@ -64,6 +68,12 @@ const parameters = z.object({
     .optional()
     .describe(
       "What a good answer looks like coming back: a list, a number, a recommendation with reasons",
+    ),
+  delivery: z
+    .enum(["wake", "silent"])
+    .optional()
+    .describe(
+      "How the answer comes back to you. Default 'wake': the answer arrives later as a new message in this conversation and you are woken to pass it on, so you may tell the person you will let them know. 'silent': the answer is not sent back to you and you will not be woken — do not promise the person a reply or say you will tell them the outcome.",
     ),
 });
 
@@ -91,6 +101,12 @@ export function handoffTool(options: {
    */
   approvalGate?: PermissionDecisionGate;
   privateShare?: PrivateShareGate;
+  /** Record a refusal the tool itself makes (the request-graph loop check). */
+  auditRefusal?: (input: {
+    from: RunAssertion;
+    target: string;
+    reason: string;
+  }) => Promise<void>;
 }): GrantedTool | null {
   const {
     desk,
@@ -100,6 +116,7 @@ export function handoffTool(options: {
     maxPerRun,
     approvalGate,
     privateShare,
+    auditRefusal,
   } = options;
   /*
    * Both zeros mean the same thing, and both have to be checked here.
@@ -126,16 +143,41 @@ export function handoffTool(options: {
     ref: `bot/${HANDOFF_TOOL}`,
     description:
       "Hand a piece of work to another Bot in this workspace and let it answer for itself. " +
-      "Use this when the work needs a role you do not have. The other Bot answers in its own " +
-      "conversation with this person, so do not wait for it or repeat what it will say: tell them " +
-      "who you have asked and what for. If the work is yours to do, do it, and if it needs a " +
-      "person's judgement rather than another Bot's, ask the person instead.",
+      "Use this when the work needs a role you do not have. By default its answer comes back to " +
+      "this conversation as a new message and wakes you to pass it on, so you may tell the person " +
+      "you will let them know when it answers. Choose delivery 'silent' only when you will not " +
+      "promise a reply: you will not be woken when it answers or fails. If the work is yours to " +
+      "do, do it, and if it needs a person's judgement rather than another Bot's, ask the person " +
+      "instead.",
     parameters,
     execute: async (args: unknown) => {
       const parsed = parameters.safeParse(args);
       if (!parsed.success) {
         return "That handoff was not sent: name the Bot and say what you are asking it to do.";
       }
+      /*
+       * A request that would close a loop is refused before it is queued.
+       *
+       * A asks B, B asks A: the depth cap eventually stops it, but only after the work has gone
+       * round several times. The graph records each delivered forward request's edge and parent,
+       * so a call from B asking A is refused here with a sentence the model can say. The runner
+       * checks the same graph again before delivering, which catches a hop offered on another pod.
+       */
+      if (
+        requestWouldCycle({
+          parentKey: from.handoff?.key,
+          runId: from.runId,
+          target: parsed.data.bot,
+        })
+      ) {
+        await auditRefusal?.({
+          from,
+          target: parsed.data.bot,
+          reason: "cycle_detected",
+        }).catch(() => {});
+        return `That handoff was not sent: ${parsed.data.bot} is already part of this request chain, so asking it again would loop the work back around. Answer with what you have, or ask the person.`;
+      }
+      const delivery = parsed.data.delivery ?? "wake";
       if (approvalGate) {
         try {
           const approval = await approvalGate({
@@ -180,6 +222,10 @@ export function handoffTool(options: {
         });
         if (held) return held;
       }
+      const expecting =
+        delivery === "silent"
+          ? withSilentDeliveryMarker(parsed.data.expecting)
+          : parsed.data.expecting;
       const outcome = await desk.send({
         from,
         target: parsed.data.bot,
@@ -188,9 +234,7 @@ export function handoffTool(options: {
           ...(parsed.data.constraints
             ? { constraints: parsed.data.constraints }
             : {}),
-          ...(parsed.data.expecting
-            ? { expecting: parsed.data.expecting }
-            : {}),
+          ...(expecting ? { expecting } : {}),
         },
       });
 
@@ -200,10 +244,16 @@ export function handoffTool(options: {
        * The asking Bot is mid-run with a person waiting. A throw ends the run with nothing said,
        * which reads to the person as the Bot ignoring them; the refusal is in the audit trail either
        * way, and the model is owed something it can say out loud.
+       *
+       * The default delivery wakes the asking Bot with the answer, so the prompt may promise to let
+       * the person know. Silent delivery does not wake it, so the prompt says so and forbids the
+       * promise — the natural sentence and the actual delivery must agree.
        */
-      return outcome.ok
-        ? `${HANDED_OVER}${outcome.toName}. It has not replied yet: its answer arrives later as a separate message in this conversation. End your turn now with one sentence telling the person you asked it and what for, and do not answer on its behalf. Anything you say is its answer before then would be made up, even if you know the answer yourself.`
-        : outcome.refusal;
+      if (!outcome.ok) return outcome.refusal;
+      if (delivery === "silent") {
+        return `${HANDED_OVER}${outcome.toName}. Silent delivery: you will not be woken when it answers or fails, so do not promise the person a reply or say you will tell them the outcome. End your turn now with one sentence telling the person you asked it and what for, and that they can check back later. Do not answer on its behalf: anything you say is its answer before then would be made up, even if you know the answer yourself.`;
+      }
+      return `${HANDED_OVER}${outcome.toName}. It has not replied yet: its answer will come back to this conversation as a new message and wake you to pass it on. End your turn now with one sentence telling the person you asked it and what for, and you may say you will let them know when it answers. Do not answer on its behalf: anything you say is its answer before then would be made up, even if you know the answer yourself.`;
     },
   };
 }
@@ -431,6 +481,27 @@ export function createCoordinationTools(options: {
       },
     };
   };
+  const auditRefusal = async (input: {
+    from: RunAssertion;
+    target: string;
+    reason: string;
+  }) => {
+    await recordAuditEvent(options.auditStore, {
+      eventType: "agent.handoff_refused",
+      targetType: "agent",
+      targetId: input.from.botId,
+      ...(input.from.actorId ? { actorUserId: input.from.actorId } : {}),
+      ...(input.from.initiator ? { initiator: input.from.initiator } : {}),
+      payload: {
+        bot: input.from.botId,
+        from: input.from.botId,
+        target: input.target.slice(0, 120),
+        run: input.from.runId,
+        depth: input.from.depth ?? 0,
+        reason: input.reason,
+      },
+    });
+  };
   return {
     async toolsForRun(from: RunAssertion): Promise<GrantedTool[]> {
       from = coordinationSourceRun(from);
@@ -454,6 +525,7 @@ export function createCoordinationTools(options: {
             ...(options.privateShare
               ? { privateShare: options.privateShare }
               : {}),
+            auditRefusal,
           })
         : null;
       const factory = options.factory
@@ -529,6 +601,7 @@ export function createCoordinationTools(options: {
               ...(options.privateShare
                 ? { privateShare: options.privateShare }
                 : {}),
+              auditRefusal,
             })
           : asking(input.run);
       if (!tool)

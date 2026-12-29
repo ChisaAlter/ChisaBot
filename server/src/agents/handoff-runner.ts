@@ -24,10 +24,11 @@ import {
 } from "../audit";
 import { cutAtCodeUnits } from "../channels/text";
 import { logger } from "../lib/logger";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { DEFAULT_MAX_ATTEMPTS, type WorkQueue } from "../work/queue";
 import { HANDOFF_KIND } from "./handoff";
-import { ThreadBusyError } from "./handoff-delivery";
+import { HandoffQuotaPausedError, ThreadBusyError } from "./handoff-delivery";
 import type { HandoffExecution, HandoffExecutions } from "./handoff-execution";
 import {
   BOT_GONE_REASON,
@@ -82,8 +83,131 @@ export type HandoffWork = {
    * considers finished, and the answer never comes home.
    */
   relayFor?: string;
+  /**
+   * How the answer comes back to the asking Bot.
+   *
+   * Default `wake`: the answer is relayed into the asking conversation and the asking Bot is woken
+   * to pass it on, which is what its natural "I will let you know" promise assumes. `silent` means
+   * the asking Bot is not woken for the answer or for a failure notice, and its prompt says so.
+   *
+   * The desk builds the queue payload, so the tool carries the choice as a marker in `expecting`
+   * (see `withSilentDeliveryMarker`); this field is also honoured when a caller sets it directly.
+   */
+  delivery?: "wake" | "silent";
   execution?: HandoffExecution;
 };
+
+/** Marker appended to `expecting` so the silent choice survives the desk's payload round-trip. */
+export const SILENT_DELIVERY_MARKER = "[chisabot:delivery=silent]";
+
+export function withSilentDeliveryMarker(expecting?: string): string {
+  const trimmed = expecting?.trim();
+  return trimmed
+    ? `${trimmed}\n\n${SILENT_DELIVERY_MARKER}`
+    : SILENT_DELIVERY_MARKER;
+}
+
+export function deliveryModeOf(
+  work: Pick<HandoffWork, "delivery" | "expecting">,
+): "wake" | "silent" {
+  if (work.delivery === "silent") return "silent";
+  return work.expecting?.includes(SILENT_DELIVERY_MARKER) ? "silent" : "wake";
+}
+
+export function expectingOf(
+  work: Pick<HandoffWork, "expecting">,
+): string | undefined {
+  const cleaned = work.expecting?.replace(SILENT_DELIVERY_MARKER, "").trim();
+  return cleaned ? cleaned : undefined;
+}
+
+/**
+ * The request graph one pod remembers, for refusing a handoff that would close a loop.
+ *
+ * A asks B, B asks A: the depth cap eventually stops it, but only after the work has gone round
+ * several times and spent real money. The graph records each delivered forward request's edge and
+ * its parent request, so a tool call from B asking A can be refused before it is even queued.
+ * Answers and notices are not requests and are deliberately left out, so a failure notice does not
+ * make a later legitimate ask look like a loop. Best-effort across pods — the runner also checks
+ * the graph before delivering a hop, and the depth cap remains the blunt backstop.
+ */
+export type RequestHop = {
+  key: string;
+  fromBotId: string;
+  toBotId: string;
+  fromName?: string;
+  toName?: string;
+  parentKey?: string;
+  executionRunId?: string;
+};
+
+const REQUEST_GRAPH_CAPACITY = 4_096;
+const requestHops = new Map<string, RequestHop>();
+const hopByExecutionRun = new Map<string, string>();
+
+export function rememberRequestHop(hop: RequestHop): void {
+  const previous = requestHops.get(hop.key);
+  if (
+    previous?.executionRunId &&
+    hopByExecutionRun.get(previous.executionRunId) === hop.key
+  )
+    hopByExecutionRun.delete(previous.executionRunId);
+  requestHops.delete(hop.key);
+  requestHops.set(hop.key, hop);
+  if (hop.executionRunId) hopByExecutionRun.set(hop.executionRunId, hop.key);
+  while (requestHops.size > REQUEST_GRAPH_CAPACITY) {
+    const oldest = requestHops.keys().next();
+    if (oldest.done) break;
+    const evicted = requestHops.get(oldest.value);
+    requestHops.delete(oldest.value);
+    if (
+      evicted?.executionRunId &&
+      hopByExecutionRun.get(evicted.executionRunId) === evicted.key
+    )
+      hopByExecutionRun.delete(evicted.executionRunId);
+  }
+}
+
+export function requestParentOf(runId: string | undefined): string | undefined {
+  return runId ? hopByExecutionRun.get(runId) : undefined;
+}
+
+export function requestWouldCycle(input: {
+  parentKey?: string;
+  runId?: string;
+  target: string;
+  targetName?: string;
+}): boolean {
+  const wanted = new Set(
+    [input.target, input.targetName]
+      .filter((value): value is string => Boolean(value?.trim()))
+      .map((value) => value.trim().toLowerCase()),
+  );
+  if (wanted.size === 0) return false;
+  let key = input.parentKey ?? requestParentOf(input.runId);
+  const seen = new Set<string>();
+  while (key && !seen.has(key)) {
+    seen.add(key);
+    const hop = requestHops.get(key);
+    if (!hop) break;
+    for (const candidate of [
+      hop.fromBotId,
+      hop.toBotId,
+      hop.fromName,
+      hop.toName,
+    ]) {
+      if (candidate && wanted.has(candidate.trim().toLowerCase())) return true;
+    }
+    key = hop.parentKey;
+  }
+  return false;
+}
+
+/** Test seam: the graph is process-wide so the tool and the runner see the same edges. */
+export function clearRequestGraph(): void {
+  requestHops.clear();
+  hopByExecutionRun.clear();
+}
 
 export type HandoffDelivery = {
   /**
@@ -238,24 +362,64 @@ export function createHandoffRunner(options: {
       } as unknown as Record<string, unknown>,
     });
 
-  const tell = (work: HandoffWork, key: string, reason: string) =>
+  /*
+   * Same content, same conversation, same two Bots: one relay, not one per wake-up.
+   *
+   * A teammate woken repeatedly (a routine, a retry, a fresh hop with the same ask) can answer
+   * "no new messages" every time. Each wake-up used to forward that identical sentence to the
+   * asking Bot again, so the person saw the same non-answer repeated. The content is the signal;
+   * the wake-up count is not. Bounded and per-process, like the hop index: a restart forgets it,
+   * which is the same best-effort posture as the rest of the relay path.
+   */
+  const relayedContent = new Map<string, true>();
+  const RELAYED_CONTENT_CAPACITY = 4_096;
+  const relayContentKey = (work: HandoffWork, answer: string) =>
+    sha256Hex(
+      [
+        work.actorId,
+        work.threadId,
+        work.fromBotId,
+        work.toBotId,
+        answer.trim().replace(/\s+/g, " ").toLowerCase(),
+      ].join("\u0000"),
+    );
+  const alreadyRelayed = (key: string) => relayedContent.has(key);
+  const rememberRelayed = (key: string) => {
+    relayedContent.delete(key);
+    relayedContent.set(key, true);
+    while (relayedContent.size > RELAYED_CONTENT_CAPACITY) {
+      const oldest = relayedContent.keys().next();
+      if (oldest.done) break;
+      relayedContent.delete(oldest.value);
+    }
+  };
+
+  /*
+   * OUTSIDE THE RUN'S OWN PREFIX, and carrying the hop's key.
+   *
+   * Outside, because the fan-out cap counts every row whose key starts with `${runId}:` and a
+   * notice is not one of the Bots this run asked for. A hop that failed for good while the run
+   * was still going would otherwise spend a third of a three-Bot budget on the message saying
+   * so, and the run's next legitimate ask would be refused with "this turn has already asked 3
+   * Bots" after asking two.
+   *
+   * Carrying the hop's key, because one run may legally ask the same Bot two different things.
+   * Keyed on the Bot alone both notices are the same work to `offer`, the second is dropped on
+   * conflict, and the person hears about one of their two lost questions with the other's
+   * reason — for a whole day, until `reap` drops the row that is blocking it.
+   *
+   * The suffix separates a terminal failure notice from a pause/retry notice for the same hop:
+   * a quota pause can be followed later by a terminal failure, and both are worth telling.
+   */
+  const notice = (
+    work: HandoffWork,
+    key: string,
+    suffix: string,
+    task: string,
+  ) =>
     queue.offer({
       kind: HANDOFF_KIND,
-      /*
-       * OUTSIDE THE RUN'S OWN PREFIX, and carrying the failed hop's key.
-       *
-       * Outside, because the fan-out cap counts every row whose key starts with `${runId}:` and a
-       * notice is not one of the Bots this run asked for. A hop that failed for good while the run
-       * was still going would otherwise spend a third of a three-Bot budget on the message saying
-       * so, and the run's next legitimate ask would be refused with "this turn has already asked 3
-       * Bots" after asking two.
-       *
-       * Carrying the hop's key, because one run may legally ask the same Bot two different things.
-       * Keyed on the Bot alone both notices are the same work to `offer`, the second is dropped on
-       * conflict, and the person hears about one of their two lost questions with the other's
-       * reason — for a whole day, until `reap` drops the row that is blocking it.
-       */
-      key: `notice:${key}`,
+      key: `notice:${key}${suffix}`,
       payload: {
         fromBotId: work.toBotId,
         toBotId: work.fromBotId,
@@ -265,13 +429,60 @@ export function createHandoffRunner(options: {
         depth: work.depth,
         ...(work.initiator ? { initiator: work.initiator } : {}),
         answerIn: work.threadId,
-        // The same chain accounting as the relay above: a failure notice also closes the hop it
-        // answers, and is part of the chain above it.
+        // The same chain accounting as the relay above: a notice also closes the hop it answers,
+        // and is part of the chain above it.
         chainDepth: (work.chainDepth ?? 0) + 1,
         relayFor: key,
-        task: `You asked ${work.toBotId} to help with this and it never answered: ${forThePerson(reason)}. Tell the person plainly that it did not come back, say what you had asked it for, and offer what you can do yourself.`,
+        task,
       } as unknown as Record<string, unknown>,
     });
+
+  const tell = (work: HandoffWork, key: string, reason: string) =>
+    notice(
+      work,
+      key,
+      "",
+      `You asked ${work.toName ?? work.toBotId} to help with this and it never answered: ${forThePerson(reason)}. Tell the person plainly that it did not come back, say what you had asked it for, and offer what you can do yourself.`,
+    );
+
+  const tellPaused = (work: HandoffWork, key: string) =>
+    notice(
+      work,
+      key,
+      ":paused",
+      `You asked ${work.toName ?? work.toBotId} to help with this, but it is paused, so the task will not run until the person resumes it. Tell the person plainly that ${work.toName ?? work.toBotId} is paused and the work is waiting on them to resume it — do not say it is still working right now.`,
+    );
+
+  const tellQuota = (
+    work: HandoffWork,
+    key: string,
+    error: HandoffQuotaPausedError,
+  ) => {
+    const name = work.toName ?? work.toBotId;
+    const model = error.model ? ` (${error.model})` : "";
+    return notice(
+      work,
+      key,
+      ":quota",
+      `You asked ${name} to help with this, and its model${model} is paused on its quota limit; it should recover ${quotaResetText(error)}. The task is still queued and will continue on its own when the limit resets. Tell the person plainly that ${name} is waiting on its model limit and that the work will continue automatically — do not say it is still working right now.`,
+    );
+  };
+
+  const tellRetry = (work: HandoffWork, key: string, reason: string) =>
+    notice(
+      work,
+      key,
+      ":retry",
+      `You asked ${work.toName ?? work.toBotId} to help with this, and this attempt failed: ${forThePerson(reason)}. It will be tried again automatically. Tell the person plainly that ${work.toName ?? work.toBotId} hit a problem and the work is being retried — do not say it is still working right now.`,
+    );
+
+  const tellCycle = (work: HandoffWork, key: string) =>
+    notice(
+      work,
+      key,
+      ":cycle",
+      `You asked ${work.toName ?? work.toBotId} to help with this, but that would send the request back around a loop it is already part of, so it was stopped. Tell the person plainly that the request was stopped because it would loop between Bots, and answer with what you have or ask the person.`,
+    );
 
   return {
     /**
@@ -356,9 +567,33 @@ export function createHandoffRunner(options: {
           }
           // A hop to a Bot its person paused is dropped, not delivered. See agents/lifecycle.ts.
           if (await isBotPaused(work.actorId, work.toBotId)) {
+            if (!work.answerIn && deliveryModeOf(work) !== "silent") {
+              await tellPaused(work, item.key).catch((failure) => {
+                logger.warn(
+                  "Could not queue the notice for a hop whose Bot is paused.",
+                  failure,
+                );
+              });
+            }
             await queue.finish({ kind: HANDOFF_KIND, key: item.key, owner });
             ours.delete(item.key);
             report.skipped.push({ key: item.key, reason: BOT_PAUSED_REASON });
+            await recordAuditEvent(auditStore, {
+              eventType: "agent.handoff_failed",
+              targetType: "agent",
+              targetId: work.toBotId,
+              ...(work.actorId ? { actorUserId: work.actorId } : {}),
+              initiator: { kind: "handoff", id: work.fromBotId },
+              payload: {
+                bot: work.fromBotId,
+                from: work.fromBotId,
+                to: work.toBotId,
+                run: work.runId,
+                attempt: item.attempts,
+                reason: BOT_PAUSED_REASON,
+                ms: 0,
+              },
+            });
             continue;
           }
 
@@ -375,7 +610,7 @@ export function createHandoffRunner(options: {
            * the person just performed is the announcement.
            */
           if (await isBotGone(work.toBotId)) {
-            if (!work.answerIn) {
+            if (!work.answerIn && deliveryModeOf(work) !== "silent") {
               await tell(work, item.key, BOT_GONE_REASON).catch((failure) => {
                 logger.warn(
                   "Could not queue the notice for a hop whose Bot was deleted.",
@@ -497,6 +732,61 @@ export function createHandoffRunner(options: {
               });
               continue;
             }
+            const parentKey = work.answerIn
+              ? undefined
+              : requestParentOf(work.runId);
+            if (
+              !work.answerIn &&
+              previous?.status !== "finished" &&
+              requestWouldCycle({
+                parentKey,
+                target: work.toBotId,
+                targetName: work.toName,
+              })
+            ) {
+              if (deliveryModeOf(work) !== "silent") {
+                await tellCycle(work, item.key).catch((failure) => {
+                  logger.warn(
+                    "Could not queue the notice for a hop that would loop.",
+                    failure,
+                  );
+                });
+              }
+              await queue.finish({ kind: HANDOFF_KIND, key: item.key, owner });
+              ours.delete(item.key);
+              report.skipped.push({
+                key: item.key,
+                reason: "cycle_detected",
+              });
+              await recordAuditEvent(auditStore, {
+                eventType: "agent.handoff_failed",
+                targetType: "agent",
+                targetId: work.toBotId,
+                ...(work.actorId ? { actorUserId: work.actorId } : {}),
+                initiator: { kind: "handoff", id: work.fromBotId },
+                payload: {
+                  bot: work.fromBotId,
+                  from: work.fromBotId,
+                  to: work.toBotId,
+                  run: work.runId,
+                  attempt: item.attempts,
+                  reason: "cycle_detected",
+                  ms: Date.now() - startedAt,
+                },
+              });
+              continue;
+            }
+            const executionRunId = execution?.runId ?? work.execution?.runId;
+            if (!work.answerIn)
+              rememberRequestHop({
+                key: item.key,
+                fromBotId: work.fromBotId,
+                toBotId: work.toBotId,
+                ...(work.fromName ? { fromName: work.fromName } : {}),
+                ...(work.toName ? { toName: work.toName } : {}),
+                ...(parentKey ? { parentKey } : {}),
+                ...(executionRunId ? { executionRunId } : {}),
+              });
             const { answer } =
               previous?.status === "finished"
                 ? { answer: previous.replyText || null }
@@ -539,7 +829,20 @@ export function createHandoffRunner(options: {
               });
             // Queue the idempotent relay before finishing its source. A crash between these writes
             // recovers the same durable answer and collides with the already queued relay.
-            if (!work.answerIn && answer) await relay(work, item.key, answer);
+            const deliveryMode = deliveryModeOf(work);
+            let relaySkipped: "silent" | "duplicate_content" | undefined;
+            if (!work.answerIn && answer) {
+              if (deliveryMode === "silent") relaySkipped = "silent";
+              else {
+                const contentKey = relayContentKey(work, answer);
+                if (alreadyRelayed(contentKey))
+                  relaySkipped = "duplicate_content";
+                else {
+                  await relay(work, item.key, answer);
+                  rememberRelayed(contentKey);
+                }
+              }
+            }
             const kept = await queue.finish({
               kind: HANDOFF_KIND,
               key: item.key,
@@ -592,11 +895,66 @@ export function createHandoffRunner(options: {
                 run: work.runId,
                 depth: work.depth,
                 ms: Date.now() - startedAt,
+                ...(relaySkipped ? { relaySkipped } : {}),
               },
             });
           } catch (error) {
             const reason =
               error instanceof Error ? error.message : "could not be delivered";
+            const silent = deliveryModeOf(work) === "silent";
+            /*
+             * A model limit is a pause, not a failed attempt: the work is still wanted and the
+             * model will recover, so the hop goes back on the queue and the asking side is told
+             * why nothing has come back yet. Without the notice the asking Bot keeps telling the
+             * person the work is in progress while the hop silently retries.
+             */
+            if (error instanceof HandoffQuotaPausedError) {
+              if (!work.answerIn && !silent) {
+                await tellQuota(work, item.key, error).catch((failure) => {
+                  logger.warn(
+                    "Could not queue the notice for a hop paused on its model limit.",
+                    failure,
+                  );
+                });
+              }
+              const delayMs =
+                typeof error.cooldownSeconds === "number" &&
+                error.cooldownSeconds > 0
+                  ? Math.min(
+                      Math.max(Math.round(error.cooldownSeconds * 1000), 5_000),
+                      15 * 60_000,
+                    )
+                  : 60_000;
+              await queue.release({
+                kind: HANDOFF_KIND,
+                key: item.key,
+                owner,
+                delayMs,
+                reason,
+              });
+              ours.delete(item.key);
+              report.skipped.push({ key: item.key, reason: "quota_paused" });
+              await recordAuditEvent(auditStore, {
+                eventType: "agent.handoff_failed",
+                targetType: "agent",
+                targetId: work.toBotId,
+                ...(work.actorId ? { actorUserId: work.actorId } : {}),
+                initiator: { kind: "handoff", id: work.fromBotId },
+                payload: {
+                  bot: work.fromBotId,
+                  from: work.fromBotId,
+                  to: work.toBotId,
+                  run: work.runId,
+                  attempt: item.attempts,
+                  reason: "quota_paused",
+                  model: error.model,
+                  cooldownSeconds: error.cooldownSeconds,
+                  indefinite: error.indefinite,
+                  ms: Date.now() - startedAt,
+                },
+              });
+              continue;
+            }
             /*
              * The last try, so the person is told rather than left waiting.
              *
@@ -611,12 +969,25 @@ export function createHandoffRunner(options: {
               error instanceof BackgroundTurnNeedsReview ||
               (error instanceof Error &&
                 error.name === "CapabilityRefusedError");
-            if ((refused || item.attempts >= maxAttempts) && !work.answerIn) {
+            const terminal = refused || item.attempts >= maxAttempts;
+            if (terminal && !work.answerIn && !silent) {
               await tell(work, item.key, reason).catch((failure) => {
                 // A notice that cannot be queued must not take the release with it: leaving the row
                 // claimed would be worse than a hop nobody was told about.
                 logger.warn(
                   "Could not queue the notice for a hop that failed for good.",
+                  failure,
+                );
+              });
+            } else if (
+              !terminal &&
+              !work.answerIn &&
+              !silent &&
+              !(error instanceof ThreadBusyError)
+            ) {
+              await tellRetry(work, item.key, reason).catch((failure) => {
+                logger.warn(
+                  "Could not queue the notice for a hop that failed and will retry.",
                   failure,
                 );
               });
@@ -706,6 +1077,18 @@ function forThePerson(reason: string): string {
   return reason;
 }
 
+/** When the provider said the limit resets, in words the asking Bot can repeat. */
+function quotaResetText(error: HandoffQuotaPausedError): string {
+  if (error.indefinite)
+    return "when the provider resets it (no reset time was given)";
+  if (typeof error.cooldownSeconds === "number" && error.cooldownSeconds > 0) {
+    const seconds = Math.round(error.cooldownSeconds);
+    const at = new Date(Date.now() + seconds * 1000).toISOString();
+    return `in about ${seconds >= 60 ? `${Math.round(seconds / 60)} minutes` : `${seconds} seconds`} (around ${at})`;
+  }
+  return "when the provider resets it (no reset time was given)";
+}
+
 /**
  * What the addressed Bot is shown.
  *
@@ -748,8 +1131,9 @@ function attribute(work: HandoffWork): string {
   ];
   if (work.constraints)
     lines.push(`Constraints: ${escapeNotes(work.constraints)}`);
-  if (work.expecting)
-    lines.push(`What a good answer looks like: ${escapeNotes(work.expecting)}`);
+  const expecting = expectingOf(work);
+  if (expecting)
+    lines.push(`What a good answer looks like: ${escapeNotes(expecting)}`);
   lines.push(
     "",
     "Answer in this conversation as yourself. The person can see it, so write it for them rather than for the Bot that asked.",
