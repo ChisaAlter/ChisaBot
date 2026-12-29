@@ -1,4 +1,9 @@
+import {
+  mapEffortToProviderParams,
+  type RoutingEffortSetting,
+} from "../../../shared/model-routing";
 import { defaultRuntimeEnvironment, readMaxOutputTokens } from "../config";
+import { currentThreadTurnOverride } from "../conversations/thread-turn-override";
 import { knownContextWindowOf } from "../model-catalog";
 import { type PlanModelConfig, planModelForEnvironment } from "./plan-model";
 
@@ -149,15 +154,74 @@ export async function resolveModelFileSupport(
   }
 }
 
-export function outputLimitLanguageModel<T>(model: T, modelId: string): T {
-  if (!model || typeof model !== "object" || /^claude-/i.test(modelId))
-    return model;
+/**
+ * 思考预算（token）：Anthropic 协议开启 thinking 时，thinking 与正文共享 max_tokens 额度。
+ * 其它厂商只传 reasoning_effort，没有独立数字预算，返回 0。
+ */
+export function thinkingBudgetForEffort(
+  effort: RoutingEffortSetting | null | undefined,
+  provider: "openai" | "anthropic",
+  modelId?: string,
+): number {
+  const params = mapEffortToProviderParams(effort, provider, modelId);
+  const thinking = params.thinking;
+  if (!thinking || typeof thinking !== "object") return 0;
+  const budget = (thinking as { budget_tokens?: unknown }).budget_tokens;
+  return typeof budget === "number" && Number.isFinite(budget) && budget > 0
+    ? Math.floor(budget)
+    : 0;
+}
+
+/**
+ * 把 thinking 预算计入输出上限（竞品借鉴 OpenBot #43655）：Anthropic 的 max_tokens 包含
+ * thinking token，只按正文上限设置时，Medium 档 6144 的预算会超过 4096 的默认上限
+ * （400 max_tokens must be greater than thinking.budget_tokens），或把正文额度挤到只剩一点。
+ * 返回 正文上限 + 思考预算；没有思考预算时原样返回。
+ */
+export function outputLimitWithThinking(
+  outputLimit: number | undefined,
+  effort: RoutingEffortSetting | null | undefined,
+  provider: "openai" | "anthropic",
+  modelId?: string,
+): number | undefined {
+  if (outputLimit === undefined) return undefined;
+  const budget = thinkingBudgetForEffort(effort, provider, modelId);
+  return budget > 0 ? outputLimit + budget : outputLimit;
+}
+
+export type OutputLimitLanguageModelOptions = {
+  provider?: "openai" | "anthropic";
+  effort?: RoutingEffortSetting | null;
+};
+
+export function outputLimitLanguageModel<T>(
+  model: T,
+  modelId: string,
+  options?: OutputLimitLanguageModelOptions,
+): T {
+  if (!model || typeof model !== "object") return model;
   const target = model as unknown as Record<string, unknown>;
-  const fill = async (options: unknown) => {
-    const call = options as { maxOutputTokens?: number } | undefined;
-    if (!call || call.maxOutputTokens != null) return options;
-    const limit = await resolveOutputLimit(modelId);
-    return limit ? { ...call, maxOutputTokens: limit } : options;
+  const isClaude = /^claude-/i.test(modelId);
+  const fill = async (callOptions: unknown) => {
+    const call = callOptions as { maxOutputTokens?: number } | undefined;
+    if (!call || call.maxOutputTokens != null) return callOptions;
+    const baseLimit = await resolveOutputLimit(modelId);
+    const effort =
+      options?.effort ??
+      currentThreadTurnOverride()?.reasoningEffort ??
+      "default";
+    const provider = options?.provider ?? "anthropic";
+    const budget = thinkingBudgetForEffort(effort, provider, modelId);
+    if (isClaude) {
+      // SDK 自己知道 Claude 的真实上限；只有开启思考且目录给了正文上限时，才把预算加到上限上。
+      if (!baseLimit || budget <= 0) return callOptions;
+      return { ...call, maxOutputTokens: baseLimit + budget };
+    }
+    const limit =
+      baseLimit === undefined
+        ? undefined
+        : outputLimitWithThinking(baseLimit, effort, provider, modelId);
+    return limit ? { ...call, maxOutputTokens: limit } : callOptions;
   };
   return new Proxy(model as unknown as object, {
     get(object, property) {
