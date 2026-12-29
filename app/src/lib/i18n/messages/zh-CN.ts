@@ -342,6 +342,10 @@ export const zhCN = {
     "不排队：AI 正在回复时直接发送，由 AI 自动判断打断当前任务，或将当前任务转入后台继续。按 ⌘/Ctrl + Enter 可临时改为排队。",
   "settings.general.busySend.description.queue":
     "排队：先进入输入框上方队列，本轮结束后按顺序发送，支持随时编辑、排序或插队。按 ⌘/Ctrl + Enter 可临时直接插话。",
+  "settings.general.continueUnfinishedWork.title": "继续未完成的工作",
+  "settings.general.continueUnfinishedWork.description":
+    "默认开启：机器人完成回合后会主动续跑未完成的工作；关闭后不再自动续跑，断线恢复仍保留。",
+  "settings.general.continueUnfinishedWork.saveFailed": "无法保存「继续未完成的工作」设置",
   "settings.general.showThinking.title": "显示思考过程",
   "settings.general.showThinking.description": "在回复上方显示思考内容和用时。",
   "settings.general.composerLink.title": "输入助手",
@@ -467,6 +471,11 @@ export const zhCN = {
     "控制 AI 回复期间直接智能插话（自动判断打断或将当前任务转入后台）或进入排队等待",
   "settings.item.general.busy-send-mode.keywords":
     "busy send queue interrupt 忙碌 排队 插话",
+  "settings.item.general.continue-unfinished-work.title": "继续未完成的工作",
+  "settings.item.general.continue-unfinished-work.description":
+    "默认开启：机器人完成回合后会主动续跑未完成的工作；关闭后不再自动续跑，断线恢复仍保留",
+  "settings.item.general.continue-unfinished-work.keywords":
+    "continue unfinished follow-up 继续 未完成 续跑",
   "settings.item.general.show-thinking.title": "显示思考过程",
   "settings.item.general.show-thinking.description":
     "默认关闭以保持回复简洁；开启后在 AI 回复气泡顶部显示思考过程与耗时",

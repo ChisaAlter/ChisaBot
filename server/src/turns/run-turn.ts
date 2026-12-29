@@ -8,7 +8,9 @@ import type {
 } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import { NOT_SHOWN } from "../../../shared/component-markers";
+import { stripProvenanceNote } from "../../../shared/provenance";
 import { frameFiring } from "../../../shared/routine-firing";
+import { parseScheduleMessage } from "../../../shared/schedules";
 import {
   type GroupTriggerMode,
   isGroupTurnContext,
@@ -56,6 +58,7 @@ import { agentAcknowledgesStop } from "../conversations/dsh-settlement-kernel";
 import { assertConversationAdmissionOpenAsync } from "../conversations/maintenance";
 import { isGroupChatProps } from "../memory/tools";
 import { withModelConnectionScope } from "../model-connection-context";
+import { readContinueUnfinishedWork } from "../user-preferences";
 import { filterHeadlessForWorkflow } from "../workflows/policy";
 import type { DrawnComponent, TurnRunner } from "./types";
 
@@ -203,6 +206,36 @@ function toAgentMessage(message: ThreadHistoryMessage): Message {
  * tests that cover the seeding path still reach for it.
  */
 export { sanitizeSeededHistory };
+
+type RoutineReportContext = {
+  scheduleId: string;
+  runId: string;
+  instruction: string;
+};
+
+/**
+ * 后台任务投递回合的例程上下文：从线程历史里最近一条例程触发消息取回原指令。
+ * 报告回到例程线程时，模型和工具都需要知道它属于哪条例程、原指令是什么。
+ */
+function findRoutineReportContext(
+  messages: Message[],
+): RoutineReportContext | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "user" || typeof message.content !== "string") continue;
+    const parsed = parseScheduleMessage(stripProvenanceNote(message.content));
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function withRoutineReportInstruction(
+  content: Message["content"],
+  report: RoutineReportContext,
+): Message["content"] {
+  if (typeof content !== "string") return content;
+  return `${content}\n\n[例程指令] 这个后台任务由定时任务启动，原例程指令如下：\n${report.instruction}`;
+}
 
 /** What a message said out loud, or nothing if it did not say anything. */
 function assistantText(message: Message): string | undefined {
@@ -387,18 +420,41 @@ export function createTurnRunner(options: {
     );
 
     const seeded = sanitizeSeededHistory(history.messages.map(toAgentMessage));
+    const baseForwardedProps =
+      continuation?.snapshot.forwardedProps ?? suppliedForwardedProps;
+    const baseForwardedRecord =
+      baseForwardedProps &&
+      typeof baseForwardedProps === "object" &&
+      !Array.isArray(baseForwardedProps)
+        ? (baseForwardedProps as Record<string, unknown>)
+        : undefined;
+    const isBackgroundDelivery = Boolean(
+      baseForwardedRecord?.chisabotWorkerDelivery ||
+        baseForwardedRecord?.chisabotLocalAgentDelivery,
+    );
+    const routineReport = isBackgroundDelivery
+      ? findRoutineReportContext(seeded)
+      : null;
     /*
      * This turn's own message — and the ONLY message that is framed. See {@link frameFiring} for the
      * firing it did nothing on. The seeded history above is untouched, which is what keeps a previous
      * firing's framed message (it persisted, so it is back here as history) from being framed twice.
      */
-    const turn =
-      userMessage ??
-      ({
-        id: crypto.randomUUID(),
-        role: "user",
-        content: frameFiring(instruction),
-      } as Message);
+    const turn: Message = userMessage
+      ? routineReport
+        ? ({
+            ...userMessage,
+            content: withRoutineReportInstruction(
+              userMessage.content,
+              routineReport,
+            ),
+          } as Message)
+        : userMessage
+      : ({
+          id: crypto.randomUUID(),
+          role: "user",
+          content: frameFiring(instruction),
+        } as Message);
     const messages: Message[] = continuation
       ? sanitizeSeededHistory([
           ...continuation.snapshot.messages,
@@ -437,18 +493,38 @@ export function createTurnRunner(options: {
      * ownership on every event and pushes them to the gateway, which is the whole reason this file
      * exists rather than a bare `runAgent`.
      */
-    const baseForwardedProps =
-      continuation?.snapshot.forwardedProps ?? suppliedForwardedProps;
-    const effectiveForwardedProps = authority
-      ? {
-          ...(baseForwardedProps &&
-          typeof baseForwardedProps === "object" &&
-          !Array.isArray(baseForwardedProps)
-            ? (baseForwardedProps as Record<string, unknown>)
-            : {}),
-          chisabotAuthority: authority,
-        }
-      : (baseForwardedProps as Record<string, unknown> | undefined);
+    const effectiveForwardedProps = (() => {
+      const base =
+        baseForwardedProps &&
+        typeof baseForwardedProps === "object" &&
+        !Array.isArray(baseForwardedProps)
+          ? (baseForwardedProps as Record<string, unknown>)
+          : undefined;
+      const withAuthority = authority
+        ? { ...(base ?? {}), chisabotAuthority: authority }
+        : base;
+      if (!routineReport) return withAuthority;
+      const existingSchedule =
+        withAuthority?.chisabotSchedule &&
+        typeof withAuthority.chisabotSchedule === "object" &&
+        !Array.isArray(withAuthority.chisabotSchedule)
+          ? (withAuthority.chisabotSchedule as Record<string, unknown>)
+          : {};
+      return {
+        ...(withAuthority ?? {}),
+        chisabotSchedule: {
+          ...existingSchedule,
+          id: routineReport.scheduleId,
+          runId: routineReport.runId,
+          report: true,
+        },
+        chisabotRoutineReport: {
+          scheduleId: routineReport.scheduleId,
+          runId: routineReport.runId,
+          instruction: routineReport.instruction,
+        },
+      };
+    })();
     const groupProp = effectiveForwardedProps?.chisabotGroup as
       | { triggerMode?: unknown }
       | undefined;
@@ -479,6 +555,19 @@ export function createTurnRunner(options: {
         : {}),
       forwardedProps: effectiveForwardedProps,
     });
+    const continueUnfinishedWork =
+      await readContinueUnfinishedWork(ownerUserId);
+    if (
+      turnContext.kind === "conversation" &&
+      turnContext.trigger === "wake_up" &&
+      !continueUnfinishedWork
+    ) {
+      return {
+        replyText: "",
+        silent: true,
+        silentReason: "continue_unfinished_work_disabled",
+      };
+    }
     const normalizedModel = model?.trim() || null;
     const agent = await buildAgentFor({
       ownerUserId,
@@ -544,6 +633,12 @@ export function createTurnRunner(options: {
     // 工作流步骤的工具约束（workflows/policy.ts）：被禁止的无头工具不给模型。
     const allowedHeadless = filterHeadlessForWorkflow(initiator, headlessTools);
     headlessTools.splice(0, headlessTools.length, ...allowedHeadless);
+    if (!continueUnfinishedWork) {
+      const withoutFollowUps = headlessTools.filter(
+        (tool) => tool.definition.name !== "schedule_follow_up",
+      );
+      headlessTools.splice(0, headlessTools.length, ...withoutFollowUps);
+    }
     if (headlessTools.length > 0)
       agent.use(new HeadlessToolsMiddleware(headlessTools, initiator));
     if (signal?.aborted) throw new Error("The headless turn was cancelled.");

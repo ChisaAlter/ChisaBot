@@ -71,6 +71,16 @@ export type MemoryReviewSweepOptions = {
     auxiliaryContextWindowTokens?: number | null;
     inputCeilingTokens?: number;
   } | null>;
+  /**
+   * 共享模型 provider 是否处于 idle（已释放/休眠）。后台复盘不应为了它把共享 provider 重新拉起：
+   * 提供 shortLivedComplete 时改用独立短期实例；否则跳过本次复盘（不调用模型、不推进水位线）。
+   */
+  providerIdle?: () => Promise<boolean> | boolean;
+  /** 独立短期复盘实例：provider idle 时使用，调用结束即释放。 */
+  shortLivedComplete?: (
+    prompt: string,
+    context: { ownerUserId: string; signal: AbortSignal },
+  ) => Promise<string>;
   log?: (line: string) => void;
 };
 
@@ -85,6 +95,8 @@ export type MemoryReviewSweepReport = {
   drifted: string[];
   /** 窗口预算不足而 abort（未调用模型、未推进水位线）的线程。 */
   aborted: string[];
+  /** provider 处于 idle 且没有独立短期实例而跳过的线程。 */
+  skippedIdleProvider: string[];
 };
 
 export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
@@ -112,6 +124,7 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
       gated: [],
       drifted: [],
       aborted: [],
+      skippedIdleProvider: [],
     };
     let processed = 0;
     for (const owner of owners) {
@@ -187,6 +200,22 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           );
           continue;
         }
+        const providerIdle = await Promise.resolve(
+          options.providerIdle?.() ?? false,
+        ).catch(() => false);
+        const complete = providerIdle
+          ? options.shortLivedComplete
+          : options.complete;
+        if (!complete) {
+          report.skippedIdleProvider.push(thread.id);
+          options.log?.(
+            JSON.stringify({
+              type: "memory-review-skipped-idle-provider",
+              threadId: thread.id,
+            }),
+          );
+          continue;
+        }
         processed += 1;
         const notes = await loadReviewNotes(
           options.sql,
@@ -241,7 +270,7 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
-          const raw = await options.complete(prompt, {
+          const raw = await complete(prompt, {
             ownerUserId: owner.ownerUserId,
             signal: controller.signal,
           });
@@ -373,7 +402,22 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           return;
         }
       }
-      const raw = await options.complete(prompt, {
+      const providerIdle = await Promise.resolve(
+        options.providerIdle?.() ?? false,
+      ).catch(() => false);
+      const complete = providerIdle
+        ? options.shortLivedComplete
+        : options.complete;
+      if (!complete) {
+        options.log?.(
+          JSON.stringify({
+            type: "memory-review-drift-skipped-idle-provider",
+            ownerUserId,
+          }),
+        );
+        return;
+      }
+      const raw = await complete(prompt, {
         ownerUserId,
         signal: controller.signal,
       });
