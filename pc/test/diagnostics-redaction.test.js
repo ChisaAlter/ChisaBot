@@ -82,3 +82,67 @@ describe("diagnostics credential redaction", () => {
     assert.equal(JSON.stringify(detail).includes(BODY), false);
   });
 });
+
+
+describe("diagnostics redaction contract", () => {
+  it("redacts JSON fields, HTTP headers, URL credentials, tokens, JWT and query params", () => {
+    const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abcdefghijklmnop"].join(".");
+    const deviceToken = ["cbd_", "1234567890abcdef"].join("");
+    const skKey = ["sk-", "abcdefghijklmnop"].join("");
+    const googleKey = ["AIza", "SyA1234567890abcdefghijklmnop"].join("");
+    const awsKey = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
+    const input = [
+      '{"cookie":"a=1; sid=SECRET","x-api-key":"key123456"}',
+      "Authorization: Bearer abcdef1234567890",
+      "Cookie: a=1; b=2",
+      "https://user:passw0rd@example.com/x",
+      "Basic dXNlcjpwYXNz",
+      "Token abcdef123456",
+      deviceToken,
+      skKey,
+      googleKey,
+      awsKey,
+      jwt,
+      "https://api.example.com/v1?access_token=tok123456&x=1#code=abc123",
+    ].join("\n");
+    const out = redactDiagnosticString(input);
+    for (const secret of [
+      "SECRET",
+      "key123456",
+      "abcdef1234567890",
+      "passw0rd",
+      "dXNlcjpwYXNz",
+      "abcdef123456",
+      deviceToken,
+      skKey,
+      googleKey,
+      awsKey,
+      jwt,
+      "tok123456",
+      "abc123",
+    ]) {
+      assert.equal(out.includes(secret), false, `${secret} must not leak`);
+    }
+    assert.ok(out.includes("[REDACTED]"));
+  });
+
+  it("is idempotent and caps long text", () => {
+    const once = redactDiagnosticString(
+      "Authorization: Bearer abcdef1234567890\nhttps://user:pass@example.com/?token=abc123456",
+    );
+    assert.equal(redactDiagnosticString(once), once);
+    const capped = redactDiagnosticString("x".repeat(2500));
+    assert.equal(capped.length, 2000);
+    assert.equal(capped.endsWith("…"), true);
+  });
+
+  it("redacts sensitive keys and survives circular detail objects", () => {
+    const detail = { authorization: "Bearer abcdef123456", nested: { token: "tok123456" } };
+    const out = redactDiagnosticValue(detail);
+    assert.equal(JSON.stringify(out).includes("abcdef123456"), false);
+    assert.equal(JSON.stringify(out).includes("tok123456"), false);
+    const circular = { name: "ok" };
+    circular.self = circular;
+    assert.equal(redactDiagnosticValue(circular).self, "[CIRCULAR]");
+  });
+});

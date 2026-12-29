@@ -436,30 +436,54 @@ export async function startScreencast(
           (offeredCode ?? 0) <= 255
             ? (offeredCode as number)
             : virtualKeyCode(message.key);
+        const modifiers = message.modifiers ?? 0;
+        // A non-ASCII character has no Windows virtual-key code; sending its code point as one
+        // makes Chrome drop the character in editors that read key events.
+        const keyCode = code > 0 && code <= 255 ? code : undefined;
+        const base = {
+          key: message.key,
+          code: message.code,
+          ...(keyCode !== undefined
+            ? {
+                windowsVirtualKeyCode: keyCode,
+                nativeVirtualKeyCode: keyCode,
+              }
+            : {}),
+          modifiers,
+        };
+        if (message.event === "up") {
+          await client.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+          return;
+        }
         /*
          * The text this key carries: the surface supplies it for a printable character, and
          * `TEXT_FOR_KEY` fills in the keys whose default action Chrome will not perform without one.
          *
-         * Only on the way down, because that is where a default action happens. A key going up
-         * carries whatever it was given and nothing more.
+         * `rawKeyDown` + `char` rather than one `keyDown` carrying text: Chrome inserts a `keyDown`
+         * text before the page's keypress handler runs, so an editor that builds its model from
+         * keypress loses the first character (OpenBot #43169). Sending the character separately
+         * lets the handler see the key first and then Chrome insert it.
          */
-        const text =
-          message.event === "up"
-            ? message.text
-            : (message.text ?? TEXT_FOR_KEY[message.key]);
-        await client.send("Input.dispatchKeyEvent", {
-          // `keyDown` only when there is text to insert; otherwise `rawKeyDown`, which is what Chrome
-          // expects for keys that do not produce a character. Sending keyDown with no text makes
-          // editing keys arrive as nothing.
-          type:
-            message.event === "up" ? "keyUp" : text ? "keyDown" : "rawKeyDown",
-          key: message.key,
-          code: message.code,
-          ...(text ? { text } : {}),
-          windowsVirtualKeyCode: code,
-          nativeVirtualKeyCode: code,
-          modifiers: message.modifiers ?? 0,
-        });
+        const text = message.text ?? TEXT_FOR_KEY[message.key];
+        if (text) {
+          await client.send("Input.dispatchKeyEvent", {
+            type: "rawKeyDown",
+            ...base,
+            text,
+            unmodifiedText: text,
+          });
+          await client.send("Input.dispatchKeyEvent", {
+            type: "char",
+            ...base,
+            text,
+            unmodifiedText: text,
+          });
+        } else {
+          await client.send("Input.dispatchKeyEvent", {
+            type: "rawKeyDown",
+            ...base,
+          });
+        }
         return;
       }
 

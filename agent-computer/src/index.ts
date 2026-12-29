@@ -93,6 +93,7 @@ import {
   STREAM_KEEPALIVE_MS,
 } from "./stream-keepalive";
 import { TabError, within } from "./tabs";
+import { typeIntoField } from "./typing";
 import { shouldDropViewerFrame } from "./viewer";
 import { startVirtualDisplay } from "./virtual-display";
 import {
@@ -2218,10 +2219,11 @@ async function executeAction(
         url: target.url(),
       };
     }
-    // `fill` rather than keystrokes: it clears the field first, which is what "put this value in
-    // this box" means. Typing into a field a previous attempt half-filled otherwise appends, and the
-    // form ends up with "AlicAlice" in it.
-    await field.fill(body.text, acting);
+    // `fill` rather than keystrokes for inputs and text areas: it clears the field first, which is
+    // what "put this value in this box" means. Typing into a field a previous attempt half-filled
+    // otherwise appends, and the form ends up with "AlicAlice" in it. Rich-text boxes are typed key
+    // by key (see typing.ts) and every path is read back and verified before success is reported.
+    const typed = await typeIntoField(target, field, body.text, acting);
     if (body.submit === true) {
       await field.press("Enter", acting);
     } else if (body.text.length > 0) {
@@ -2278,7 +2280,8 @@ async function executeAction(
     return {
       action: "type",
       ref,
-      characters: body.text.length,
+      characters: typed.characters,
+      verified: true,
       submitted: body.submit === true,
       url: target.url(),
     };

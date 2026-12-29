@@ -87,7 +87,7 @@ export const TEST_SUITES: readonly TestSuite[] = [
     runner: "bash",
     args: [],
     matches: (rel) =>
-      /^deploy\/updater\/tests\/(?:update-cutover|install-scripts-only|verify-release|pg-compat|release-gate)\.sh$/.test(
+      /^deploy\/updater\/tests\/(?:update-cutover|install-scripts-only|install-updater|verify-release|pg-compat|release-gate|update-hold)\.sh$/.test(
         rel,
       ),
   },

@@ -6,6 +6,10 @@
  * failures for the transcript and for routing records, so the text is masked here first and
  * capped: what a failure needs to say fits in a few hundred characters. The server masks again
  * with its own rules before anything reaches a browser.
+ *
+ * This is the DSH runtime's single redaction implementation. DSH runs as a separate Node
+ * process from the server, so it cannot import server/src/lib/redact.ts; every shape lives in
+ * SHAPES below.
  */
 const MASK = "••••";
 const HOST_MASK = "[内网地址]";
@@ -52,12 +56,16 @@ const SHAPES = [
   ],
 ];
 
-/** Masked and capped failure text. Idempotent. */
-export function redactFailureText(text) {
-  let out = String(text ?? "");
+function applyRedactionShapes(text) {
+  let out = text;
   for (const [shape, replacement] of SHAPES)
     out = out.replace(shape, replacement);
-  out = out.trim();
+  return out;
+}
+
+/** Masked and capped failure text. Idempotent. */
+export function redactFailureText(text) {
+  const out = applyRedactionShapes(String(text ?? "")).trim();
   return out.length > FAILURE_TEXT_MAX
     ? `${out.slice(0, FAILURE_TEXT_MAX)}…`
     : out;
