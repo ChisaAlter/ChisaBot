@@ -1,0 +1,43 @@
+/*
+ * 设置页与弹窗模块样式（S3 唯一 owner）。
+ * 控件外观一律由 app/src/components/ui/* 原语自身规则决定，本文件不通过祖先类覆写控件尺寸/圆角/内边距。
+ */
+
+/* 设置导航（桌面左栏与窄窗抽屉共用同一选择器）：扁平分组直列，图标与文字同行居中。 */
+.settings-section-rail .rail-group + .rail-group {
+  margin-top: var(--sp-3);
+}
+
+.settings-section-rail .glass-sec {
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+  line-height: 20px;
+}
+
+.settings-section-rail .rail-list .nav-row {
+  align-items: center;
+}
+
+.settings-section-rail .nav-row.is-on {
+  background: var(--surface-inset);
+  font-weight: 600;
+}
+
+.settings-section-rail .nav-row-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.settings-section-rail .nav-row-ico svg {
+  display: block;
+}
+
+.settings-section-rail .nav-row-text {
+  min-width: 0;
+}
+
+.settings-section-rail .nav-row-t {
+  white-space: nowrap;
+}

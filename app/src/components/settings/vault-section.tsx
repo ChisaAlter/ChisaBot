@@ -406,11 +406,13 @@ function SecretDialog({
       title={secret ? `编辑「${secret.label}」` : "添加密钥"}
     >
       <FieldGroup>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field>
-            <FieldLabel htmlFor="vault-label">
-              {"名称"}
-              <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field className="min-w-0">
+            <FieldLabel className="whitespace-nowrap" htmlFor="vault-label">
+              <span className="shrink-0" data-label-text>
+                {"名称"}
+              </span>
+              <span className="font-normal text-xs text-muted-foreground">
                 {"必填"}
               </span>
             </FieldLabel>
@@ -424,11 +426,13 @@ function SecretDialog({
               value={form.label}
             />
           </Field>
-          <Field>
-            <FieldLabel htmlFor="vault-name">
-              {"引用名"}
-              <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-                {secret ? "不能改" : "小写字母、数字、_ -"}
+          <Field className="min-w-0">
+            <FieldLabel className="whitespace-nowrap" htmlFor="vault-name">
+              <span className="shrink-0" data-label-text>
+                {"引用名"}
+              </span>
+              <span className="font-normal text-xs text-muted-foreground">
+                {secret ? "不能改" : "必填"}
               </span>
             </FieldLabel>
             <Input
@@ -447,10 +451,15 @@ function SecretDialog({
               placeholder={"openai_key"}
               value={form.name}
             />
+            <FieldDescription>{"小写字母、数字、_ -"}</FieldDescription>
           </Field>
         </div>
-        <Field>
-          <FieldLabel htmlFor="vault-domains">{"只允许发往"}</FieldLabel>
+        <Field className="min-w-0">
+          <FieldLabel className="whitespace-nowrap" htmlFor="vault-domains">
+            <span className="shrink-0" data-label-text>
+              {"只允许发往"}
+            </span>
+          </FieldLabel>
           <Input
             className="font-mono"
             id="vault-domains"
@@ -466,10 +475,12 @@ function SecretDialog({
               : "域名，多个用逗号隔开；子域名写 *.example.com。"}
           </FieldDescription>
         </Field>
-        <Field>
-          <FieldLabel htmlFor="vault-value">
-            {"值"}
-            <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+        <Field className="min-w-0">
+          <FieldLabel className="whitespace-nowrap" htmlFor="vault-value">
+            <span className="shrink-0" data-label-text>
+              {"值"}
+            </span>
+            <span className="font-normal text-xs text-muted-foreground">
               {secret ? "已保存，留空不改" : "必填"}
             </span>
           </FieldLabel>
