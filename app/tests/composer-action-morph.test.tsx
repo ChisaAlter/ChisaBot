@@ -3,37 +3,18 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { Segment } from "prompt-area/helpers";
 import { createRef, useRef } from "react";
 import {
-  COMPOSER_ACTION_RANK,
   ComposerActionButton,
-  type ComposerActionState,
-  resolveComposerActionDirection,
+  ComposerStopButton,
 } from "@/components/channels/composer/composer-action-button";
 import { useComposerActionSections } from "@/components/channels/composer/use-composer-action-sections";
 import { useComposerReplyQuoteBar } from "@/components/channels/composer/use-composer-reply-quote-bar";
 
-const originalMatchMedia = window.matchMedia;
-
-function setReducedMotion(matches: boolean) {
-  window.matchMedia = ((query: string) => ({
-    matches: query.includes("prefers-reduced-motion") ? matches : false,
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  })) as typeof window.matchMedia;
-}
-
 afterEach(() => {
   cleanup();
-  window.matchMedia = originalMatchMedia;
 });
 
 function ActionHarness(overrides: {
   canSend?: boolean;
-  canStop?: boolean;
   canStopWhileRunning?: boolean;
   disabled?: boolean;
   effectiveIsAdmin?: boolean;
@@ -41,16 +22,16 @@ function ActionHarness(overrides: {
   onConfigureModel?: () => void;
   onRetryStop?: () => void;
   onStop?: () => void;
+  focusEditor?: () => void;
   parking?: boolean;
   stopFailed?: boolean;
   stopping?: boolean;
 }) {
   const sections = useComposerActionSections({
-    actionClassName: "glass-composer-send",
+    actionClassName: "composer-send-btn",
     attachmentsEnabled: false,
     canAttach: false,
     canSend: overrides.canSend ?? true,
-    canStop: overrides.canStop ?? false,
     canStopWhileRunning: overrides.canStopWhileRunning ?? false,
     chatFileAgentId: null,
     configureModelBtnRef: createRef<HTMLButtonElement>(),
@@ -64,6 +45,7 @@ function ActionHarness(overrides: {
     },
     effectiveIsAdmin: overrides.effectiveIsAdmin ?? true,
     fileInputRef: createRef<HTMLInputElement>(),
+    focusEditor: overrides.focusEditor,
     handOff: () => {},
     handOffInputRef: createRef<HTMLInputElement>(),
     handleConfigureModel: overrides.onConfigureModel ?? (() => {}),
@@ -81,234 +63,250 @@ function ActionHarness(overrides: {
     refuseDragOver: () => {},
     refuseDrop: () => {},
     replyQuotes: [],
-    sendLabel: overrides.parking ? "插话发送" : "发送消息",
+    sendLabel: overrides.parking ? "直接发送" : "发送消息",
+    sendTitle: overrides.parking
+      ? "直接发送 (Enter) · Ctrl+↵ 改为排队"
+      : "发送消息 (Enter)",
     stopFailed: overrides.stopFailed ?? false,
     stopping: overrides.stopping ?? false,
     tooManyStaged: false,
   });
 
-  return <form onSubmit={(e) => e.preventDefault()}>{sections.primaryAction}</form>;
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+      }}
+    >
+      {sections.primaryAction}
+    </form>
+  );
 }
 
-describe("ComposerActionButton morph", () => {
-  test("computes rank-ordered vertical roll directions across states", () => {
-    const ordered: ComposerActionState[] = [
-      "send",
-      "direct-insert",
-      "stop",
-      "stopping",
-      "retry-stop",
-      "configure-model",
-    ];
-    for (let i = 0; i < ordered.length; i += 1) {
-      const a = ordered[i];
-      if (!a) continue;
-      expect(resolveComposerActionDirection(a, a)).toBe(0);
-      for (let j = i + 1; j < ordered.length; j += 1) {
-        const b = ordered[j];
-        if (!b) continue;
-        expect(COMPOSER_ACTION_RANK[b]).toBeGreaterThan(
-          COMPOSER_ACTION_RANK[a],
-        );
-        expect(resolveComposerActionDirection(a, b)).toBe(1);
-        expect(resolveComposerActionDirection(b, a)).toBe(-1);
-      }
-    }
-  });
-
-  test("preserves persistent button DOM identity, testids, type semantics, and handlers across transitions", () => {
-    setReducedMotion(false);
-    const onStop = mock(() => {});
-    const onRetryStop = mock(() => {});
+describe("Composer fixed action slots", () => {
+  test("renders distinct main-slot action states with fixed testid and submit semantics", () => {
     const onConfigureModel = mock(() => {});
-
     const view = render(
       <ComposerActionButton
-        actionClassName="glass-composer-send"
+        actionClassName="composer-send-btn"
         canSend
-        modelSetupReturnTo="/channel/ch-1"
         onConfigureModel={onConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
         preventFocusLoss={() => {}}
         sendLabel="发送消息"
         state="send"
       />,
     );
 
-    const initialBtn = view.getByTestId("composer-send") as HTMLButtonElement;
-    expect(initialBtn.type).toBe("submit");
-    expect(initialBtn.dataset.morphDir).toBe("none");
-
-    // send -> stop (rank up)
-    view.rerender(
-      <ComposerActionButton
-        actionClassName="glass-composer-send"
-        canSend
-        modelSetupReturnTo="/channel/ch-1"
-        onConfigureModel={onConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
-        preventFocusLoss={() => {}}
-        sendLabel="发送消息"
-        state="stop"
-      />,
+    const sendBtn = view.getByTestId("composer-send") as HTMLButtonElement;
+    expect(sendBtn.type).toBe("submit");
+    expect(sendBtn.dataset.actionState).toBe("send");
+    expect(sendBtn.className).toContain("is-send");
+    const sendPaths = Array.from(sendBtn.querySelectorAll("svg path")).map(
+      (p) => p.getAttribute("d"),
     );
-    const stopBtn = view.getByTestId("composer-stop") as HTMLButtonElement;
-    expect(stopBtn).toBe(initialBtn);
-    expect(stopBtn.type).toBe("button");
-    expect(stopBtn.dataset.morphDir).toBe("up");
-    fireEvent.click(stopBtn);
-    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(sendPaths.length).toBeGreaterThan(0);
 
-    // stop -> stopping (rank up)
     view.rerender(
       <ComposerActionButton
-        actionClassName="glass-composer-send"
+        actionClassName="composer-send-btn"
         canSend
-        modelSetupReturnTo="/channel/ch-1"
-        onConfigureModel={onConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
         preventFocusLoss={() => {}}
-        sendLabel="发送消息"
-        state="stopping"
-      />,
-    );
-    const stoppingBtn = view.getByTestId("composer-stopping") as HTMLButtonElement;
-    expect(stoppingBtn).toBe(initialBtn);
-    expect(stoppingBtn.type).toBe("button");
-    expect(stoppingBtn.disabled).toBe(true);
-    expect(stoppingBtn.dataset.morphDir).toBe("up");
-
-    // stopping -> retry-stop (rank up)
-    view.rerender(
-      <ComposerActionButton
-        actionClassName="glass-composer-send"
-        canSend
-        modelSetupReturnTo="/channel/ch-1"
-        onConfigureModel={onConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
-        preventFocusLoss={() => {}}
-        sendLabel="发送消息"
-        state="retry-stop"
-      />,
-    );
-    const retryBtn = view.getByTestId("composer-stop-failed") as HTMLButtonElement;
-    expect(retryBtn).toBe(initialBtn);
-    expect(retryBtn.type).toBe("button");
-    expect(retryBtn.disabled).toBe(false);
-    expect(retryBtn.dataset.morphDir).toBe("up");
-    fireEvent.click(retryBtn);
-    expect(onRetryStop).toHaveBeenCalledTimes(1);
-
-    // retry-stop -> configure-model (rank up)
-    view.rerender(
-      <ComposerActionButton
-        actionClassName="glass-composer-send"
-        canSend
-        modelSetupReturnTo="/channel/ch-1"
-        onConfigureModel={onConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
-        preventFocusLoss={() => {}}
-        sendLabel="发送消息"
-        state="configure-model"
-      />,
-    );
-    const cfgBtn = view.getByTestId(
-      "composer-configure-model-cta",
-    ) as HTMLButtonElement;
-    expect(cfgBtn).toBe(initialBtn);
-    expect(cfgBtn.type).toBe("button");
-    expect(cfgBtn.dataset.returnTo).toBe("/channel/ch-1");
-    expect(cfgBtn.dataset.morphDir).toBe("up");
-    fireEvent.click(cfgBtn);
-    expect(onConfigureModel).toHaveBeenCalledTimes(1);
-
-    // configure-model -> direct-insert (rank down)
-    view.rerender(
-      <ComposerActionButton
-        actionClassName="glass-composer-send"
-        canSend
-        modelSetupReturnTo="/channel/ch-1"
-        onConfigureModel={onConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
-        preventFocusLoss={() => {}}
-        sendLabel="插话发送"
+        sendLabel="直接发送"
         state="direct-insert"
       />,
     );
     const directBtn = view.getByTestId("composer-send") as HTMLButtonElement;
-    expect(directBtn).toBe(initialBtn);
-    expect(directBtn.type).toBe("submit");
-    expect(directBtn.dataset.morphDir).toBe("down");
-  });
-
-  test("preserves parking dual-button mode and keeps primary button mounted from stop to parking", () => {
-    setReducedMotion(false);
-    const onStop = mock(() => {});
-    const view = render(<ActionHarness canStop canStopWhileRunning onStop={onStop} />);
-    const primaryDuringStop = view.getByTestId(
-      "composer-stop",
-    ) as HTMLButtonElement;
+    expect(directBtn).toBe(sendBtn);
+    expect(directBtn.dataset.actionState).toBe("direct-insert");
+    expect(directBtn.className).toContain("is-direct-insert");
 
     view.rerender(
-      <ActionHarness
+      <ComposerActionButton
+        actionClassName="composer-send-btn"
         canSend
-        canStop={false}
-        canStopWhileRunning
-        onStop={onStop}
-        parking
+        preventFocusLoss={() => {}}
+        sendLabel="排队发送"
+        state="queue-insert"
       />,
     );
-
-    const compactStop = view.getByTestId("composer-stop") as HTMLButtonElement;
-    const sendBtn = view.getByTestId("composer-send") as HTMLButtonElement;
-    expect(sendBtn).toBe(primaryDuringStop);
-    expect(sendBtn.type).toBe("submit");
-    expect(compactStop).not.toBe(sendBtn);
-    expect(compactStop.type).toBe("button");
-    fireEvent.click(compactStop);
-    expect(onStop).toHaveBeenCalledTimes(1);
-
-    // Non-admin unconfigured model keeps status badge without CTA button
-    view.rerender(
-      <ActionHarness effectiveIsAdmin={false} needsModelSetup />,
+    const queueBtn = view.getByTestId("composer-send") as HTMLButtonElement;
+    expect(queueBtn).toBe(sendBtn);
+    expect(queueBtn.dataset.actionState).toBe("queue-insert");
+    expect(queueBtn.className).toContain("is-queue-insert");
+    const queuePaths = Array.from(queueBtn.querySelectorAll("svg path")).map(
+      (p) => p.getAttribute("d"),
     );
-    expect(view.getByTestId("composer-model-unconfigured-status")).not.toBeNull();
-    expect(view.queryByTestId("composer-configure-model-cta")).toBeNull();
-  });
+    expect(queuePaths).not.toEqual(sendPaths);
 
-  test("uses instant zero-motion swap when prefers-reduced-motion is active", () => {
-    setReducedMotion(true);
-    const view = render(
+    view.rerender(
       <ComposerActionButton
-        actionClassName="glass-composer-send"
-        canSend
+        actionClassName="composer-send-btn"
+        canSend={false}
         preventFocusLoss={() => {}}
         sendLabel="发送消息"
         state="send"
       />,
     );
+    expect(
+      (view.getByTestId("composer-send") as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     view.rerender(
       <ComposerActionButton
-        actionClassName="glass-composer-send"
-        canSend
+        actionClassName="composer-send-btn"
+        canSend={false}
+        onConfigureModel={onConfigureModel}
         preventFocusLoss={() => {}}
-        sendLabel="发送消息"
-        state="stop"
+        sendLabel="配置模型"
+        state="configure-model"
       />,
     );
+    const cta = view.getByTestId("composer-configure-model-cta") as HTMLButtonElement;
+    expect(cta.type).toBe("button");
+    fireEvent.click(cta);
+    expect(onConfigureModel).toHaveBeenCalledTimes(1);
+  });
 
-    const stopBtn = view.getByTestId("composer-stop") as HTMLButtonElement;
-    expect(stopBtn.dataset.reducedMotion).toBe("true");
-    expect(stopBtn.dataset.morphDir).toBe("none");
-    const face = stopBtn.querySelector<HTMLElement>(".composer-action-face");
-    expect(face?.dataset.morphDir).toBe("none");
+  test("keeps stop button DOM identity, type=button and click target across typing, clearing and interjecting", () => {
+    const onStop = mock(() => {});
+    const focusEditor = mock(() => {});
+    const view = render(
+      <ActionHarness canStopWhileRunning onStop={onStop} focusEditor={focusEditor} />,
+    );
+
+    const stopBefore = view.getByTestId("composer-stop") as HTMLButtonElement;
+    const stopSlotBefore = view.getByTestId("composer-stop-slot");
+    const sendSlotBefore = view.getByTestId("composer-send-slot");
+    const sendBefore = view.getByTestId("composer-send") as HTMLButtonElement;
+    expect(stopBefore.type).toBe("button");
+    expect(stopBefore.textContent).toContain("停止");
+    expect(stopSlotBefore.nextElementSibling).toBe(sendSlotBefore);
+    expect(stopBefore).not.toBe(sendBefore);
+    expect(stopBefore.contains(sendBefore)).toBe(false);
+
+    // Typing 1 character mid-turn: stop node and its slot wrappers stay identical.
+    view.rerender(
+      <ActionHarness
+        canSend
+        canStopWhileRunning
+        parking
+        onStop={onStop}
+        focusEditor={focusEditor}
+      />,
+    );
+    const stopAfterType = view.getByTestId("composer-stop") as HTMLButtonElement;
+    const sendAfterType = view.getByTestId("composer-send") as HTMLButtonElement;
+    expect(stopAfterType).toBe(stopBefore);
+    expect(view.getByTestId("composer-stop-slot")).toBe(stopSlotBefore);
+    expect(view.getByTestId("composer-send-slot")).toBe(sendSlotBefore);
+    expect(sendAfterType).not.toBe(stopBefore);
+    expect(sendAfterType.type).toBe("submit");
+    expect(stopAfterType.dataset.actionState).toBe("stop");
+    expect(sendAfterType.dataset.actionState).toBe("direct-insert");
+
+    fireEvent.click(stopAfterType);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(focusEditor).toHaveBeenCalledTimes(1);
+
+    // Queue mode parking: stop still stays its own button.
+    view.rerender(
+      <ActionHarness
+        canSend
+        canStopWhileRunning
+        parking
+        onStop={onStop}
+      />,
+    );
+    expect(view.getByTestId("composer-stop")).toBe(stopBefore);
+    expect(view.getByTestId("composer-send").getAttribute("data-action-state")).toBe(
+      "direct-insert",
+    );
+
+    // Clearing draft while busy keeps same stop node and slot wrappers.
+    view.rerender(
+      <ActionHarness
+        canSend={false}
+        canStopWhileRunning
+        parking={false}
+        onStop={onStop}
+      />,
+    );
+    expect(view.getByTestId("composer-stop")).toBe(stopBefore);
+    expect(view.getByTestId("composer-stop-slot")).toBe(stopSlotBefore);
+    expect(view.getByTestId("composer-send-slot")).toBe(sendSlotBefore);
+    expect(
+      (view.getByTestId("composer-send") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  test("keeps fixed stop slot wrapper mounted through stopping, retry-stop and turn end", () => {
+    const onRetryStop = mock(() => {});
+    const focusEditor = mock(() => {});
+    const view = render(
+      <ActionHarness canStopWhileRunning stopping onRetryStop={onRetryStop} />,
+    );
+    const slot = view.getByTestId("composer-stop-slot");
+    const stoppingBtn = view.getByTestId("composer-stopping") as HTMLButtonElement;
+    expect(slot.contains(stoppingBtn)).toBe(true);
+    expect(stoppingBtn.disabled).toBe(true);
+    expect(stoppingBtn.getAttribute("aria-busy")).toBe("true");
+    expect(slot.getAttribute("data-testid")).toBe("composer-stop-slot");
+
+    view.rerender(
+      <ActionHarness canStopWhileRunning stopFailed onRetryStop={onRetryStop} focusEditor={focusEditor} />,
+    );
+    expect(view.getByTestId("composer-stop-slot")).toBe(slot);
+    const retryBtn = view.getByTestId("composer-stop-failed") as HTMLButtonElement;
+    expect(slot.contains(retryBtn)).toBe(true);
+    expect(retryBtn.type).toBe("button");
+    fireEvent.click(retryBtn);
+    expect(onRetryStop).toHaveBeenCalledTimes(1);
+    expect(focusEditor).toHaveBeenCalledTimes(1);
+
+    view.rerender(<ActionHarness canStopWhileRunning={false} />);
+    expect(view.queryByTestId("composer-stop")).toBeNull();
+    expect(view.queryByTestId("composer-stopping")).toBeNull();
+    expect(view.getByTestId("composer-stop-slot")).toBe(slot);
+    expect(view.getByTestId("composer-send")).toBeDefined();
+  });
+
+  test("preserves model-setup badge and CTA without hiding running stop control", () => {
+    const view = render(
+      <ActionHarness effectiveIsAdmin={false} needsModelSetup />,
+    );
+    expect(view.getByTestId("composer-model-unconfigured-status").textContent).toBe(
+      "请联系管理员配置模型",
+    );
+    expect(view.queryByTestId("composer-configure-model-cta")).toBeNull();
+
+    view.rerender(<ActionHarness effectiveIsAdmin needsModelSetup />);
+    expect(view.getByTestId("composer-configure-model-cta")).not.toBeNull();
+
+    view.rerender(
+      <ActionHarness effectiveIsAdmin needsModelSetup canStopWhileRunning />,
+    );
+    expect(view.getByTestId("composer-stop")).not.toBeNull();
+    expect(view.queryByTestId("composer-configure-model-cta")).toBeNull();
+  });
+
+  test("stop states never submit forms when activated via keyboard/click", () => {
+    const onSubmit = mock((event: { preventDefault: () => void }) => {
+      event.preventDefault();
+    });
+    const onStop = mock(() => {});
+    const view = render(
+      <form onSubmit={onSubmit}>
+        <ComposerStopButton
+          preventFocusLoss={() => {}}
+          state="stop"
+          onStop={onStop}
+        />
+      </form>,
+    );
+    const btn = view.getByTestId("composer-stop") as HTMLButtonElement;
+    fireEvent.click(btn);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
 

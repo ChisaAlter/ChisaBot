@@ -2,8 +2,10 @@ import { type KeyboardEvent, useMemo } from "react";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { shouldStopOnEscape } from "@/lib/conversations/held-supplements";
+import { desktopWindow } from "@/lib/desktop-window";
 import type { DictationSession, DictationState } from "@/lib/dictation/session";
-import { t } from "@/lib/i18n";
+import { getLocale, t, useT } from "@/lib/i18n";
+import { isMacPlatform } from "@/lib/quick-ask-shortcut";
 import { UploadingHint } from "./composer-helpers";
 import { type ComposerDraft, canSendDraft } from "./draft";
 import { busySendAriaLabel, busySendTitle } from "./submission-policy";
@@ -54,6 +56,7 @@ type UseComposerSendabilityParams = {
 };
 
 export function useComposerSendability(params: UseComposerSendabilityParams) {
+  useT();
   const {
     busySendMode = "smart",
     dictation,
@@ -109,30 +112,26 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
     (!isBusy || canQueue) &&
     Boolean(onSubmit || onQueue);
   /**
-   * Stop is available only once there is a run for it to reach, and it gives way to Send the moment
-   * there is something typed to park.
-   *
-   * `stoppable` rather than `pending`, because a turn is in flight before its run is, and a button
-   * that cannot do the thing it names is worse than no button at all.
-   *
-   * One button, so one of the two has to yield. Send wins because the correction is the thing that
-   * cannot wait: park it and the box empties, which brings Stop straight back — so stopping is
-   * never more than one press away, and the press before it is the one that saves the sentence.
-   * Showing both would be honest and would also put two round buttons in a row on a compact
-   * composer that has room for one.
+   * Stop lives in its own fixed slot for the whole running turn and never yields to Send when the
+   * draft changes. `stoppable` rather than `pending`, because a turn is in flight before its run is,
+   * and a button that cannot do the thing it names is worse than no button at all.
    */
   const canStopWhileRunning = Boolean(onStop) && Boolean(stoppable ?? pending);
-  const canStop = canStopWhileRunning && !parking;
-  /**
-   * The same arrow either way, because it is the same gesture, but a screen reader is told which of
-   * the two it is about to do.
-   */
+  const isMac = isMacPlatform(desktopWindow()?.platform);
+  const newlineHint =
+    getLocale() === "zh-CN"
+      ? "Shift+Enter 换行"
+      : "Shift+Enter: new line";
   const sendLabel = parking
     ? busySendAriaLabel(busySendMode)
     : t("composer.sendMessage");
   const sendTitle = parking
-    ? busySendTitle(busySendMode)
-    : t("composer.sendMessageEnter");
+    ? busySendTitle(busySendMode, { isMac })
+    : t("chat.composer.sendTitle");
+  const editorTitle =
+    isBusy && canQueue && !disabled
+      ? `${busySendTitle(busySendMode, { isMac })} · ${newlineHint} · ${t("chat.composer.stopTitle")}`
+      : `${t("chat.composer.sendTitle")} · ${newlineHint}`;
   const preventFocusLoss = (event: { preventDefault: () => void }) => {
     event.preventDefault();
   };
@@ -154,7 +153,7 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
     uploadingNow.length > 0 ? (
       <UploadingHint progress={progressStore} uploading={uploadingNow} />
     ) : null;
-  const actionClassName = "glass-composer-send";
+  const actionClassName = "composer-send-btn";
   // CB-104: Esc in a focused composer stops the running turn (a menu that handles Esc prevents it).
   const handleEscapeStop = (event: KeyboardEvent<HTMLFormElement>) => {
     const running = Boolean(onStop) && Boolean(stoppable ?? pending);
@@ -178,8 +177,8 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
     canQueue,
     canSend,
     canSendRecording,
-    canStop,
     canStopWhileRunning,
+    editorTitle,
     handleEscapeStop,
     parking,
     preventFocusLoss,

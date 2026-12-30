@@ -33,6 +33,7 @@ import "./styles/materials.css";
 import "./styles.css";
 import "./styles/chat-prose.css";
 import "./styles/composer-rail-v93.css";
+import "./styles/composer.css";
 // 实色材质 / 性能模式 / 减少透明度：全局关掉 backdrop-filter 并落到实底。放在 styles.css 之后。
 import "./perf-noblur.css";
 // 增加对比度 / 强制颜色：文字、边框和焦点环。放在 perf-noblur.css 之后。
