@@ -157,6 +157,14 @@ async function secretsCountForOwner(owner: string): Promise<number> {
   return Number(row?.n ?? "0");
 }
 
+async function countOwnerSecrets(owner: string): Promise<number> {
+  const [row] = await db.$client.unsafe<{ n: string }[]>(
+    "SELECT count(*)::text AS n FROM chisabot_vault_secrets WHERE owner_user_id=$1",
+    [owner],
+  );
+  return Number(row?.n ?? "0");
+}
+
 async function statusOf(requestId: string): Promise<string> {
   const [row] = await db.$client.unsafe<{ status: string }[]>(
     "SELECT status FROM chisabot_vault_requests WHERE id=$1",
@@ -900,54 +908,164 @@ describe("超时过期、全局 Stop、事务回滚与密钥零泄露", () => {
     expect(JSON.stringify(bad.body)).not.toContain(canary2);
   });
 
-  test("Legacy 临时桥：旧 { value } 与 /cancel、/requests?name= 全部转发同一逻辑且不另开执行分支", async () => {
-    const owner = "owner-legacy-bridge";
+  test("legacy 收口负向：旧 { value } body 一律 400 invalid_body 且零密钥写入/零状态变更/零唤醒", async () => {
+    const owner = "owner-legacy-body-neg";
     const g = await createPendingToolRow(owner, {
-      name: "legacy_openai_key",
-      label: "Legacy OpenAI",
+      name: "cleanup_openai_key",
+      label: "Cleanup OpenAI",
       domains: ["api.openai.com"],
     });
     const legacyVal = `sk-legacybridge${randomUUID().replace(/-/g, "")}`;
-    const r1 = await fillHttp(owner, g.requestId, { value: legacyVal });
-    expect(r1.status).toBe(200);
-    expect((r1.body.secret as { hint: string }).hint).toBe(legacyVal.slice(-4));
-    expect((r1.body.request as { status: string }).status).toBe("filled");
-    const r2 = await fillHttp(owner, g.requestId, { value: legacyVal });
-    expect(r2.status).toBe(200);
-    expect(r2.body.duplicate).toBe(true);
-    expect(await countWorkItems(g.requestId)).toBe(1);
+    for (const badBody of [
+      { value: legacyVal },
+      { value: legacyVal, label: "OpenAI", domains: ["api.openai.com"] },
+      { value: legacyVal, submissionId: randomUUID() },
+    ]) {
+      const r = await fillHttp(owner, g.requestId, badBody);
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe("invalid_body");
+      expect(JSON.stringify(r.body)).not.toContain(legacyVal);
+    }
+    expect(await statusOf(g.requestId)).toBe("pending");
+    expect(await countWorkItems(g.requestId)).toBe(0);
+    expect(await countOwnerSecrets(owner)).toBe(0);
 
-    // ima 请求拒绝用旧单值 body 部分填写
     const im = await createPendingToolRow(owner, { service: "ima" });
     const imLegacy = await fillHttp(owner, im.requestId, { value: KEY_1 });
     expect(imLegacy.status).toBe(400);
+    expect(imLegacy.body.code).toBe("invalid_body");
+    expect(JSON.stringify(imLegacy.body)).not.toContain(KEY_1);
     expect(await statusOf(im.requestId)).toBe("pending");
+    expect(await countWorkItems(im.requestId)).toBe(0);
+    expect(await countOwnerSecrets(owner)).toBe(0);
+  });
 
-    const g2 = await createPendingToolRow(owner, {
-      name: "legacy_cancel_target",
-      label: "Legacy Cancel Target",
-      domains: ["api.example.com"],
+  test("单一契约 fill 入口：intent 缺省默认 save、同 submissionId 幂等 duplicate=true 且只唤醒一次", async () => {
+    const owner = "owner-contract-default-save";
+    const g = await createPendingToolRow(owner, {
+      name: "cleanup_openai_key",
+      label: "Cleanup OpenAI",
+      domains: ["api.openai.com"],
     });
-    const cRes = await fetch(
-      `${baseUrl}/api/vault/requests/${g2.requestId}/cancel`,
-      {
-        method: "POST",
-        headers: { "x-test-user-id": owner },
-      },
-    );
-    expect(cRes.status).toBe(200);
-    expect(((await cRes.json()) as { ok: boolean }).ok).toBe(true);
-    expect(await countWorkItems(g2.requestId)).toBe(1);
-
-    const byName = await fetch(
-      `${baseUrl}/api/vault/requests?name=legacy_cancel_target`,
+    const detailRes = await fetch(
+      `${baseUrl}/api/vault/requests/${g.requestId}`,
       { headers: { "x-test-user-id": owner } },
     );
-    expect(byName.status).toBe(200);
-    const byNameBody = (await byName.json()) as {
-      request: { id: string; status: string } | null;
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as {
+      request: {
+        id: string;
+        status: string;
+        fields: Array<{ name: string; label: string }>;
+      };
     };
-    expect(byNameBody.request?.id).toBe(g2.requestId);
-    expect(byNameBody.request?.status).toBe("cancelled");
+    expect(detail.request.id).toBe(g.requestId);
+    const fieldName = detail.request.fields[0]?.name;
+    expect(fieldName).toBeTruthy();
+
+    const secretValue = `sk-contractsave${randomUUID().replace(/-/g, "")}`;
+    const submissionId = randomUUID();
+    const first = await fillHttp(owner, g.requestId, {
+      submissionId,
+      values: { [String(fieldName)]: secretValue },
+    });
+    expect(first.status).toBe(200);
+    expect((first.body.request as { status: string }).status).toBe("filled");
+    expect("secret" in first.body).toBe(false);
+    expect(JSON.stringify(first.body)).not.toContain(secretValue);
+
+    const second = await fillHttp(owner, g.requestId, {
+      submissionId,
+      values: { [String(fieldName)]: secretValue },
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.duplicate).toBe(true);
+    expect(await countWorkItems(g.requestId)).toBe(1);
+    expect(await countOwnerSecrets(owner)).toBe(1);
+  });
+
+  test("legacy 旧路由删除负向：/cancel 与 /requests?name= 返回 404 且零变更，契约 cancel/lookup/getById 正常", async () => {
+    const owner = "owner-legacy-route-neg";
+    const g2 = await createPendingToolRow(owner, {
+      name: "cleanup_cancel_target",
+      label: "Cleanup Cancel Target",
+      domains: ["api.example.com"],
+    });
+
+    const cancelInits: RequestInit[] = [
+      { method: "POST", headers: { "x-test-user-id": owner } },
+      {
+        method: "POST",
+        headers: {
+          "x-test-user-id": owner,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ intent: "cancel" }),
+      },
+    ];
+    for (const init of cancelInits) {
+      const cRes = await fetch(
+        `${baseUrl}/api/vault/requests/${g2.requestId}/cancel`,
+        init,
+      );
+      const text = await cRes.text();
+      expect(cRes.status).toBe(404);
+      expect(text).toBe("404 Not Found");
+      expect(text).not.toContain(g2.requestId);
+    }
+
+    for (const url of [
+      `${baseUrl}/api/vault/requests?name=cleanup_cancel_target`,
+      `${baseUrl}/api/vault/requests`,
+    ]) {
+      const byName = await fetch(url, {
+        headers: { "x-test-user-id": owner },
+      });
+      const text = await byName.text();
+      expect(byName.status).toBe(404);
+      expect(text).toBe("404 Not Found");
+      expect(text).not.toContain(g2.requestId);
+    }
+
+    expect(await statusOf(g2.requestId)).toBe("pending");
+    expect(await countWorkItems(g2.requestId)).toBe(0);
+
+    const byId = await fetch(`${baseUrl}/api/vault/requests/${g2.requestId}`, {
+      headers: { "x-test-user-id": owner },
+    });
+    expect(byId.status).toBe(200);
+    expect(
+      ((await byId.json()) as { request: { id: string } }).request.id,
+    ).toBe(g2.requestId);
+    const byKey = await fetch(
+      `${baseUrl}/api/vault/requests/lookup?callKey=${encodeURIComponent(g2.callKey)}`,
+      { headers: { "x-test-user-id": owner } },
+    );
+    expect(byKey.status).toBe(200);
+    expect(
+      ((await byKey.json()) as { request: { id: string } }).request.id,
+    ).toBe(g2.requestId);
+
+    const cancelViaFill = await fillHttp(owner, g2.requestId, {
+      intent: "cancel",
+      submissionId: randomUUID(),
+    });
+    expect(cancelViaFill.status).toBe(200);
+    expect(
+      (cancelViaFill.body.request as { id: string; status: string }).id,
+    ).toBe(g2.requestId);
+    expect((cancelViaFill.body.request as { status: string }).status).toBe(
+      "cancelled",
+    );
+    expect(await countWorkItems(g2.requestId)).toBe(1);
+    expect(await countOwnerSecrets(owner)).toBe(0);
+
+    const lateLegacy = await fillHttp(owner, g2.requestId, {
+      value: `sk-latelegacy${randomUUID().replace(/-/g, "")}`,
+    });
+    expect(lateLegacy.status).toBe(400);
+    expect(lateLegacy.body.code).toBe("invalid_body");
+    expect(await statusOf(g2.requestId)).toBe("cancelled");
+    expect(await countWorkItems(g2.requestId)).toBe(1);
   });
 });

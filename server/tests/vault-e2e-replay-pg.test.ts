@@ -919,12 +919,27 @@ describe("端到端真实 HTTP/SSE + 真实 PG16 + hermetic loopback LLM（内�
       },
     });
     expect(fillRes.status).toBe(200);
-    await waitForVaultRunFinished(sql, requestId);
-    const msgs = (await fetchThreadMessages(sql, threadId))
-      .filter((m) => m.role === "assistant")
-      .map((m) => String(m.content))
-      .join("\n");
-    expect(msgs).toContain("凭据已加密就绪");
+    await waitUntil(
+      async () => {
+        const [r] = await sql<{ status: string }[]>`
+          SELECT status FROM chisabot_local_runs WHERE run_id = ${`vault-request:${requestId}`}`;
+        const text = (await fetchThreadMessages(sql, threadId))
+          .filter((m) => m.role === "assistant")
+          .map((m) => String(m.content ?? ""))
+          .join("\n");
+        if (r?.status !== "finished" || !text.includes("凭据已加密就绪")) {
+          throw new Error(
+            `B3 resume not settled: runStatus=${String(r?.status)} assistantText=${JSON.stringify(text)}`,
+          );
+        }
+        return true;
+      },
+      {
+        timeoutMs: 30_000,
+        intervalMs: 200,
+        label: "B3 restart resume finished with final reply",
+      },
+    );
     expect(
       await countRunsWithPrefix(sql, threadId, `vault-request:${requestId}`),
     ).toBe(1);

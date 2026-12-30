@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { SQL } from "bun";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -1241,18 +1241,6 @@ export function createVault(
             404,
           );
     });
-    // 临时跨 PR 兼容桥（旧前端按 name 轮询）：G0 前端合并后由清理 PR 删除。
-    app.get("/requests", async (c) => {
-      const name = c.req.query("name") ?? "";
-      const rows = await sql.unsafe<RequestRow[]>(
-        "SELECT * FROM chisabot_vault_requests WHERE owner_user_id = $1 AND name = $2 ORDER BY created_at DESC LIMIT 1",
-        [c.var.actor.id, name.toLowerCase()],
-      );
-      const view = rows[0]
-        ? await getFreshView(c.var.actor.id, rows[0].id)
-        : null;
-      return jsonResponse({ request: view }, 200);
-    });
     app.get("/requests/:id", async (c) => {
       const view = await getFreshView(c.var.actor.id, c.req.param("id"));
       return view
@@ -1283,88 +1271,14 @@ export function createVault(
             400,
           );
         }
-        const record = raw as Record<string, unknown>;
-        const id = c.req.param("id");
-        const owner = c.var.actor.id;
-        // 临时跨 PR 桥，G0 前端合并后清理 PR 删除：旧 { value } 归一化为同一 resolveRequest 命令。
-        if (!("submissionId" in record) && "value" in record) {
-          const legacy = z
-            .strictObject({
-              value: z.string().min(1).max(8000),
-              label: z.string().max(60).optional(),
-              domains: z.array(z.string()).optional(),
-            })
-            .safeParse(record);
-          if (!legacy.success) {
-            return jsonResponse(
-              { error: "请填写密钥值后再保存。", code: "invalid_body" },
-              400,
-            );
-          }
-          const row = await requestById(owner, id);
-          if (!row) {
-            return jsonResponse(
-              { error: "找不到这个请求。", code: "request_not_found" },
-              404,
-            );
-          }
-          const fields = parseFieldsMeta(row.fields, {
-            name: row.name,
-            label: row.label,
-          });
-          const targetField = fields[0] ?? { name: row.name, label: row.label };
-          if (row.service === IMA_SERVICE || fields.length > 1) {
-            return jsonResponse(
-              {
-                error:
-                  "这个请求需要一次填齐所有字段，请刷新页面后在新卡片填写。",
-                code: "invalid_body",
-              },
-              400,
-            );
-          }
-          const submissionId = `legacy-${createHash("sha256")
-            .update(`${id}:${legacy.data.value}`)
-            .digest("hex")
-            .slice(0, 32)}`;
-          const result = await resolveRequest(owner, id, {
-            intent: "save",
-            submissionId,
-            values: { [targetField.name]: legacy.data.value },
-          });
-          if (result.status === 200) {
-            const savedRow = await byName(owner, targetField.name);
-            return jsonResponse(
-              {
-                ...result.body,
-                ...(savedRow ? { secret: secretView(savedRow) } : {}),
-              },
-              200,
-            );
-          }
-          return jsonResponse(result.body, result.status);
-        }
-        const result = await resolveRequest(owner, id, record);
+        const result = await resolveRequest(
+          c.var.actor.id,
+          c.req.param("id"),
+          raw,
+        );
         return jsonResponse(result.body, result.status);
       },
     );
-    // 临时跨 PR 桥，G0 前端合并后清理 PR 删除：旧 /cancel 薄转发到同一 resolveRequest。
-    app.post("/requests/:id/cancel", async (c) => {
-      const id = c.req.param("id");
-      const result = await resolveRequest(c.var.actor.id, id, {
-        intent: "cancel",
-        submissionId: `legacy-cancel-${id}`.slice(0, 80),
-      });
-      const code = (result.body as { code?: string }).code;
-      if (result.status === 200 || code === "already_cancelled") {
-        const view = await getFreshView(c.var.actor.id, id);
-        return jsonResponse(
-          { ok: true, ...(view ? { request: view } : {}) },
-          200,
-        );
-      }
-      return jsonResponse(result.body, result.status);
-    });
     return app;
   }
 
