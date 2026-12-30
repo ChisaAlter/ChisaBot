@@ -72,7 +72,8 @@ export function createApprovalRoutes(
         ? 404
         : error instanceof ApprovalRefusedError || error instanceof z.ZodError
           ? code === "QUESTION_ALREADY_ANSWERED" ||
-            code === "QUESTION_ANSWER_IN_PROGRESS"
+            code === "QUESTION_ANSWER_IN_PROGRESS" ||
+            code === "APPROVAL_ALREADY_DECIDED"
             ? 409
             : 400
           : 500;

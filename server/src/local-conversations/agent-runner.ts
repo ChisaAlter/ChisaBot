@@ -887,6 +887,12 @@ export class PostgresAgentRunner implements ConversationRunner {
       throw new LocalConversationError("Thread already running", 409);
     // 正在回答时又发来消息：不拒绝、不打断。新的用户消息进收件箱（下一步读进去），这个请求接上正在跑的那一轮。
     if (running) {
+      // CB-104: 停止已受理但旧 run 仍在收尾（wind-down）时，join 会把新用户消息塞进已被
+      // inbox.pause 锁住的收件箱并订阅旧流的收尾帧。显式新请求统一走 resumeAfter：等 running.done
+      // 落地（旧 active 已摘除、settle 已完成）再重进 run() 开新一轮，由 startExplicitTurn 解暂停并回答。
+      if (running.stopped && !request.recover) {
+        return this.resumeAfter(request, running.done);
+      }
       // RUN_FINISHED can reach the browser a few awaits before execute's cleanup finishes.
       // A frontend result in that window must resume after cleanup, rather than join and lose it.
       const pending = this.pendingFrontend(running, request.input.tools);

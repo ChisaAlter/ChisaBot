@@ -20,6 +20,7 @@ import {
 import { WORKER_RESULT_MARKER } from "@/lib/conversations/workers";
 import { t, useT } from "@/lib/i18n";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import { presentUserError, type UserFacingError } from "@/lib/user-error";
 import type {
   MidTurnTriageInfo,
   TriageExecutionPhase,
@@ -372,34 +373,60 @@ export function TurnInterruptedMarker({
   onRestoreToBackground?: () => Promise<void> | void;
 }) {
   const t = useT();
+  const [restoreError, setRestoreError] = useState<UserFacingError | null>(null);
   const restoreAction = useAsyncAction(
     async () => {
-      await onRestoreToBackground?.();
+      if (!onRestoreToBackground) return;
+      setRestoreError(null);
+      try {
+        await onRestoreToBackground();
+      } catch (error) {
+        setRestoreError(
+          presentUserError(error, { fallback: t("triage.restoreFailed") }),
+        );
+      }
     },
-    { errorToast: (error) => error.message || t("triage.restoreFailed") },
+    { errorToast: false },
   );
   return (
-    <div
-      className="turn-interrupted-marker"
-      data-testid="turn-interrupted-marker"
-      role="status"
-    >
-      <IconCornerDownRight aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>{t("triage.interruptedByNew")}</span>
-      {canRestore && onRestoreToBackground ? (
-        <button
-          className="triage-switch-pill"
-          data-testid="turn-restore-bg-pill"
-          disabled={restoreAction.state === "pending"}
-          onClick={() => void restoreAction.run()}
-          type="button"
+    <>
+      <div
+        className="turn-interrupted-marker"
+        data-testid="turn-interrupted-marker"
+        role="status"
+      >
+        <IconCornerDownRight aria-hidden="true" className="size-3.5 shrink-0" />
+        <span>{t("triage.interruptedByNew")}</span>
+        {canRestore && onRestoreToBackground ? (
+          <button
+            className="triage-switch-pill"
+            data-testid="turn-restore-bg-pill"
+            disabled={restoreAction.state === "pending"}
+            onClick={() => void restoreAction.run()}
+            type="button"
+          >
+            {restoreAction.state === "pending"
+              ? t("triage.restoring")
+              : t("triage.restoreToBackground")}
+          </button>
+        ) : null}
+      </div>
+      {restoreError ? (
+        <div
+          className="text-xs break-words [overflow-wrap:anywhere]"
+          data-testid="turn-restore-error"
+          role="alert"
         >
-          {restoreAction.state === "pending"
-            ? t("triage.restoring")
-            : t("triage.restoreToBackground")}
-        </button>
+          <span>{restoreError.summary}</span>
+          {restoreError.detail ? (
+            <details className="mt-0.5 opacity-80">
+              <summary>{t("common.details")}</summary>
+              <span className="break-all">{restoreError.detail}</span>
+            </details>
+          ) : null}
+        </div>
       ) : null}
-    </div>
+    </>
   );
 }
 
