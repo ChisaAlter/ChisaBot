@@ -1,8 +1,8 @@
 /*
- * Composer 输入框、工具栏、发送/停止按钮、模型/权限 chip、上下文仪表与待发队列样式模块。
- * 来源：由历史样式大杂烩按选择器语义纯机械切分，规则与声明逐字未改。
+ * Composer 输入框模块样式：外框与护幕、表单与草稿、工具栏、固定发送/停止动作槽、
+ * 模型药丸与上下文仪表、权限 chip 与弹层、队列坞（QueueDock）。
+ * 方案 B 模块收口：S1 自有域仅保留本节唯一一套最终规则（来源已全部删净，无新旧叠加）。
  */
-
 .a-monolith .chat-composer-box:not([data-docked]) {
   left: 0;
   right: 0;
@@ -115,121 +115,8 @@ html[data-canvas="wallpaper"]
     calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-left-w, 0px));
 }
 
-html .a-monolith .glass-composer {
-  position: relative;
-  border-radius: 24px;
-  padding: 13px 15px 11px;
-  background: var(--surface-solid-elevated);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-1), 0 5px 24px rgb(var(--surface-edge-rgb) / 0.08);
-  --surface-blur: none;
-  transition:
-    border-radius 220ms var(--ease-out),
-    box-shadow 180ms var(--ease-out);
-}
-
-html .a-monolith .glass-composer.glass-composer-pill {
-  border-radius: var(--composer-radius-pill, 24px);
-  min-height: 48px;
-  padding: 6px 6px 6px 15px;
-  --surface-blur: var(--filter-pill);
-}
-
-html .a-monolith .glass-composer:focus-within:not([data-drag-over="true"]) {
-  background: var(--surface-solid-elevated);
-  box-shadow: var(--shadow-2);
-}
-
 html[data-theme="deepseek"] .a-monolith .glass-composer {
   border-width: 0.5px;
-}
-
-@media (max-width: 480px) {
-html .a-monolith .glass-composer {
-    padding: 10px 11px;
-  }
-
-html .a-monolith .glass-composer.glass-composer-pill {
-    padding: 6px 6px 6px 8px;
-  }
-
-.a-monolith .glass-composer.glass-composer-pill .glass-composer-bar {
-    gap: 4px;
-  }
-}
-
-.a-monolith .glass-composer .glass-composer-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-}
-
-.glass-composer.glass-composer-pill .prompt-area-container,
-.a-monolith .glass-composer.glass-composer-pill .prompt-area-container {
-  font-size: 14px;
-  line-height: 21px;
-}
-
-.glass-composer.glass-composer-pill .glass-composer-editor .prompt-area-editor,
-.a-monolith .glass-composer.glass-composer-pill .prompt-area-editor {
-  font-size: 14px;
-  line-height: 21px;
-  color: var(--ink-1);
-}
-
-.glass-composer.glass-composer-pill .prompt-area-placeholder {
-  font-size: 14px;
-  line-height: 21px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.a-monolith .glass-composer:not(.glass-composer-pill) .prompt-area-editor {
-  min-height: 30px;
-  font-size: 14.5px;
-  line-height: 1.52;
-  padding: 2px 2px 0;
-  color: var(--ink-1);
-}
-
-.a-monolith .glass-composer:not(.glass-composer-pill) .prompt-area-placeholder {
-  font-size: 14.5px;
-  line-height: 1.52;
-  padding: 2px 2px 0;
-  max-height: 100%;
-  overflow: hidden;
-}
-
-.a-monolith .glass-composer .glass-composer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  padding-top: 8px;
-}
-
-.a-monolith .glass-composer .glass-composer-toolbar-start,
-.a-monolith .glass-composer .glass-composer-toolbar-end {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.a-monolith .glass-composer .glass-composer-toolbar-end {
-  margin-left: auto;
-  flex-shrink: 1;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.glass-composer .glass-composer-model-pills {
-  max-width: 100%;
-  flex-shrink: 0;
 }
 
 .glass-composer .composer-workspace {
@@ -255,139 +142,16 @@ html .a-monolith .glass-composer.glass-composer-pill {
 
 .glass-composer .composer-workspace svg { flex: none; }
 
-.a-monolith .glass-composer .glass-composer-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    background 140ms,
-    color 140ms,
-    transform 180ms var(--ease-gel);
-}
-
-.a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon.cmp-tool-icon {
-  width: 30px;
-  height: 30px;
-}
-
-.a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink-1) 6%, transparent);
-  color: var(--ink-1);
-  transform: scale(1.05);
-}
-
-html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.a-monolith .glass-composer .glass-composer-icon:active:not(:disabled) {
-  transform: scale(0.92);
-}
-
-.a-monolith .glass-composer .model-pill {
-  height: 34px;
-  padding: 0 9px;
-  border-radius: 17px;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 13px;
-  font-weight: 500;
-  gap: 5px;
-  flex-shrink: 0;
-  max-width: 320px;
-  transition: background-color 140ms;
-}
-
-.a-monolith .glass-composer .model-pill > .model-provider-mark {
-  display: none;
-}
-
-.a-monolith .glass-composer .model-pill-chevron {
-  width: 14px;
-  height: 14px;
-  opacity: 0.8;
-}
-
-.a-monolith .glass-composer .model-pill-warn {
-  color: var(--sem-danger);
-}
-
-.a-monolith .glass-composer .model-pill:hover:not(:disabled),
-.a-monolith .glass-composer .model-pill[data-popup-open]:not(:disabled) {
-  background: var(--hover-wash);
-}
-
-.a-monolith .glass-composer .glass-composer-send {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--accent);
-  color: var(--ink-on-accent);
-  box-shadow:
-    0 3px 10px -2px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition:
-    transform 220ms var(--ease-gel),
-    background 160ms,
-    box-shadow 180ms,
-    opacity 150ms;
-}
-
-.a-monolith .glass-composer .glass-composer-send:hover:not(:disabled) {
-  background: var(--accent);
-  transform: scale(1.06);
-  box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.36);
-}
-
-.a-monolith .glass-composer .glass-composer-send:active:not(:disabled) {
-  transform: scale(0.92);
-  transition-duration: 80ms;
-}
-
-.a-monolith .glass-composer .glass-composer-send[data-testid="composer-stop"] {
-  background: var(--ink-primary);
-  color: var(--on-primary);
-}
-
-.a-monolith .glass-composer .glass-composer-send[data-testid="composer-stopping"],
-.a-monolith .glass-composer .glass-composer-send[data-testid="composer-stop-failed"] {
-  width: auto;
-  min-width: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--sem-danger-soft);
-  color: var(--sem-danger);
-  border: 1px solid color-mix(in srgb, var(--sem-danger) 40%, transparent);
-  box-shadow: none;
-}
-
-.a-monolith .glass-composer .glass-composer-send:disabled {
-  opacity: 1;
-  background: color-mix(in srgb, var(--ink-1) 12%, transparent);
-  color: var(--ink-3);
-  box-shadow: none;
-  transform: none;
-}
-
 @keyframes composerCollapseReveal {
   from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+
   to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+      opacity: 1;
+      transform: translateY(0);
+    }
 }
 
 .composer-collapse[data-open="false"] {
@@ -396,156 +160,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
 .composer-collapse-inner[data-reveal="true"] {
   animation: composerCollapseReveal 160ms var(--ease-out) both;
-}
-
-@keyframes composerActionRollUp {
-  from {
-    opacity: 0;
-    transform: translateY(45%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes composerActionRollDown {
-  from {
-    opacity: 0;
-    transform: translateY(-45%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.composer-action-btn {
-  overflow: hidden;
-  transition:
-    transform 220ms var(--ease-gel),
-    opacity 150ms var(--ease-out),
-    background-color 160ms var(--ease-out),
-    color 160ms var(--ease-out);
-}
-
-.composer-action-face[data-morph-dir="up"] {
-  animation: composerActionRollUp 160ms var(--ease-out) both;
-}
-
-.composer-action-face[data-morph-dir="down"] {
-  animation: composerActionRollDown 160ms var(--ease-out) both;
-}
-
-.composer-action-btn[data-reduced-motion="true"],
-.composer-action-btn[data-reduced-motion="true"] .composer-action-face {
-  animation: none;
-  transition: none;
-}
-
-@container (max-width: 600px) {
-.glass-composer .perm-chip {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    justify-content: center;
-  }
-
-.glass-composer .perm-chip-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-
-.glass-composer .context-meter-text {
-    display: none;
-  }
-
-.glass-composer .context-meter {
-    min-width: 28px;
-    height: 28px;
-    padding: 0 4px;
-  }
-
-.a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon {
-    width: 30px;
-    height: 30px;
-  }
-
-.a-monolith .glass-composer .model-pill {
-    max-width: 180px;
-    padding: 0 8px 0 5px;
-  }
-}
-
-@container (max-width: 480px) {
-.a-monolith .glass-composer .glass-composer-toolbar {
-    gap: 6px 4px;
-    padding-top: 6px;
-  }
-
-.a-monolith .glass-composer .glass-composer-toolbar-start,
-  .a-monolith .glass-composer .glass-composer-toolbar-end {
-    gap: 2px;
-  }
-
-.a-monolith .glass-composer .glass-composer-leading-pills {
-    gap: 2px;
-  }
-
-.a-monolith .glass-composer .glass-composer-model-pills {
-    gap: 3px;
-  }
-
-.a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon,
-  .a-monolith
-    .glass-composer
-    .glass-composer-toolbar
-    .glass-composer-icon.cmp-tool-icon,
-  .a-monolith
-    .glass-composer
-    .glass-composer-toolbar
-    .glass-composer-icon.cmp-attach-btn {
-    width: 44px;
-    height: 44px;
-  }
-
-.a-monolith .glass-composer .model-pill {
-    height: 44px;
-    max-width: none;
-    padding: 0 5px 0 4px;
-    gap: 2px;
-  }
-
-.a-monolith .glass-composer .model-pill-chevron {
-    width: 11px;
-    height: 11px;
-  }
-
-.a-monolith .glass-composer .model-pill.model-pill-loading {
-    width: 40px;
-    padding: 0;
-  }
-
-.a-monolith .glass-composer .model-pill.model-pill-warn {
-    max-width: 96px;
-    padding: 0 7px;
-  }
-
-.glass-composer .context-meter {
-    min-width: 26px;
-    height: 28px;
-    padding: 0 3px;
-  }
-
-.a-monolith .glass-composer .glass-composer-send {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-  }
 }
 
 .a-monolith [data-chat-welcome] .chat-composer-box[data-floating="false"] {
@@ -557,94 +171,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   align-items: center;
   margin: 0;
   padding: 0 clamp(14px, 3%, 30px);
-}
-
-.a-monolith [data-chat-welcome] .chat-composer-box .glass-composer[data-shape="card"] {
-  padding: 17px 13px 12px;
-  border-radius: var(--r-xl);
-}
-
-.a-monolith [data-chat-welcome] .chat-composer-box .glass-composer :is(.prompt-area-placeholder, .prompt-area-editor) {
-  font-size: 16px;
-  line-height: 24px;
-}
-
-.a-monolith [data-chat-welcome] .chat-composer-box .glass-composer .glass-composer-toolbar {
-  padding-top: 9px;
-}
-
-.a-monolith .chat-composer-box .glass-composer[data-shape="card"] {
-  --prompt-area-placeholder: var(--chat-dim);
-  gap: 0;
-  padding: 14px 12px 11px;
-  border-radius: var(--r-xl);
-  background: var(--chat-paper);
-  border: 1px solid color-mix(in srgb, var(--chat-edge) 66%, var(--chat-paper));
-  box-shadow:
-    0 2px 5px light-dark(#252c4005, #0001),
-    0 8px 30px light-dark(#252c400c, #0002);
-}
-
-.a-monolith .chat-composer-box .glass-composer :is(.prompt-area-editor, .prompt-area-placeholder) {
-  padding: 0 6px;
-  font-size: 15px;
-  line-height: 18px;
-}
-
-.a-monolith .chat-composer-box .glass-composer .prompt-area-placeholder {
-  color: var(--chat-dim);
-  opacity: 1;
-}
-
-.a-monolith .chat-composer-box .glass-composer .glass-composer-toolbar {
-  padding-top: 0;
-  gap: 3px;
-  flex-wrap: nowrap;
-}
-
-.a-monolith .chat-composer-box .glass-composer .glass-composer-toolbar-start {
-  flex: none;
-}
-
-.a-monolith .chat-composer-box .glass-composer .glass-composer-toolbar-end {
-  flex-wrap: nowrap;
-}
-
-.a-monolith .chat-composer-box .cmp-attach-btn svg {
-  width: 19px;
-  height: 19px;
-}
-
-.a-monolith .chat-composer-box .glass-composer .glass-composer-send[data-testid="composer-send"] {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  background: light-dark(#202329, #f2f3f7);
-  color: light-dark(white, #22252a);
-  box-shadow: none;
-}
-
-.a-monolith .chat-composer-box .glass-composer .glass-composer-send[data-testid="composer-send"]:disabled {
-  background: var(--chat-soft);
-  color: var(--chat-dim);
-}
-
-@container (max-width: 480px) {
-.a-monolith .chat-composer-box .glass-composer .glass-composer-send[data-testid="composer-send"] {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-  }
-}
-
-@container (max-width: 420px) {
-.glass-composer .composer-workspace { max-width: 94px; }
-}
-
-@container (max-width: 380px) {
-.glass-composer .composer-workspace > span { display: none; }
-
-.glass-composer .composer-workspace { padding: 0 6px; }
 }
 
 .queue-dock {
@@ -880,26 +406,25 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   cursor: default;
 }
 
-/*
- * Composer module styles — single rule source for ComposerShell form, draft editor, action slots,
- * toolbar geometry and permission chip/popover.
- * Colors, typography, radii, spacing and control sizes come from tokens.css; no hardcoded colors.
- */
+/* ==========================================================================================
+ * S1 Composer 唯一最终规则（表单、编辑器、工具栏、模型药丸、固定动作槽、权限 chip 与弹层）。
+ * 颜色/字号/圆角/控件尺寸全部来自 tokens.css，不叠旧规则。
+ * ========================================================================================== */
 
-/* ── 1. Composer surface, symmetric padding and single focus-elevation shadow pair ── */
-
+/* ── 表单外壳、对称留白与唯一聚焦上浮阴影对 ── */
 .chat-composer-box form.glass-composer.composer-shell {
+  position: relative;
   max-width: 100%;
   min-width: 0;
   background: var(--surface-solid-elevated);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
+  border-color: var(--line);
   transition:
     box-shadow var(--dur-2) var(--ease-out),
     border-radius var(--dur-2) var(--ease-out);
 }
 
 .chat-composer-box form.glass-composer.composer-shell[data-shape="card"] {
+  --surface-blur: none;
   padding: 12px 14px;
   border-radius: var(--r-xl);
   background: var(--surface-solid-elevated);
@@ -907,6 +432,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 .chat-composer-box form.glass-composer.composer-shell.glass-composer-pill {
+  --surface-blur: var(--filter-pill);
   min-height: 48px;
   padding: 6px 8px 6px 14px;
   border-radius: var(--composer-radius-pill, 24px);
@@ -914,45 +440,42 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   box-shadow: var(--shadow-1);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell:focus-within:not([data-drag-over="true"]) {
+.chat-composer-box form.glass-composer.composer-shell:focus-within:not([data-drag-over="true"]) {
   background: var(--surface-solid-elevated);
   box-shadow: var(--shadow-2);
 }
 
-/* ── 2. Draft editor and placeholder: same line box, bounded wrapping ── */
-
+/* ── 草稿编辑器与占位文字共用同一行盒与内边距 ── */
 .chat-composer-box form.glass-composer.composer-shell .prompt-area-editor {
   overflow-wrap: anywhere;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell[data-shape="card"]
-  :is(.prompt-area-editor, .prompt-area-placeholder) {
+.chat-composer-box form.glass-composer.composer-shell[data-shape="card"] :is(.prompt-area-editor, .prompt-area-placeholder) {
   min-height: 22px;
   padding: 0 4px;
   font-size: var(--chat-reading-size);
   line-height: 22px;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell.glass-composer-pill
-  :is(.prompt-area-editor, .prompt-area-placeholder) {
+.chat-composer-box form.glass-composer.composer-shell.glass-composer-pill .prompt-area-container {
+  font-size: var(--fs-14);
+  line-height: 21px;
+}
+
+.chat-composer-box form.glass-composer.composer-shell.glass-composer-pill :is(.prompt-area-editor, .prompt-area-placeholder) {
   padding: 0;
   font-size: var(--fs-14);
   line-height: 21px;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .prompt-area-placeholder {
+.chat-composer-box form.glass-composer.composer-shell .prompt-area-placeholder {
+  max-height: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* ── 3. Toolbar, icon buttons, model pill and context meter vertical alignment ── */
-
+/* ── 工具栏与图标按钮垂直居中 ── */
 .chat-composer-box form.glass-composer.composer-shell .glass-composer-toolbar {
   display: flex;
   align-items: center;
@@ -963,27 +486,22 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   padding-top: var(--sp-2);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  :is(.glass-composer-toolbar-start, .glass-composer-toolbar-end) {
+.chat-composer-box form.glass-composer.composer-shell :is(.glass-composer-toolbar-start, .glass-composer-toolbar-end) {
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
+  flex-shrink: 0;
   min-width: 0;
   max-width: 100%;
   gap: var(--sp-1);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .glass-composer-toolbar-end {
+.chat-composer-box form.glass-composer.composer-shell .glass-composer-toolbar-end {
   margin-left: auto;
   justify-content: flex-end;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .glass-composer-bar {
+.chat-composer-box form.glass-composer.composer-shell .glass-composer-bar {
   display: flex;
   align-items: center;
   min-height: 34px;
@@ -991,44 +509,41 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   gap: 6px;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  :is(.glass-composer-toolbar, .glass-composer-bar)
-  button:is(.composer-icon-btn, .glass-composer-icon) {
+.chat-composer-box form.glass-composer.composer-shell :is(.glass-composer-toolbar, .glass-composer-bar) button:is(.composer-icon-btn, .glass-composer-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: var(--ctl-sm);
   height: var(--ctl-sm);
   min-width: var(--ctl-sm);
   min-height: var(--ctl-sm);
   padding: 0;
+  border: 0;
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--text-body);
   box-shadow: none;
   transform: none;
   flex-shrink: 0;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  :is(.glass-composer-toolbar, .glass-composer-bar)
-  button:is(.composer-icon-btn, .glass-composer-icon):hover:not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell :is(.glass-composer-toolbar, .glass-composer-bar) button:is(.composer-icon-btn, .glass-composer-icon):hover:not(:disabled) {
   background: var(--hover-wash);
   color: var(--text-heading);
   transform: none;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  :is(.glass-composer-toolbar, .glass-composer-bar)
-  button:is(.composer-icon-btn, .glass-composer-icon):active:not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell :is(.glass-composer-toolbar, .glass-composer-bar) button:is(.composer-icon-btn, .glass-composer-icon):active:not(:disabled) {
   transform: none;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  :is(.glass-composer-model-pills, .glass-composer-model-group) {
-  flex-shrink: 0;
+/* ── 模型药丸与上下文读数 ── */
+.chat-composer-box form.glass-composer.composer-shell :is(.glass-composer-model-pills, .glass-composer-model-group) {
   max-width: 100%;
+  flex-shrink: 0;
 }
 
 .chat-composer-box form.glass-composer.composer-shell .model-pill {
@@ -1036,17 +551,44 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   min-height: var(--ctl-sm);
   max-width: 220px;
   flex-shrink: 0;
+  gap: 5px;
+  padding: 0 var(--sp-2);
   overflow: hidden;
+  border: 1px solid transparent;
   border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-body);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  box-shadow: none;
+  white-space: nowrap;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.chat-composer-box form.glass-composer.composer-shell .model-pill:hover:not(:disabled),
+.chat-composer-box form.glass-composer.composer-shell .model-pill[data-popup-open] {
+  background: var(--hover-wash);
+  border-color: transparent;
+  color: var(--text-heading);
 }
 
 .chat-composer-box form.glass-composer.composer-shell .model-pill .model-pill-name {
   min-width: 0;
 }
 
-.chat-composer-box form.glass-composer.composer-shell .glass-composer-toolbar-start,
-.chat-composer-box form.glass-composer.composer-shell .glass-composer-toolbar-end {
+.chat-composer-box form.glass-composer.composer-shell .model-pill > .model-provider-mark {
+  display: none;
+}
+
+.chat-composer-box form.glass-composer.composer-shell .model-pill-chevron {
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.chat-composer-box form.glass-composer.composer-shell .model-pill.model-pill-warn {
+  color: var(--sem-danger);
 }
 
 .chat-composer-box form.glass-composer.composer-shell .context-meter {
@@ -1054,8 +596,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   align-items: center;
 }
 
-/* ── 4. Fixed action slots: Stop never moves or shrinks, Send stays in main slot ── */
-
+/* ── 固定动作槽：停止独立固定槽 + 主发送固定槽 ── */
 .composer-action-cluster {
   display: inline-flex;
   flex: none;
@@ -1124,9 +665,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   opacity: 1;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .composer-stop-btn:is(.is-stop, .is-retry-stop):hover:not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell .composer-stop-btn:is(.is-stop, .is-retry-stop):hover:not(:disabled) {
   background: color-mix(in srgb, var(--sem-danger-soft) 84%, var(--sem-danger) 14%);
   color: var(--sem-danger);
   transform: none;
@@ -1148,8 +687,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   min-width: var(--ctl-sm);
   max-width: var(--ctl-sm);
   padding: 0;
-  border-radius: 50%;
   border: 0;
+  border-radius: 50%;
   box-shadow: none;
   transform: none;
   transition:
@@ -1158,30 +697,22 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     opacity var(--dur-1) var(--ease-out);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .composer-send-btn.is-send:not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell .composer-send-btn.is-send:not(:disabled) {
   background: var(--ink-primary);
   color: var(--on-primary);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  :is(.composer-send-btn.is-direct-insert, .composer-send-btn.is-queue-insert):not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell :is(.composer-send-btn.is-direct-insert, .composer-send-btn.is-queue-insert):not(:disabled) {
   background: var(--accent);
   color: var(--ink-on-accent);
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .composer-send-btn:hover:not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell .composer-send-btn:hover:not(:disabled) {
   opacity: 0.92;
   transform: none;
 }
 
-.chat-composer-box
-  form.glass-composer.composer-shell
-  .composer-send-btn:active:not(:disabled) {
+.chat-composer-box form.glass-composer.composer-shell .composer-send-btn:active:not(:disabled) {
   transform: none;
 }
 
@@ -1204,8 +735,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   white-space: nowrap;
 }
 
-/* ── 5. Permission chip and popover (anchored above composer form) ── */
-
+/* ── 权限 chip 与锚定输入卡上沿的权限弹层 ── */
 .chat-composer-box form.glass-composer.composer-shell .perm-chip {
   display: inline-flex;
   align-items: center;
@@ -1333,15 +863,15 @@ html .perm-popover .perm-option {
   transform: none;
 }
 
-html .perm-popover .perm-option.is-on {
-  background: var(--active-wash);
-}
-
 html .perm-popover .perm-option:hover,
 html .perm-popover .perm-option:focus-visible {
   background: var(--hover-wash);
   color: var(--text-heading);
   transform: none;
+}
+
+html .perm-popover .perm-option.is-on {
+  background: var(--active-wash);
 }
 
 html .perm-popover .perm-option-icon {
@@ -1392,18 +922,20 @@ html .perm-popover .perm-option-icon {
   color: var(--text-caption);
 }
 
-/* Narrow containers: shrink model label, never icon button geometry or fixed slots */
+/* ── 窄容器响应式：只收模型药丸宽度与读数显隐，不改按钮几何与固定槽 ── */
 @container (max-width: 600px) {
   .chat-composer-box form.glass-composer.composer-shell .model-pill {
     max-width: 160px;
-    padding: 0 var(--sp-2);
+  }
+
+  .chat-composer-box form.glass-composer.composer-shell .context-meter-text {
+    display: none;
   }
 }
 
 @container (max-width: 420px) {
   .chat-composer-box form.glass-composer.composer-shell .model-pill {
     max-width: 76px;
-    padding: 0 6px;
   }
 
   .chat-composer-box form.glass-composer.composer-shell .glass-composer-toolbar {
@@ -1414,12 +946,12 @@ html .perm-popover .perm-option-icon {
 
 @media (prefers-reduced-motion: reduce) {
   .chat-composer-box form.glass-composer.composer-shell,
+  .composer-icon-btn,
+  .glass-composer-toolbar .glass-composer-icon,
+  .glass-composer-bar .glass-composer-icon,
   .composer-stop-btn,
   .composer-send-btn,
-  .perm-chip {
-    transition: none;
-  }
-
+  .perm-chip,
   .perm-popover {
     transition: none;
   }

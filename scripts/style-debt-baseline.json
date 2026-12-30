@@ -1,5 +1,5 @@
 {
-  "_checksum": "sha256:8cf40a886772bc4edee0772ccdba45ac6255afd78b9e3bbbd9d95abd8805e578",
+  "_checksum": "sha256:c93d14b0cbe520b659e817a62922cc2048da0d31fe7ac0fef150048bdd1fc828",
   "app/src/components/agent-providers/driver-icon.tsx": {
     "radii": 1
   },
@@ -138,8 +138,7 @@
     "curves": 3
   },
   "app/src/styles/composer.css": {
-    "colors": 12,
-    "radii": 2
+    "radii": 1
   },
   "app/src/styles/materials.css": {
     "colors": 2
