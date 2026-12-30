@@ -2205,10 +2205,17 @@ const CSS_OVERRIDE_LAYER_ALLOWLIST = new Set([
   "app/src/a11y-modes.css",
 ]);
 
-const LG_CANONICAL_OWNER = "app/src/styles/composer-rail-v93.css";
+const CSS_MODULE_OWNERS = [
+  "app/src/styles/composer.css",
+  "app/src/styles/shell-rail.css",
+  "app/src/styles/settings-dialog.css",
+  "app/src/styles/transcript.css",
+  "app/src/styles/misc.css",
+] as const;
+const LG_CANONICAL_OWNERS = new Set<string>(CSS_MODULE_OWNERS);
 const SHELL_CARD_CANONICAL_OWNERS = new Set([
   "app/src/styles.css",
-  "app/src/styles/composer-rail-v93.css",
+  ...CSS_MODULE_OWNERS,
 ]);
 const SHELL_CARD_CLASSES = new Set(["page-rows", "sg-card", "a-monolith"]);
 
@@ -2265,7 +2272,7 @@ export function findCssSingleOwnerViolations(
       for (const sel of selectors) {
         const classes = collectSelectorClasses(sel);
         const lgClasses = classes.filter((c) => c.startsWith("lg-"));
-        if (lgClasses.length > 0 && rel !== LG_CANONICAL_OWNER) {
+        if (lgClasses.length > 0 && !LG_CANONICAL_OWNERS.has(rel)) {
           const hasMiniLens = classes.includes("mini-lens");
           const hasNonLgScope = classes.some((c) => !c.startsWith("lg-"));
           if (!hasMiniLens && !hasNonLgScope) {
@@ -2273,7 +2280,7 @@ export function findCssSingleOwnerViolations(
               rule: "Rule 12 (css-single-owner-and-ratchet)",
               file: rel,
               line: sel.loc?.start.line ?? node.loc?.start.line,
-              message: `Standalone ".lg-*" primitive selector "${csstree.generate(sel)}" must only be defined in ${LG_CANONICAL_OWNER}`,
+              message: `Standalone ".lg-*" primitive selector "${csstree.generate(sel)}" must only be defined in styles/{composer,shell-rail,settings-dialog,transcript,misc}.css`,
             });
           }
         }
@@ -2285,7 +2292,7 @@ export function findCssSingleOwnerViolations(
               rule: "Rule 12 (css-single-owner-and-ratchet)",
               file: rel,
               line: sel.loc?.start.line ?? node.loc?.start.line,
-              message: `Canonical shell/card primitive ".${hit}" must not be redefined outside styles.css / composer-rail-v93.css`,
+              message: `Canonical shell/card primitive ".${hit}" must not be redefined outside styles.css and styles/{composer,shell-rail,settings-dialog,transcript,misc}.css`,
             });
           }
         }
@@ -6119,9 +6126,9 @@ export function findNativeSelectViolations(
  * overrides that are part of a component contract are allowlisted below with their reason.
  */
 const CANONICAL_TOKEN_REDEFINITIONS: ReadonlyMap<string, RegExp> = new Map([
-  // composer-rail-v93.css `.a-monolith[data-has-workbench]` intentionally tightens the
+  // shell-rail.css `.a-monolith[data-has-workbench]` intentionally tightens the
   // composer bottom gap to 10px in the workbench layout — a scoped layout override, not a fork.
-  ["app/src/styles/composer-rail-v93.css", /^--chat-composer-bottom-gap$/],
+  ["app/src/styles/shell-rail.css", /^--chat-composer-bottom-gap$/],
 ]);
 
 const CANONICAL_TOKEN_NAMES = new Set([
