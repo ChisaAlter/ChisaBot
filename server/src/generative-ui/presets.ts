@@ -1,10 +1,5 @@
+import { buildVaultRequestSpec } from "../../../shared/json-render/vault-spec";
 import type { VaultRequestViewV2 } from "../../../shared/vault";
-import {
-  IMA_AGENT_INTERFACE_URL,
-  IMA_BUSINESS_TITLE,
-  IMA_DESCRIPTION,
-  IMA_VAULT_FIELDS,
-} from "../vault/presets";
 
 /** 纯 JSON Spec 结构（只用现有 catalog 组件，兼容 json-render 0.21.3 与 0.24.0）。 */
 export type PresetSpec = {
@@ -25,201 +20,23 @@ export type ModelOption = { id: string; label?: string };
 
 export const IMA_CREDENTIAL_TEMPLATE_ID = "vault.credential.ima";
 
-function isImaView(view: VaultRequestViewV2 | null): boolean {
-  return (
-    !!view &&
-    (view.service === "ima" ||
-      view.name === "ima" ||
-      view.name === "ima_client_id" ||
-      view.name === "ima_api_key")
-  );
-}
-
-function terminalStatusLabel(view: VaultRequestViewV2): string {
-  if (view.status === "filled" || view.outcome === "filled") return "已保存";
-  if (view.outcome === "stopped") return "已停止";
-  if (view.outcome === "invalidated") return "已失效";
-  if (view.outcome === "user_cancelled" || view.status === "cancelled")
-    return "已取消";
-  if (view.status === "expired" || view.outcome === "expired") return "已过期";
-  return "已结束";
-}
-
-function continuationLabel(state: string | null): string | null {
-  if (!state) return null;
-  switch (state) {
-    case "running":
-      return "正在继续原任务…";
-    case "queued":
-      return "已排队继续原任务…";
-    default:
-      return null;
-  }
-}
-
 /**
- * 系统凭据视图预设（模板 ID `vault.credential.ima`）：
- * 与前端共享模板同一契约字段（requestId、fields、summary），只用现有 catalog 组件。
- * pending 显示固定密码框与 save_secret 保存/取消按钮；非 pending 只显示后端 summary 与状态；
- * view 为 null 只读显示「历史密钥请求（已结束）」。
+ * 系统凭据视图预设与前端挂载共用 shared/json-render/vault-spec.ts 唯一模板构造器，
+ * 后端不再保留第二份凭据卡片 spec 拼装实现（删旧收口，契约字段与标签完全同源）。
  */
 export function buildImaCredentialPresetSpec(
   view: VaultRequestViewV2 | null,
 ): PresetSpec {
-  return buildVaultCredentialPresetSpec(view, true);
+  return buildVaultRequestSpec(view) as unknown as PresetSpec;
 }
 
 export function buildVaultCredentialPresetSpec(
   view: VaultRequestViewV2 | null,
   forceIma = false,
 ): PresetSpec {
-  if (!view) {
-    return {
-      root: "root",
-      elements: {
-        root: {
-          type: "Card",
-          props: { title: "凭据请求", icon: "lock" },
-          children: ["history_status", "history_text"],
-        },
-        history_status: {
-          type: "Status",
-          props: { label: "已结束", tone: "default" },
-        },
-        history_text: {
-          type: "Text",
-          props: { text: "历史密钥请求（已结束）", tone: "muted" },
-        },
-      },
-    };
-  }
-
-  const ima = forceIma || isImaView(view);
-  if (view.status !== "pending") {
-    const children = ["terminal_status", "summary_text"];
-    const elements: PresetSpec["elements"] = {
-      root: {
-        type: "Card",
-        props: {
-          title: ima ? IMA_BUSINESS_TITLE : view.label || "凭据请求",
-          icon: "lock",
-          tone: view.status === "filled" ? "success" : "default",
-        },
-        children,
-      },
-      terminal_status: {
-        type: "Status",
-        props: {
-          label: terminalStatusLabel(view),
-          tone: view.status === "filled" ? "success" : "default",
-        },
-      },
-      summary_text: {
-        type: "Text",
-        props: {
-          text: view.summary ?? "该凭据请求已结束。",
-          tone: "muted",
-        },
-      },
-    };
-    const contText = continuationLabel(view.continuationState);
-    if (view.status === "filled" && contText) {
-      children.push("continuation_text");
-      elements.continuation_text = {
-        type: "Text",
-        props: { text: contText, tone: "muted", size: "sm" },
-      };
-    }
-    return { root: "root", elements };
-  }
-
-  const fields = ima
-    ? IMA_VAULT_FIELDS.map((f) => ({ ...f }))
-    : view.fields.length > 0
-      ? view.fields.map((f) => ({ name: f.name, label: f.label || f.name }))
-      : [{ name: view.name || "credential", label: view.label || "密钥" }];
-
-  const elements: PresetSpec["elements"] = {
-    root: {
-      type: "Card",
-      props: {
-        title: ima ? IMA_BUSINESS_TITLE : view.label || "需要凭据",
-        description: ima
-          ? IMA_DESCRIPTION
-          : `${view.purpose?.trim() || "机器人需要以下凭据才能继续。"} 填在下方不会发到聊天里。`,
-        icon: "lock",
-      },
-      children: [
-        "pending_status",
-        ...fields.map((_, i) => `secret_input_${i}`),
-        "open_ima_page",
-        "secret_actions",
-      ],
-    },
-    pending_status: {
-      type: "Status",
-      props: { label: "等待填写凭据", tone: "accent", pulse: true },
-    },
-    open_ima_page: {
-      type: "Button",
-      props: { label: "打开 ima 开放平台获取钥匙", variant: "ghost" },
-      on: {
-        press: {
-          action: "open_link",
-          params: { url: IMA_AGENT_INTERFACE_URL },
-        },
-      },
-    },
-    secret_actions: {
-      type: "Stack",
-      props: { direction: "horizontal", gap: "sm", justify: "end" },
-      children: ["cancel_button", "save_button"],
-    },
-    cancel_button: {
-      type: "Button",
-      props: { label: "取消", variant: "ghost" },
-      on: {
-        press: {
-          action: "save_secret",
-          params: { requestId: view.id, intent: "cancel" },
-        },
-      },
-    },
-    save_button: {
-      type: "Button",
-      props: {
-        label: "保存并继续",
-        variant: "primary",
-        feedback: {
-          pending: "保存中…",
-          success: "已保存",
-          error: "保存失败",
-        },
-      },
-      on: {
-        press: {
-          action: "save_secret",
-          params: { requestId: view.id, intent: "save" },
-        },
-      },
-    },
-  };
-
-  fields.forEach((field, idx) => {
-    elements[`secret_input_${idx}`] = {
-      type: "Input",
-      props: {
-        label: field.label,
-        fieldId: field.name,
-        type: "password",
-        secret: true,
-        placeholder: "粘贴到这里（不会发到聊天里）",
-        helper: "只写入加密保险箱，机器人看不到值。",
-      },
-    };
-  });
-
-  return { root: "root", elements };
+  const effective: VaultRequestViewV2 | null =
+    forceIma && view ? { ...view, service: "ima" } : view;
+  return buildVaultRequestSpec(effective) as unknown as PresetSpec;
 }
 
 function modelOptions(models: readonly ModelOption[]) {

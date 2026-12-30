@@ -20,6 +20,8 @@ export type ServerThread = {
 export type ThreadActivity = {
   threadId: string;
   seq: string;
+  /** 权威消息快照列最后提交时间（ISO）；旧服务器无此字段时回退到 seq 比对。 */
+  updatedAt?: string | null;
   running: boolean;
   workers: string | null;
   inbox: string | null;

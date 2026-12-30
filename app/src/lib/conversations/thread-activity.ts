@@ -10,7 +10,7 @@ import { readSync, SYNC_INTERVAL_MS, type ThreadActivity } from "./bot-thread";
  *
  * `/bot` 的同步（§42）由 `useBotThread` 顺带问服务器；频道聊天的对话 id 固定在频道上（`channel.threadId`），
  * 不需要「当前对话」那一半，只要变化戳：前台每 2 秒一次 `GET /api/bot-threads/<agentId>/sync?threadId=`，
- * 隐藏时不问，回到前台 / 获得焦点 / 网络恢复 / `kick()` 时马上问一次。拿到的戳交给订阅者
+ * `document.hidden` 时降为 10 秒慢问，回到前台 / 获得焦点 / 网络恢复 / `kick()` 时马上问一次。拿到的戳交给订阅者
  * （`useConversationSync` 接上正在写的回答、拉别的设备发的消息；频道聊天自己在回答结束时重读一次对话）。
  */
 /** 藏着的聊天问变化戳的间隔（DESIGN.md §98.3）。 */
@@ -51,9 +51,14 @@ export function useThreadActivity(
         document.visibilityState !== "hidden";
       const schedule = () => {
         if (timer) clearTimeout(timer);
+        // 文档 hidden（含桌面壳被遮挡/后台节流）也不彻底断掉轮询：降为 HIDDEN_SYNC_INTERVAL_MS 慢问，
+        // 保证后台自起续跑/其他端写入在后台也能收敛到屏（否则只能靠手动刷新）。
         timer =
-          !signal.aborted && !unsupported && !isBotDeleted(agentId) && visible()
-            ? setTimeout(() => void tick(), syncDelay(onScreenRef))
+          !signal.aborted && !unsupported && !isBotDeleted(agentId)
+            ? setTimeout(
+                () => void tick(),
+                visible() ? syncDelay(onScreenRef) : HIDDEN_SYNC_INTERVAL_MS,
+              )
             : undefined;
       };
       const tick = async () => {
@@ -78,14 +83,13 @@ export function useThreadActivity(
         if (signal.aborted) return;
         if (timer) clearTimeout(timer);
         timer = undefined;
-        if (visible()) void tick();
+        void tick();
       };
       kickRef.current = now;
       pauseRef.current = () => {
         if (!busy) schedule();
       };
-      const onVisibility = () =>
-        visible() ? now() : timer && clearTimeout(timer);
+      const onVisibility = () => (visible() ? now() : schedule());
       document.addEventListener("visibilitychange", onVisibility);
       window.addEventListener("focus", now);
       window.addEventListener("online", now);

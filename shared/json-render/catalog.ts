@@ -6,7 +6,15 @@ import {
 } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
+import { updateSettingParamsSchema } from "./setting-keys";
 import { isSafeRenderImageSrc, normaliseTone, TONES, type Tone } from "./utils";
+
+export {
+  SETTING_DEFINITIONS,
+  SETTING_KEYS,
+  type SettingKey,
+  updateSettingParamsSchema,
+} from "./setting-keys";
 
 export { isSafeRenderImageSrc, normaliseTone, TONES, type Tone };
 
@@ -170,6 +178,11 @@ const gap = z.enum(["sm", "md", "lg"]).nullish().describe("间距，默认 md");
 
 /** 单元格只接受纯文本 / 数字，不接受 HTML。 */
 const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+export const saveSecretParamsSchema = z.strictObject({
+  requestId: z.string().min(1).max(200),
+  intent: z.enum(["save", "cancel"]).optional(),
+});
 
 export const jsonRenderCatalog = defineCatalog(schema, {
   components: {
@@ -345,11 +358,22 @@ export const jsonRenderCatalog = defineCatalog(schema, {
             "true = 互斥选项（配合 ask）：同一张界面里所有 choice 按钮只能选一个，选完其余变灰",
           ),
         icon,
+        feedback: z
+          .union([
+            z.enum(["save", "submit", "send", "create", "test"]),
+            z.object({
+              pending: z.string().max(20),
+              success: z.string().max(30),
+              error: z.string().max(30),
+            }),
+          ])
+          .nullish()
+          .describe("点击受控动作按钮时的原地 pending/success/error 反馈文案"),
         ...itemActions,
       }),
       slots: [],
       description:
-        "胶囊按钮。最简单是写 href（打开链接）/ ask（替用户发一句话）/ copy（复制）；也可用 on.press 绑定动作：send_message、open_link、copy_text、refresh_panel 或内置的 setState。让用户从几个互斥方案里选一个时，每个按钮写 ask + choice: true。",
+        "胶囊按钮。最简单是写 href（打开链接）/ ask（替用户发一句话）/ copy（复制）；也可用 on.press 绑定 update_setting、open_link、copy_text 或内置的 setState。绑了 update_setting 等受控动作的按钮禁止同时写 ask。",
     },
     Input: {
       props: z.object({
@@ -357,17 +381,30 @@ export const jsonRenderCatalog = defineCatalog(schema, {
         value: z
           .union([z.string(), z.number()])
           .nullish()
-          .describe('用 { "$bindState": "/form/xxx" } 双向绑定'),
+          .describe(
+            '普通输入用 { "$bindState": "/form/xxx" } 双向绑定；secret/password 输入禁止传 value',
+          ),
         placeholder: z.string().nullish(),
         type: z
-          .enum(["text", "number", "email", "date", "time", "url"])
+          .enum(["text", "number", "email", "date", "time", "url", "password"])
           .nullish(),
+        secret: z
+          .boolean()
+          .nullish()
+          .describe(
+            "仅系统凭据模板：true 时使用密码遮罩、非受控输入，值绝不写入 state",
+          ),
+        fieldId: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/)
+          .nullish()
+          .describe("secret 输入的字段标识，与凭据请求 fields[].name 对应"),
         multiline: z.boolean().nullish().describe("true 时为多行文本框"),
         helper: z.string().nullish(),
       }),
       slots: [],
       description:
-        "表单输入框。value 必须用 $bindState 绑定到 state 里的路径。",
+        "表单输入框。普通输入 value 用 $bindState 绑定到非敏感 state 路径；secret/password 仅由系统凭据模板使用。",
     },
     Select: {
       props: z.object({
@@ -857,17 +894,27 @@ export const jsonRenderCatalog = defineCatalog(schema, {
   },
   actions: {
     send_message: {
-      params: z.object({
-        text: z.string().describe("要以用户身份发送的消息"),
-        includeState: z
+      params: z.strictObject({
+        text: z
           .string()
-          .nullish()
+          .min(1)
+          .max(2000)
           .describe(
-            "可选，一个 state 路径（如 /form）；该路径下的值会以 JSON 附在消息后面，用于提交表单",
+            "要发给机器人的固定纯文字字面量（严禁绑定 state，严禁包含密钥或表单值）",
           ),
       }),
       description:
-        "以用户身份在当前对话里发送一条消息给你（用户能看到这条消息），用于“确认 / 选这个 / 提交表单”等按钮。之后的任何实际操作仍要走你的工具和正常的审批。",
+        "仅在需要把一句固定意图（如『确认选方案 A』）作为用户消息发给模型时使用。保存设置用 update_setting；绝不用来保存密钥或提交表单。",
+    },
+    update_setting: {
+      params: updateSettingParamsSchema,
+      description:
+        "保存一项白名单偏好设置并立即回读生效（直调设置接口，不发聊天消息、不触发模型回合）。value 为非敏感字符串或布尔值，可用 $bindState 绑定普通控件。",
+    },
+    save_secret: {
+      params: saveSecretParamsSchema,
+      description:
+        "系统凭据模板专用：把当前卡片的非受控密码输入直接提交加密保存并唤醒挂起任务，或取消请求。",
     },
     open_link: {
       params: z.object({ url: z.string().describe("http(s) 链接") }),
@@ -890,38 +937,22 @@ export type JsonRenderComponentName =
   keyof typeof jsonRenderCatalog.data.components;
 
 const COMPACT_UI_PROMPT = [
-  `调用 ${RENDER_UI_TOOL} 在当前对话回复内画交互或结构化视图（对比、指标、图表、表单、互斥选择）；简单问答直接文字作答，1–3 个链接或 2–4 张图直接在正文按行写 Markdown。`,
-  "边界：render_ui 仅用于回复内临时视图；右栏长期保留看板用 panel_create（面板草稿会话用草稿工具）。调用后 1–2 句补充即可，不在正文重复数据或输出 JSONL/代码块；严禁编造数据、链接或图片（图片仅限真实 https:// 或 /api/chat-files/）。",
-  "",
-  "spec 参数：传 JSONL（每行一个 RFC 6902 JSON Patch）或 {root, elements, state?}，禁止 confirm。",
-  '示例：{"op":"add","path":"/root","value":"r"} 与 {"op":"add","path":"/elements/r","value":{"type":"Card","props":{"title":"概览"},"children":["m"]}}',
-  "",
-  "可用组件（严格使用下列组件名；带 * 项支持 href/ask/copy；多数支持 tone/icon）：",
-  "- 容器（children）：",
-  '  Card(title?,description?) | Stack(direction?:"vertical"|"horizontal",gap?:"sm"|"md"|"lg",align?:"start"|"center"|"end"|"stretch",justify?:"start"|"center"|"end"|"between",wrap?)',
-  '  Grid(columns?:1..4,gap?) | Tabs(tabs:string[],variant?:"tabs"|"segmented",children须=tabs) | Carousel(itemWidth?:"sm"|"md"|"lg") | Accordion(title,summary?,open?)',
-  "- 基础与提示：",
-  '  Heading(text,level?:1..3) | Text(text,tone?:"default"|"muted"|"success"|"warn"|"danger",size?:"sm"|"md",weight?:"normal"|"medium"|"bold")',
-  '  Badge*(text,dot?,pulse?) | Alert*(message,title?,actionLabel?) | Separator(label?) | Icon(name,size?:"sm"|"md"|"lg",label?) | Link(url,title,description?,image?,meta?) | Image(src,alt,caption?,aspect?:"16:9"|"4:3"|"1:1"|"auto",href?)',
-  "- 数据与图表：",
-  '  Metric*(label,value,delta?,trend?:"up"|"down"|"flat",variant?:"plain"|"tinted",spark?:number[],caption?) | Delta(value,trend?,invert?,label?)',
-  '  Table(columns:[{key,label,align?:"left"|"right"|"center"}],rows:[Record<string,cell>],caption?) | List(items:[{title,description?,meta?,image?,badge?,time?,href?,ask?,copy?}],ordered?)',
-  "  KeyValue(items:[{label,value,mono?,href?,ask?,copy?}],columns?:1|2) | Timeline(items:[{title,time?,description?,href?,ask?,copy?}])",
-  '  Status*(label,detail?,pulse?) | Progress(value:0..100,label?,valueText?) | Ring(value?:0..100,segments?:[{label,value,tone?}],label?,center?,caption?,size?:"sm"|"md"|"lg")',
-  '  Gauge(value,min?,max?,label?,unit?,warnAt?,dangerAt?) | Sparkline(data:number[],label?,value?,height?:16..80) | Chart(kind?:"line"|"area"|"bar",labels?,data?,series?:[{name,data,tone?}],unit?,height?:60..320,caption?)',
-  "  HeatStrip(values:number[],labels?,rows?:1..7,label?,caption?)",
-  "- 展播、时间与交互：",
-  '  Hero*(title,subtitle?,eyebrow?,image?,value?,≤1个) | Avatar*(name,src?,subtitle?,size?:"sm"|"md"|"lg",shape?:"circle"|"square",status?)',
-  "  Products(items:[{name,price?,note?,badge?,url?,image?,source?}],columns?:2..4,商品比价首选)",
-  "  Countdown(target:ISO,label?,doneText?,showSeconds?,caption?) | Clock(timezone?,label?,showSeconds?,showDate?) | RelativeTime(time:ISO,prefix?)",
-  '  Button*(label,variant?:"primary"|"secondary"|"ghost"|"danger",disabled?,choice?)（互斥选择设 choice:true + ask）',
-  '  Input(label,value:{"$bindState":"/form/x"},placeholder?,type?:"text"|"number"|"email"|"date"|"time"|"url",multiline?,helper?)',
-  '  Select(label,value:{"$bindState":"/form/x"},options,placeholder?) | Checkbox(label,checked:{"$bindState":"/form/x"},description?)',
-  "",
-  "通用约定：",
-  "- 界面文字全用简体中文；tone：default/accent/info/success/warn/danger（整视图 ≤4 处着色）；时间字段用带时区 ISO。",
-  '- on.press 可用 send_message(text,includeState?)、open_link(url)、copy_text(text)、refresh_panel 或 setState/pushState/removeState/validateForm；表单在 /state 设初值并用 includeState:"/form"。',
-  "- 常用 icon：trending-up trending-down chart-line currency-dollar currency-bitcoin sun cloud server cpu clock calendar check x alert-triangle info-circle star link search。",
+  `【最高优先级·强制生成式 UI】凡需要用户提供配置、切换设置、选模型/识图模型或补密钥才能继续，必须优先调用 ${RENDER_UI_TOOL} 在当前对话内展示对应设置项当场解决，严禁在正文让用户自己去「设置 → …」等路径手动操作；普通问答、1–3 个链接或 2–4 张图直接正文作答。`,
+  "【密钥边界】API Key、令牌、密码等密钥一律交给系统凭据模板（vault_request_secret 安全卡）处理；严禁自己用 render_ui 画密码/密钥输入框或用 send_message 收密钥，也严禁让用户把密钥发进聊天。",
+  "【设置原地生效】普通偏好用 update_setting({settingKey,value})，直调设置接口并回读确认，不发聊天、不触发模型回合。白名单 settingKey 仅限：busySendMode、notificationFrequency、notificationSound、messageListEmphasis、continueUnfinishedWork、mainBotId、primaryAgentId、agentModel、visionScenarioModel（仅管理员）、composerEnabled、desktopNotificationsEnabled、notificationExcerptEnabled。",
+  'update_setting 写法：普通控件在 state.form 设初值并用 $bindState 绑定；Button 的 on.press 写 {action:"update_setting",params:{settingKey:"busySendMode",value:{"$bindState":"/form/mode"}}}，配 onSuccess/onError 本地 set "/ui/status" 与 "/ui/error"，底部各用一个 Text 显示；改设置严禁再 send_message。模型 id 必须来自真实目录，不编造。',
+  "边界：render_ui 只画对话内临时视图；右栏长期看板用 panel_create。调用后正文 ≤2 句，不重复界面数据或输出 JSONL/代码块；严禁编造数据、链接或图片（图片仅限真实 https:// 或 /api/chat-files/）。",
+  "spec 传 JSONL（每行一个 RFC 6902 JSON Patch）或 {root,elements,state?}，禁 confirm。",
+  '示例：{"op":"add","path":"/root","value":"r"}',
+  "可用组件（严格用下列名；* 支持 href/ask/copy）：",
+  '容器：Card(title?,description?) | Stack(direction?:"vertical"|"horizontal",gap?,align?,justify?,wrap?) | Grid(columns?:1..4,gap?) | Tabs(tabs,variant?,children数=tabs数) | Carousel(itemWidth?) | Accordion(title,summary?,open?)。',
+  '基础：Heading(text,level?) | Text(text,tone?:"default"|"muted"|"success"|"warn"|"danger",size?,weight?) | Badge*(text,dot?,pulse?) | Alert*(message,title?,actionLabel?) | Separator(label?) | Icon(name,size?,label?) | Link(url,title,description?,image?,meta?) | Image(src,alt,caption?,aspect?,href?)。',
+  "数据：Metric*(label,value,delta?,trend?,variant?,spark?,caption?) | Delta(value,trend?,invert?,label?) | Table(columns:[{key,label,align?}],rows,caption?) | List(items:[{title,description?,meta?,image?,badge?,time?,href?,ask?,copy?}],ordered?) | KeyValue(items:[{label,value,mono?}],columns?) | Timeline(items) | Status*(label,detail?,pulse?) | Progress(value,label?,valueText?) | Ring(value?,segments?,label?,center?,caption?,size?) | Gauge(value,min?,max?,label?,unit?,warnAt?,dangerAt?) | Sparkline(data,label?,value?,height?) | Chart(kind?,labels?,data?,series?,unit?,height?,caption?) | HeatStrip(values,labels?,rows?,label?,caption?)。",
+  "展播时间：Hero*(title,subtitle?,eyebrow?,image?,value?,≤1个) | Avatar*(name,src?,subtitle?,size?,shape?,status?) | Products(items:[{name,price?,note?,badge?,url?,image?,source?}],columns?) | Countdown(target:ISO,label?,doneText?,showSeconds?) | Clock(timezone?,label?,showSeconds?,showDate?) | RelativeTime(time:ISO,prefix?)。",
+  '交互：Button*(label,variant?:"primary"|"secondary"|"ghost"|"danger",disabled?,choice?,feedback?)（互斥 choice:true+ask；受控动作按钮禁带 ask） | Input(label,value:{"$bindState":"/form/x"},placeholder?,type?:"text"|"number"|"email"|"date"|"time"|"url",multiline?,helper?) | Select(label,value:{"$bindState":"/form/x"},options:[{label,value}]|string[],placeholder?) | Checkbox(label,checked:{"$bindState":"/form/x"},description?)。',
+  "通用：文字用简体中文；tone：default/accent/info/success/warn/danger（整视图 ≤4 处着色）；时间用带时区 ISO。",
+  "- on.press 可用 update_setting(settingKey,value)、send_message(text)（仅纯文字字面量，禁绑定 state、禁含密钥）、open_link(url)、copy_text(text)、refresh_panel（仅右栏）、setState/pushState/removeState/validateForm。",
+  "- 常用 icon：trending-up sun server cpu clock calendar check x alert-triangle info-circle lock key settings link search。",
 ].join("\n");
 
 /**
@@ -1028,13 +1059,71 @@ const IMAGE_PROPS: Record<string, string[]> = {
 const isHttps = (value: unknown) =>
   typeof value === "string" && /^https:\/\//i.test(value.trim());
 
-/** `on` 里的动作：名字必须存在；本部署的动作（send_message / open_link）按目录校验参数。 */
-function actionIssues(key: string, on: unknown): string[] {
+export type RenderUiInspectOptions = {
+  /** 仅系统凭据/预设模板挂载时传 true；模型 render_ui 一律默认 false。 */
+  allowSystemSecretTemplate?: boolean;
+};
+
+type BindingShape = {
+  action?: unknown;
+  params?: unknown;
+  onSuccess?: unknown;
+  onError?: unknown;
+};
+
+/** 展开一个 binding 自身以及 onSuccess/onError 里的链式 { action, params } 步骤。 */
+function bindingSteps(binding: unknown): BindingShape[] {
+  if (!binding || typeof binding !== "object" || Array.isArray(binding))
+    return [{}];
+  const root = binding as BindingShape;
+  const steps: BindingShape[] = [root];
+  for (const chain of [root.onSuccess, root.onError]) {
+    const list = Array.isArray(chain) ? chain : chain ? [chain] : [];
+    for (const step of list) {
+      if (
+        step &&
+        typeof step === "object" &&
+        !Array.isArray(step) &&
+        "action" in step
+      ) {
+        steps.push(step as BindingShape);
+      }
+    }
+  }
+  return steps;
+}
+
+function pressActionsOf(on: unknown): unknown[] {
+  if (!on || typeof on !== "object" || Array.isArray(on)) return [];
+  const press = (on as Record<string, unknown>).press;
+  const list = Array.isArray(press) ? press : press ? [press] : [];
+  return list.flatMap((binding) =>
+    bindingSteps(binding).map((step) => step.action),
+  );
+}
+
+function eventActionsOf(on: unknown): unknown[] {
+  if (!on || typeof on !== "object" || Array.isArray(on)) return [];
+  return Object.values(on as Record<string, unknown>).flatMap((value) => {
+    const list = Array.isArray(value) ? value : [value];
+    return list.flatMap((binding) =>
+      bindingSteps(binding).map((step) => step.action),
+    );
+  });
+}
+
+/** `on` 里的动作：名字必须存在；按目录校验参数，并执行密钥/动态 send_message 安全铁律。 */
+function actionIssues(
+  key: string,
+  on: unknown,
+  options: RenderUiInspectOptions = {},
+): string[] {
   if (on === undefined || on === null) return [];
   if (typeof on !== "object" || Array.isArray(on))
     return [
       `[INVALID_ON_OBJECT] /elements/${key}/on: 必须是 { 事件名: 动作 } 对象。`,
     ];
+  const allowSecretTemplate = options.allowSystemSecretTemplate === true;
   const actions = jsonRenderCatalog.data.actions as Record<
     string,
     { params: z.ZodObject<z.ZodRawShape> }
@@ -1044,35 +1133,85 @@ function actionIssues(key: string, on: unknown): string[] {
   );
   const found: string[] = [];
   for (const [event, value] of Object.entries(on as Record<string, unknown>)) {
-    for (const binding of Array.isArray(value) ? value : [value]) {
-      const { action, params } = (binding ?? {}) as {
-        action?: unknown;
-        params?: unknown;
-      };
-      if (typeof action !== "string") {
-        found.push(
-          `[MISSING_ACTION] /elements/${key}/on/${event}/action: 缺少动作名称。合法动作: ${validActions}`,
-        );
-        continue;
-      }
-      if (BUILT_IN_ACTIONS.has(action)) continue;
-      const definition = actions[action];
-      if (!definition) {
-        found.push(
-          `[UNKNOWN_ACTION] /elements/${key}/on/${event}/action: 未知动作 "${action}"。合法动作: ${validActions}`,
-        );
-        continue;
-      }
-      const given = (
-        params && typeof params === "object" ? params : {}
-      ) as Record<string, unknown>;
-      for (const [name, field] of Object.entries(definition.params.shape)) {
-        if (isDynamic(given[name])) continue;
-        const parsed = (field as z.ZodType).safeParse(given[name]);
-        if (!parsed.success) {
+    const rawList = Array.isArray(value) ? value : [value];
+    for (const rawBinding of rawList) {
+      for (const step of bindingSteps(rawBinding)) {
+        const { action, params } = step;
+        if (typeof action !== "string") {
           found.push(
-            `[INVALID_ACTION_PARAM] /elements/${key}/on/${event}/params/${name}: 动作 ${action} 的参数缺失或无效（${parsed.error.issues[0]?.message ?? "无效"}）。`,
+            `[MISSING_ACTION] /elements/${key}/on/${event}/action: 缺少动作名称。合法动作: ${validActions}`,
           );
+          continue;
+        }
+        if (BUILT_IN_ACTIONS.has(action)) continue;
+        if (action === "save_secret" && !allowSecretTemplate) {
+          found.push(
+            `[FORBID_SAVE_SECRET] /elements/${key}/on/${event}/action: 模型视图禁止使用 save_secret，凭据收集只能由系统凭据模板发起。`,
+          );
+          continue;
+        }
+        const definition = actions[action];
+        if (!definition) {
+          found.push(
+            `[UNKNOWN_ACTION] /elements/${key}/on/${event}/action: 未知动作 "${action}"。合法动作: ${validActions}`,
+          );
+          continue;
+        }
+        const given = (
+          params && typeof params === "object" && !Array.isArray(params)
+            ? params
+            : {}
+        ) as Record<string, unknown>;
+        const pathBase = `/elements/${key}/on/${event}/params`;
+        if (action === "send_message") {
+          if ("includeState" in given) {
+            found.push(
+              `[FORBID_INCLUDE_STATE] ${pathBase}/includeState: send_message 禁止携带 includeState，禁止把表单 state 拼进聊天消息。`,
+            );
+          }
+          if (
+            given.text !== undefined &&
+            (isDynamic(given.text) ||
+              (typeof given.text === "object" && given.text !== null))
+          ) {
+            found.push(
+              `[FORBID_DYNAMIC_SEND_TEXT] ${pathBase}/text: send_message.text 只能是固定纯文字字面量，不能引用 state、表单输入或模板表达式。`,
+            );
+          }
+        }
+        if (action === "update_setting" && isDynamic(given.settingKey)) {
+          found.push(
+            `[INVALID_ACTION_PARAM] ${pathBase}/settingKey: settingKey 必须是白名单内的固定字面量 key。`,
+          );
+        }
+        if (
+          action === "save_secret" ||
+          action === "send_message" ||
+          action === "update_setting"
+        ) {
+          for (const extra of Object.keys(given)) {
+            if (extra in definition.params.shape) continue;
+            if (action === "send_message" && extra === "includeState") continue;
+            found.push(
+              `[INVALID_ACTION_PARAM] ${pathBase}/${extra}: 动作 ${action} 不支持参数 ${extra}。`,
+            );
+          }
+        }
+        for (const [name, field] of Object.entries(definition.params.shape)) {
+          if (isDynamic(given[name])) {
+            if (action === "save_secret") {
+              found.push(
+                `[INVALID_ACTION_PARAM] ${pathBase}/${name}: save_secret 参数不能绑定动态 state。`,
+              );
+            }
+            continue;
+          }
+          const parsed = (field as z.ZodType).safeParse(given[name]);
+          if (!parsed.success) {
+            found.push(
+              `[INVALID_ACTION_PARAM] ${pathBase}/${name}: 动作 ${action} 的参数缺失或无效（${parsed.error.issues[0]?.message ?? "无效"}）。`,
+            );
+          }
         }
       }
     }
@@ -1142,7 +1281,10 @@ function formatPropIssue(
 }
 
 /** 结构（root / children / visible / repeat）+ 目录（组件名）+ 各组件的静态属性。 */
-export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
+export function validateRenderUiSpec(
+  spec: Spec | null,
+  options: RenderUiInspectOptions = {},
+): RenderUiValidation {
   if (!spec || typeof spec !== "object") {
     return {
       ok: false,
@@ -1182,7 +1324,10 @@ export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
     string,
     { props: z.ZodObject<z.ZodRawShape> }
   >;
+  const allowSecretTemplate = options.allowSystemSecretTemplate === true;
   const validComponents = jsonRenderCatalog.componentNames.join(" | ");
+  const secretInputKeys: string[] = [];
+  const sendMessageKeys: string[] = [];
   for (const [key, raw] of Object.entries(elements)) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       issues.push(`[INVALID_ELEMENT] /elements/${key}: 元素必须是对象。`);
@@ -1236,7 +1381,46 @@ export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
         }
       });
     }
-    issues.push(...actionIssues(key, element.on));
+    issues.push(...actionIssues(key, element.on, options));
+    if (element.type === "Input") {
+      const isSecretInput = props.secret === true || props.type === "password";
+      if (isSecretInput) {
+        secretInputKeys.push(`/elements/${key}/props`);
+        if (!allowSecretTemplate) {
+          issues.push(
+            `[FORBID_SECRET_INPUT] /elements/${key}/props/type: 密码或 secret 输入框仅限系统凭据模板使用，模型 render_ui 禁止创建。`,
+          );
+        }
+        if (props.value !== undefined) {
+          issues.push(
+            `[SECRET_INPUT_BINDING] /elements/${key}/props/value: secret/password 输入框禁止传入或绑定 value，必须使用非受控输入。`,
+          );
+        }
+        if (props.multiline === true) {
+          issues.push(
+            `[SECRET_INPUT_BINDING] /elements/${key}/props/multiline: secret/password 输入框不能是多行文本框。`,
+          );
+        }
+      }
+    }
+    if (element.type === "Button" && pressActionsOf(element.on).length > 0) {
+      const controlled = pressActionsOf(element.on).some(
+        (action) => action === "update_setting" || action === "save_secret",
+      );
+      if (
+        controlled &&
+        props.ask !== undefined &&
+        props.ask !== null &&
+        props.ask !== ""
+      ) {
+        issues.push(
+          `[CONFLICT_BUTTON_ACTION] /elements/${key}/props/ask: 绑定 update_setting 或 save_secret 的按钮禁止同时写 ask。`,
+        );
+      }
+    }
+    if (eventActionsOf(element.on).includes("send_message")) {
+      sendMessageKeys.push(`/elements/${key}/on`);
+    }
     if (
       element.type === "Image" &&
       typeof props.src === "string" &&
@@ -1248,6 +1432,11 @@ export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
     }
   }
 
+  if (secretInputKeys.length > 0 && sendMessageKeys.length > 0) {
+    issues.push(
+      `[FORBID_SECRET_FORM_SEND_MESSAGE] ${secretInputKeys[0]}: 含密码/secret 字段的视图禁止绑定 send_message（${sendMessageKeys[0]}）。`,
+    );
+  }
   if (issues.length > 0)
     return { ok: false, issues: [...new Set(issues)].slice(0, 20) };
   return { ok: true, spec, elementCount: count };
@@ -1286,6 +1475,7 @@ function normaliseBinding(binding: unknown): unknown {
     );
     if (alias) params.text = alias;
   }
+  for (const key of ACTION_TEXT_ALIASES) delete params[key];
   return { ...value, params };
 }
 
@@ -1485,7 +1675,10 @@ function normaliseSpecForInspection(
 /**
  * 一次完整的检查：先找出写坏的 JSONL 行，再保留所有元素做路径与合法枚举校验，失败时给出精确路径、错误码与合法枚举自愈提示。
  */
-export function inspectRenderUiSpec(input: unknown): RenderUiValidation {
+export function inspectRenderUiSpec(
+  input: unknown,
+  options: RenderUiInspectOptions = {},
+): RenderUiValidation {
   const lineIssues: string[] = [];
   if (typeof input === "string") {
     const text = stripFence(input);
@@ -1518,7 +1711,7 @@ export function inspectRenderUiSpec(input: unknown): RenderUiValidation {
     }
   }
   const normalized = normaliseSpecForInspection(parseRenderUiSpec(input));
-  const result = validateRenderUiSpec(normalized?.spec ?? null);
+  const result = validateRenderUiSpec(normalized?.spec ?? null, options);
   if (result.ok) {
     const warnings = [
       ...lineIssues,

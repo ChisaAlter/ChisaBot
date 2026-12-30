@@ -4,12 +4,14 @@ import {
   Renderer,
   type Spec,
 } from "@json-render/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
 import { LinkCardStack } from "@/components/rich-previews/link-card";
 import { ImagePile } from "@/components/rich-previews/rich-previews";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import "@/components/chat/turn-timeline.css";
+import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import { useConversation } from "@/lib/conversations/conversation";
 import {
   extractStandaloneMediaDeck,
@@ -23,7 +25,14 @@ import {
   openInNewTab,
   RichUiProvider,
 } from "@/lib/conversations/json-render/rich-context";
+import {
+  SecretFieldRegistry,
+  SecretFieldRegistryContext,
+} from "@/lib/generative-ui/secret-field-registry";
+import { executeUpdateSetting } from "@/lib/generative-ui/setting-actions";
+import { executeSaveSecret } from "@/lib/generative-ui/vault-actions";
 import { needsShell } from "../../../../shared/json-render/shell";
+import { looksLikePlaintextSecret } from "../../../../shared/secret-detect";
 
 /*
  * 对话里 render_ui 界面的真正渲染（json-render 注册表、图表、表单……）。从 render-ui-tool.tsx 拆出来按需加载：
@@ -45,14 +54,19 @@ export function JsonRenderSurface({
   title,
   toolCallId,
   callKey,
+  allowSystemSecretTemplate = false,
 }: {
   spec: Spec;
   streaming: boolean;
   title?: string;
   toolCallId?: string;
   callKey?: string;
+  /** 内部 React prop：仅系统凭据模板挂载传 true，绝不从 spec JSON 读取。 */
+  allowSystemSecretTemplate?: boolean;
 }) {
   const conversation = useConversation();
+  const queryClient = useQueryClient();
+  const currentAgentId = useDeclaredBotId();
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
   // 互斥选项（CB-090）：这张界面里的 choice 按钮，和对话记录里这张界面之后用户说的第一句话。
@@ -97,26 +111,42 @@ export function JsonRenderSurface({
     },
   );
 
+  // 每张界面一个独立的密钥句柄注册表；密码输入是非受控 DOM ref，绝不写进上面的 store。
+  const secretFields = useMemo(() => new SecretFieldRegistry(), []);
+
   const handlers = useMemo(
     () => ({
       send_message: (params: Record<string, unknown>) => {
         const ask = conversationRef.current?.ask;
-        // `text` 是目录里的参数名；个别模型写成 message / content，照样发出去而不是让按钮没反应。
         const said = [params.text, params.message, params.content].find(
           (value): value is string =>
             typeof value === "string" && value.trim() !== "",
         );
         const base = said?.trim() ?? "";
-        if (!ask || !base) return;
-        const path =
-          typeof params.includeState === "string" ? params.includeState : "";
-        const attached = path ? store.get(path) : undefined;
-        ask(
-          attached === undefined
-            ? base
-            : `${base}\n\n\`\`\`json\n${JSON.stringify(attached, null, 2)}\n\`\`\``,
-        );
+        if (!base) {
+          throw new Error("发送内容不能为空。");
+        }
+        if (looksLikePlaintextSecret(base)) {
+          console.warn(
+            "[json-render] blocked send_message with secret-like text",
+          );
+          throw new Error("消息包含疑似密钥，为保护安全已拦截，未发送。");
+        }
+        if (!ask) return;
+        ask(base);
+        return { sent: true };
       },
+      update_setting: (params: Record<string, unknown>) =>
+        executeUpdateSetting(params, { queryClient, currentAgentId }),
+      ...(allowSystemSecretTemplate
+        ? {
+            save_secret: (params: Record<string, unknown>) =>
+              executeSaveSecret(params, {
+                secretFields,
+                queryClient,
+              }),
+          }
+        : {}),
       open_link: (params: Record<string, unknown>) => {
         const url = typeof params.url === "string" ? params.url : "";
         if (!/^https?:\/\//i.test(url)) return;
@@ -129,7 +159,7 @@ export function JsonRenderSurface({
       // 对话里的界面没有「刷新」：只有右栏面板会重新取数。
       refresh_panel: () => {},
     }),
-    [store],
+    [queryClient, currentAgentId, allowSystemSecretTemplate, secretFields],
   );
   // 列表行 / 磁贴上的 ask（替用户发一句话）走同一个对话。
   const rich = useMemo(
@@ -176,25 +206,27 @@ export function JsonRenderSurface({
       data-width-tier="full"
       role="region"
     >
-      <RichUiProvider value={rich}>
-        <ChoiceProvider
-          ask={rich.ask}
-          initial={answered}
-          options={choiceOptions}
-        >
-          <JSONUIProvider
-            handlers={handlers}
-            registry={jsonRenderRegistry}
-            store={store}
+      <SecretFieldRegistryContext.Provider value={secretFields}>
+        <RichUiProvider value={rich}>
+          <ChoiceProvider
+            ask={rich.ask}
+            initial={answered}
+            options={choiceOptions}
           >
-            <Renderer
-              loading={streaming}
+            <JSONUIProvider
+              handlers={handlers}
               registry={jsonRenderRegistry}
-              spec={chatSpec}
-            />
-          </JSONUIProvider>
-        </ChoiceProvider>
-      </RichUiProvider>
+              store={store}
+            >
+              <Renderer
+                loading={streaming}
+                registry={jsonRenderRegistry}
+                spec={chatSpec}
+              />
+            </JSONUIProvider>
+          </ChoiceProvider>
+        </RichUiProvider>
+      </SecretFieldRegistryContext.Provider>
     </div>
   );
 }
