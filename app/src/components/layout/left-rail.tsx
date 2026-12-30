@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { AppSidebar } from "@/components/app-sidebar/app-sidebar";
 import { InLeftRail, RailParked } from "@/components/layout/rail-sidebar";
-import { Sidebar, SidebarRail, useOptionalSidebar } from "@/components/ui/sidebar";
+import { Sidebar, useOptionalSidebar } from "@/components/ui/sidebar";
 
 /**
  * 登录后的左栏：只有机器人列表（CB-099 删掉了「机器人｜Claude Code」切换，不留空切换器）。
@@ -32,7 +32,7 @@ export const LeftRail = memo(function LeftRail({
           className={className}
           collapsible="offcanvas"
           parked={parked}
-          variant="floating"
+          variant="sidebar"
         >
           <div className="left-rail-shell">
             <InLeftRail value={true}>
@@ -47,7 +47,6 @@ export const LeftRail = memo(function LeftRail({
               </div>
             </InLeftRail>
           </div>
-          <SidebarRail />
         </Sidebar>
       </RailParked>
     </div>

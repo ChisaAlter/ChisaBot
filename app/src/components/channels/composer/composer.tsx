@@ -13,7 +13,6 @@ import {
   useOptionalModelAdmin,
 } from "@/components/agents/model-setup-hint";
 import { useElementSync, useExternalConnection } from "@/hooks";
-import { useElementWidth } from "@/hooks/use-element-width";
 import { useBusySendMode } from "@/lib/chat/busy-send-mode";
 import {
   attachmentIdsInContent,
@@ -31,8 +30,8 @@ import { AttachmentStrip } from "./attachment-strip";
 import { chatFileRowId, stagedRowId } from "./attachments";
 import type { ComposerProps } from "./composer-helpers";
 import {
+  CARD_MIN_HEIGHT_PX,
   COMPACT_MAX_HEIGHT_PX,
-  COMPACT_MIN_HEIGHT_PX,
   COMPOSER_NARROW_KEY,
   draftTrackingId,
   MAX_HEIGHT_PX,
@@ -82,7 +81,6 @@ export {
   PASTED_TEXT_NAME,
   pasteTooLongReason,
   resolveComposerPlaceholder,
-  StopFailedButton,
 } from "./composer-helpers";
 export type { ComposerShellProps } from "./composer-shell";
 export { ComposerShell } from "./composer-shell";
@@ -741,8 +739,8 @@ function ComposerImpl({
     canQueue,
     canSend,
     canSendRecording,
-    canStop,
     canStopWhileRunning,
+    editorTitle,
     handleEscapeStop,
     parking,
     preventFocusLoss,
@@ -780,7 +778,6 @@ function ComposerImpl({
     busySendMode,
     canAttach,
     canSend,
-    canStop,
     canStopWhileRunning,
     chatFileAgentId,
     configureModelBtnRef,
@@ -788,6 +785,7 @@ function ComposerImpl({
     draft,
     effectiveIsAdmin,
     fileInputRef,
+    focusEditor: focusComposerEditor,
     handOff,
     handOffInputRef,
     handleConfigureModel,
@@ -849,16 +847,13 @@ function ComposerImpl({
     setExpanded,
     wrappedMultiline,
   });
-  const composerWidth = useElementWidth(containerRef);
   const { placeholder } = useComposerPlaceholder({
     agentName,
     busySendMode,
     canQueue,
-    compact,
     composing,
     disabled,
     isBusy,
-    containerWidth: composerWidth,
   });
   const handleEditorKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -925,6 +920,7 @@ function ComposerImpl({
           />
         ) : null
       }
+      editorTitle={editorTitle}
       editorNode={
         <PortalPromptArea
           aria-label={t("chat.composer.messageAria")}
@@ -936,11 +932,7 @@ function ComposerImpl({
           disabled={disabled}
           maxHeight={compact ? COMPACT_MAX_HEIGHT_PX : MAX_HEIGHT_PX}
           minHeight={
-            shape === "pill"
-              ? PILL_MIN_HEIGHT_PX
-              : compact
-                ? COMPACT_MIN_HEIGHT_PX * 2
-                : 46
+            shape === "pill" ? PILL_MIN_HEIGHT_PX : CARD_MIN_HEIGHT_PX
           }
           onChange={handleChange}
           onImagePaste={
@@ -977,7 +969,7 @@ function ComposerImpl({
       morphing={morphing}
       onFormKeyDown={handleEscapeStop}
       onFormSubmit={handleFormSubmit}
-      pillLeading={renderAttachButton(false)}
+      pillLeading={renderAttachButton()}
       pillTrailing={
         <>
           {uploadHint}
@@ -1011,14 +1003,14 @@ function ComposerImpl({
       toolbarStart={
         conversation ? (
           <>
-            {renderAttachButton(true)}
+            {renderAttachButton()}
             {spotlightButton}
             {leadingControl}
             {workspaceControl}
           </>
         ) : (
           <>
-            {renderAttachButton(true)}
+            {renderAttachButton()}
             {spotlightButton}
             {leadingControl}
           </>

@@ -519,7 +519,7 @@ describe("WindowControls 宽屏与竖屏严格同构对称窗控", () => {
 });
 
 describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · 右同构窗控）", () => {
-  test("macOS 三栏聊天由栏内按钮接管，隐藏覆盖标签和折叠按钮的备用窗口拖拽条", async () => {
+  test("macOS 桌面聊天渲染统一顶栏，工作台开关固定在顶栏右侧动作组", async () => {
     installViewport(1280);
     window.chisabotWindow = createFakeBridge({ platform: "darwin" }).bridge;
     const qc = createTestQueryClient();
@@ -530,13 +530,22 @@ describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · �
       </SidebarProvider>,
       { queryClient: qc },
     );
-    expect(view.container.querySelector(".a-topbar")).toBeNull();
+    const header = view.container.querySelector(".shell-chat-topbar");
+    expect(header).not.toBeNull();
+    expect(header?.classList.contains("is-portrait-overlay")).toBe(false);
+    const endCluster = header?.querySelector(".glass-topbar-end");
+    expect(endCluster?.contains(view.getByTestId("topbar-rail-toggle"))).toBe(
+      true,
+    );
+    expect(header?.querySelector(".glass-topbar-start")?.contains(
+      view.getByTestId("topbar-rail-toggle"),
+    )).toBe(false);
     expect(document.body.hasAttribute("data-has-topbar")).toBe(true);
     view.unmount();
     expect(document.body.hasAttribute("data-has-topbar")).toBe(false);
   });
 
-  test("Windows 桌面竖屏：左 [≡][◨]、右完整 4 键同构窗控，无 ⋯ 菜单，切回宽屏与工作台一键直达", async () => {
+  test("Windows 桌面竖屏：左仅 [≡]，工作台开关固定在右侧动作组，右完整 4 键同构窗控", async () => {
     const { bridge, calls, emitState } = createFakeBridge({
       platform: "win32",
       compact: true,
@@ -558,13 +567,14 @@ describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · �
     expect(header?.classList.contains("is-portrait-overlay")).toBe(true);
     expect(header?.getAttribute("data-winctrls")).toBe("4");
 
-    // 左区为 [≡ 侧栏] + [◨ 工作台]，无冗余品牌字标
     const startCluster = header?.querySelector(".glass-topbar-start");
-    expect(startCluster?.children.length).toBe(2);
+    expect(startCluster?.children.length).toBe(1);
     expect(view.getByTestId("mobile-drawer-toggle")).toBeDefined();
     expect(startCluster?.querySelector(".portrait-pending-dot")).not.toBeNull();
     const workbenchBtn = view.getByTestId("topbar-rail-toggle");
-    expect(startCluster?.contains(workbenchBtn)).toBe(true);
+    const endClusterForToggle = header?.querySelector(".glass-topbar-end");
+    expect(endClusterForToggle?.contains(workbenchBtn)).toBe(true);
+    expect(startCluster?.contains(workbenchBtn)).toBe(false);
     expect(workbenchBtn.getAttribute("aria-label")).toBe("打开工作台");
     expect(workbenchBtn.getAttribute("aria-expanded")).toBe("false");
     expect(view.getByTestId("topbar-rail-pending-dot")).toBeDefined();
@@ -807,7 +817,7 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
       const close = view.getByRole("button", { name: "收起机器人列表" });
       fireEvent.click(close);
       const reopen = view.getByRole("button", { name: "展开机器人列表" });
-      expect(reopen.closest("main")).not.toBeNull();
+      expect(reopen.closest("header")).not.toBeNull();
       expect(roster.closest("[inert]")).not.toBeNull();
       expect(roster.closest('[data-collapsible="offcanvas"]')).not.toBeNull();
       expect(view.getByText("动态与面板")).toBeDefined();

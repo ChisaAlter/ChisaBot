@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, render } from "@testing-library/react";
-import {
-  COMPOSER_PLACEHOLDER_NARROW_PX,
-  useComposerPlaceholder,
-} from "@/components/channels/composer/use-composer-placeholder";
+import { useComposerPlaceholder } from "@/components/channels/composer/use-composer-placeholder";
 
 function PlaceholderProbe(params: {
-  containerWidth: number;
+  agentName?: string;
   busySendMode?: "smart" | "queue";
+  isBusy?: boolean;
+  canQueue?: boolean;
+  disabled?: boolean;
+  composing?: boolean;
 }) {
   const { placeholder } = useComposerPlaceholder({
-    canQueue: true,
-    compact: false,
-    composing: false,
-    disabled: false,
-    isBusy: true,
-    containerWidth: params.containerWidth,
+    agentName: params.agentName,
+    canQueue: params.canQueue ?? false,
+    composing: params.composing ?? false,
+    disabled: params.disabled ?? false,
+    isBusy: params.isBusy ?? false,
     busySendMode: params.busySendMode ?? "smart",
   });
   return <output data-testid="placeholder">{placeholder}</output>;
@@ -25,41 +25,44 @@ afterEach(() => {
   cleanup();
 });
 
-describe("composer busy placeholder follows container width, not viewport (F3)", () => {
-  test("wide container uses the long hint with shortcut and Esc", () => {
-    const view = render(<PlaceholderProbe containerWidth={744} />);
-    const text = view.getByTestId("placeholder").textContent ?? "";
-    expect(text).toContain("排队");
-    expect(text).toContain("Esc");
+describe("composer concise mode-matched placeholder (single path)", () => {
+  test("idle placeholder is one short phrase with or without agent name", () => {
+    const view = render(<PlaceholderProbe />);
+    expect(view.getByTestId("placeholder").textContent).toBe("输入消息…");
+    view.rerender(<PlaceholderProbe agentName="助手" />);
+    expect(view.getByTestId("placeholder").textContent).toBe("给助手发消息");
   });
 
-  test("narrow three-column container switches to the short hint", () => {
-    const narrowWidth = COMPOSER_PLACEHOLDER_NARROW_PX - 100;
-    const view = render(<PlaceholderProbe containerWidth={narrowWidth} />);
+  test("busy smart mode uses short typing hint without keyboard shortcut clutter", () => {
+    const view = render(<PlaceholderProbe isBusy canQueue busySendMode="smart" />);
     const text = view.getByTestId("placeholder").textContent ?? "";
     expect(text).toBe("正在回复，可继续输入…");
     expect(text).not.toContain("Esc");
+    expect(text).not.toContain("Ctrl");
+    expect(text).not.toContain("⌘");
+    expect(text).not.toContain("↵");
   });
 
-  test("boundary width exactly at the threshold stays on the long hint", () => {
-    const view = render(
-      <PlaceholderProbe containerWidth={COMPOSER_PLACEHOLDER_NARROW_PX} />,
-    );
-    const text = view.getByTestId("placeholder").textContent ?? "";
-    expect(text).toContain("Esc");
-  });
-
-  test("queue mode narrow container uses the short queue hint", () => {
-    const view = render(
-      <PlaceholderProbe containerWidth={460} busySendMode="queue" />,
-    );
+  test("busy queue mode placeholder matches delayed-send behavior, not interject", () => {
+    const view = render(<PlaceholderProbe isBusy canQueue busySendMode="queue" />);
     const text = view.getByTestId("placeholder").textContent ?? "";
     expect(text).toBe("输入后稍后发送…");
+    expect(text).not.toContain("⌘");
+    expect(text).not.toContain("Esc");
   });
 
-  test("unmeasured container (width 0) keeps the wide copy, matching the old behavior", () => {
-    const view = render(<PlaceholderProbe containerWidth={0} />);
-    const text = view.getByTestId("placeholder").textContent ?? "";
-    expect(text).toContain("Esc");
+  test("composing hides placeholder; non-queueable busy or disabled falls back to normal prompt", () => {
+    const view = render(
+      <PlaceholderProbe isBusy canQueue composing busySendMode="smart" />,
+    );
+    expect(view.getByTestId("placeholder").textContent).toBe("");
+
+    view.rerender(<PlaceholderProbe isBusy={false} canQueue={false} />);
+    expect(view.getByTestId("placeholder").textContent).toBe("输入消息…");
+
+    view.rerender(
+      <PlaceholderProbe isBusy canQueue={false} busySendMode="queue" />,
+    );
+    expect(view.getByTestId("placeholder").textContent).toBe("输入消息…");
   });
 });

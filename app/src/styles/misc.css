@@ -1561,13 +1561,11 @@ html.dark .cf-tok-comment { color: #94a3b8; }
   .a-monolith .glass-composer .glass-composer-icon,
   .a-monolith .glass-composer .model-pill,
   .a-monolith .glass-composer .glass-composer-send,
-  .composer-action-btn,
   .a-monolith .chat-intro-try {
     transition: none;
   }
 
-  .composer-collapse-inner[data-reveal="true"],
-  .composer-action-face[data-morph-dir] {
+  .composer-collapse-inner[data-reveal="true"] {
     animation: none;
   }
 

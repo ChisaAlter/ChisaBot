@@ -978,7 +978,7 @@ html :is(.jr-card, .live-panel-body) .jr-card {
   [data-leaving="true"]
 ),
 .page-loader-overlay[data-leaving="true"] .page-loader-card,
-.glass-rail:is(.is-collapsed, [data-rail-motion="closing"]) > .rail-card {
+.glass-rail.is-collapsed > .rail-card {
   --surface-blur: none;
   backdrop-filter: none;
   --surface-bg: var(--surface-bg-hold, var(--surface-bg-solid));
@@ -993,11 +993,6 @@ html :is(.jr-card, .live-panel-body) .jr-card {
   [data-ending-style]
 ) {
   animation: glass-hold var(--dur-3) step-end;
-}
-.glass-rail[data-rail-motion="opening"] > .rail-card {
-  animation:
-    rail-card-enter var(--dur-2) var(--ease-out),
-    glass-hold var(--dur-2) step-end;
 }
 :is(
   .model-popover,
@@ -1033,7 +1028,6 @@ html .glass-composer[data-backdrop-isolated][data-morphing] > .glass-backdrop {
     .bm-manager,
     [data-slot="sidebar"].hk-drawer
   )[data-open],
-  .glass-rail[data-rail-motion="opening"] > .rail-card,
   .glass-composer[data-morphing] {
     animation: none;
   }
