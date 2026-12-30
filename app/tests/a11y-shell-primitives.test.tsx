@@ -385,8 +385,10 @@ describe("SkipToMainLink & GlassShell landmark", () => {
     );
     expect(firstFocusable).toBe(skipLink);
 
+    await waitFor(() => {
+      expect(monolith.querySelector("main")).toBeTruthy();
+    });
     const main = monolith.querySelector("main");
-    expect(main).toBeTruthy();
     expect(main?.id).toBe(ui.MAIN_CONTENT_ID);
     expect(main?.getAttribute("tabindex")).toBe("-1");
 

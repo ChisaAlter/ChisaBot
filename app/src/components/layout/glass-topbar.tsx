@@ -5,7 +5,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { memo } from "react";
+import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { RosterToggle } from "@/components/layout/roster-toggle";
 import { TopBarRuntimeModeBadge } from "@/components/layout/runtime-mode-indicator";
@@ -86,9 +86,8 @@ export function GlassAvatar({
 }
 
 /**
- * 顶栏：桌面端在有左栏时把品牌字标交给左栏顶头 / 收起浮岛，顶栏仅保留居中忙碌条与 PC 窗口按钮；
- * 无左栏页面保留左上角品牌字标兜底。
- * 手机顶栏：左 ☰ 打开抽屉（有待处理审批 / 问题 / 确认时带红点）｜ 右 搜索按钮（打开抽屉并聚焦抽屉顶部的搜索框）。
+ * 顶栏：桌面聊天为唯一一条顶栏，左品牌、左栏收起态展开键在左，工作台开关固定在右侧动作组末尾；
+ * 窄窗 / 手机顶栏左侧 ☰ 打开左栏抽屉，工作台开关同样固定在右侧动作组末尾，不跑进左上角。
  */
 /**
  * 顶栏右上角 PC 窗口按钮订阅层：把 `useDesktopWindow()` 下沉到这层，
@@ -155,48 +154,6 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
   );
 });
 
-/** 桌面聊天右栏或抽屉收起时，标题区提供展开入口。 */
-export const StageWorkbenchOpenButton = memo(
-  function StageWorkbenchOpenButton() {
-    const t = useT();
-    const wide = useWideForRail();
-    const railOpen = usePanelRailOpen();
-    const sheetOpen = usePanelSheetOpen();
-    const pending = usePendingActionCount();
-    const active = wide ? railOpen : sheetOpen;
-    if (active) return null;
-    const handleOpen = () => {
-      if (wide) {
-        togglePanelRail();
-      } else {
-        openPanelSheet("user");
-      }
-    };
-    return (
-      <ToggleTip
-        keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
-        label={t("topbar.expandWorkbench")}
-        side="bottom"
-      >
-        <button
-          aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
-          aria-expanded={false}
-          aria-label={t("topbar.expandWorkbench")}
-          className="rail-head-icon stage-rail-toggle"
-          data-testid="stage-rail-toggle"
-          onClick={handleOpen}
-          type="button"
-        >
-          <IconLayoutSidebarRight aria-hidden className="size-4" stroke={1.8} />
-          {pending > 0 ? (
-            <span aria-hidden className="topbar-rail-dot" />
-          ) : null}
-        </button>
-      </ToggleTip>
-    );
-  },
-);
-
 export const GlassTopBar = memo(function GlassTopBar({
   scope = "app",
   workbenchAvailable = scope === "app",
@@ -218,6 +175,21 @@ export const GlassTopBar = memo(function GlassTopBar({
         ? t("sidebar.settingsSections")
         : t("sidebar.adminNav");
   const isMacDesktop = bridge?.platform === "darwin";
+  const winCtrlsCount = bridge
+    ? isMacDesktop
+      ? canCompact(bridge)
+        ? 1
+        : 0
+      : canCompact(bridge)
+        ? 4
+        : 3
+    : undefined;
+  const handleHeaderDoubleClick = bridge
+    ? (event: ReactMouseEvent<HTMLElement>) => {
+        if ((event.target as HTMLElement).closest("a,button,input,label")) return;
+        triggerMaximizeToggle(bridge);
+      }
+    : undefined;
   // macOS 的三栏标题区接管窗框，根页面的备用拖拽条也要让出按钮点击区。
   usePresenceFlag("has-topbar", "body");
   if (
@@ -241,17 +213,32 @@ export const GlassTopBar = memo(function GlassTopBar({
     );
   }
   if (scope === "app" && workbenchAvailable && !mobile) {
-    // 聊天页由三栏各自的标题区提供拖拽。无原生窗控的平台为按钮留一行。
-    return bridge && !isMacDesktop ? (
-      <header className="glass-topbar a-topbar chat-window-controls">
-        <div className="a-top-stage-left" />
-        <StageWorkbenchOpenButton />
-        <div className="glass-topbar-end a-top-right">
+    // 桌面聊天唯一顶栏：左侧品牌与左栏开关，右侧动作组末尾固定工作台开关（开合都在）与窗口按钮。
+    return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 双击事件，键盘入口在内部按钮上
+      <header
+        className="glass-topbar a-topbar shell-chat-topbar"
+        data-scope={scope}
+        data-sidebar={sidebar ? sidebar.state : undefined}
+        data-winctrls={winCtrlsCount}
+        onDoubleClick={handleHeaderDoubleClick}
+      >
+        <div className="shell-chat-topbar-start glass-topbar-start">
+          {collapsed ? (
+            <RosterToggle className="ico-btn" scope="app" />
+          ) : (
+            <span className="glass-brand">
+              <BrandMark />
+            </span>
+          )}
+        </div>
+        <div className="glass-topbar-end a-top-right shell-topbar-end">
           <TopBarRuntimeModeBadge />
-          <TopBarWindowControls />
+          <TopBarWorkbenchToggle />
+          {bridge ? <TopBarWindowControls /> : null}
         </div>
       </header>
-    ) : null;
+    );
   }
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上
@@ -260,27 +247,9 @@ export const GlassTopBar = memo(function GlassTopBar({
       data-scope={scope}
       // 左栏收起 / PC 标题按钮个数直接写在顶栏上，CSS 不用挂在整个外壳上的 :has()（流式输出时会触发整页样式重算）。
       data-sidebar={sidebar && !mobile ? sidebar.state : undefined}
-      data-winctrls={
-        bridge
-          ? isMacDesktop
-            ? canCompact(bridge)
-              ? 1
-              : 0
-            : canCompact(bridge)
-              ? 4
-              : 3
-          : undefined
-      }
+      data-winctrls={winCtrlsCount}
       // PC 无边框窗口：空白处双击 = 最大化 / 还原（拖动由 -webkit-app-region 交给系统）。
-      onDoubleClick={
-        bridge
-          ? (event) => {
-              if ((event.target as HTMLElement).closest("a,button,input,label"))
-                return;
-              triggerMaximizeToggle(bridge);
-            }
-          : undefined
-      }
+      onDoubleClick={handleHeaderDoubleClick}
     >
       {mobile ? (
         <div className="a-top-mobile-bar">
@@ -299,23 +268,17 @@ export const GlassTopBar = memo(function GlassTopBar({
               />
               <MobileDrawerPendingDot />
             </button>
-            {bridge && !isMacDesktop && workbenchAvailable ? (
-              <TopBarWorkbenchToggle />
-            ) : null}
             {!isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
           </div>
           <div className="glass-topbar-end">
             {bridge ? (
               <>
                 {isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
-                {isMacDesktop && workbenchAvailable ? (
-                  <TopBarWorkbenchToggle />
-                ) : null}
+                {workbenchAvailable ? <TopBarWorkbenchToggle /> : null}
                 <TopBarWindowControls />
               </>
             ) : (
               <>
-                {isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
                 <MobileSearchButton scope={scope} />
                 {workbenchAvailable ? <TopBarWorkbenchToggle /> : null}
               </>
@@ -351,6 +314,7 @@ export const GlassTopBar = memo(function GlassTopBar({
             <div className="a-top-stage-left" />
             <div className="a-top-right glass-topbar-end">
               <TopBarRuntimeModeBadge />
+              {workbenchAvailable ? <TopBarWorkbenchToggle /> : null}
               {bridge ? <TopBarWindowControls /> : null}
             </div>
           </div>

@@ -660,13 +660,6 @@ html[data-perf="on"] .bot-status-marker[data-status="running"] {
   display: grid;
   place-items: center;
   color: var(--glass-ink-3);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.glass-bot-row:hover .glass-bot-more,
-.glass-bot-row:focus-within .glass-bot-more,
-.glass-bot-row.menu-open .glass-bot-more {
-  opacity: 1;
 }
 .glass-bot-more:hover,
 .glass-bot-row.menu-open .glass-bot-more {
@@ -676,11 +669,6 @@ html[data-perf="on"] .bot-status-marker[data-status="running"] {
 .dark .glass-bot-more:hover,
 .dark .glass-bot-row.menu-open .glass-bot-more {
   background: rgba(255, 255, 255, 0.1);
-}
-@media (hover: none) {
-  .glass-bot-more {
-    opacity: 0.7;
-  }
 }
 .glass-side-scroll {
   flex: 1;
@@ -755,39 +743,6 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
 }
 
 /* ---------- Right column: custom panels ---------- */
-.glass-rail-handle {
-  position: absolute;
-  left: -6px;
-  top: 0;
-  bottom: 16px;
-  width: 12px;
-  cursor: col-resize;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 2;
-  outline: none;
-  touch-action: none;
-}
-.glass-rail-handle::after {
-  content: "";
-  width: 4px;
-  height: 44px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.7);
-  box-shadow: var(--glass-shadow-sm);
-  transform: scaleY(1);
-  transition: transform var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-std);
-}
-.dark .glass-rail-handle::after {
-  background: rgba(255, 255, 255, 0.25);
-}
-.glass-rail-handle:hover::after,
-.glass-rail-handle:focus-visible::after,
-.glass-rail-handle.is-dragging::after {
-  transform: scaleY(1.8);
-  background: #fff;
-}
 .glass-rail-scroll {
   padding-bottom: 24px;
   scrollbar-width: none;
@@ -837,54 +792,17 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
   }
 }
 
-/* Right panel column: single-frame layout slot + pure GPU card glide (zero per-frame width reflow). */
+/* Right panel column container containment (width driven by ShellSplit Panel). */
 .glass-rail {
   contain: layout style;
 }
-.glass-rail.is-dragging {
-  transition: none;
-}
 .glass-rail.is-collapsed {
   opacity: 0;
-  pointer-events: none;
-}
-.glass-rail.is-collapsed:not([data-rail-motion="closing"]) {
   visibility: hidden;
-}
-.glass-rail[data-rail-motion="closing"] {
-  position: absolute;
-  top: var(--glass-top);
-  right: 0;
-  bottom: 0;
-  height: auto;
-  z-index: 6;
-  opacity: 1;
   pointer-events: none;
-}
-.glass-rail.is-collapsed .glass-rail-handle {
-  display: none;
 }
 .glass-rail-inner {
   flex: none;
-}
-@keyframes rail-card-enter {
-  from {
-    transform: translateX(calc(100% + 16px));
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes rail-card-exit {
-  from {
-    transform: none;
-  }
-  to {
-    transform: translateX(calc(100% + 16px));
-  }
-}
-.glass-rail[data-rail-motion="closing"] > .rail-card {
-  animation: rail-card-exit var(--dur-exit) var(--ease-in) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -892,9 +810,6 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
   .glass-shell [data-slot="sidebar-gap"],
   .glass-shell [data-slot="sidebar-container"].glass-sidebar-container {
     transition-duration: 0s;
-  }
-  .glass-rail[data-rail-motion="closing"] > .rail-card {
-    animation: none;
   }
 }
 
@@ -3228,10 +3143,6 @@ html.dark .jr-card {
   line-height: 1.55;
   color: var(--ink-3);
 }
-.glass-rail-handle::after { opacity: 0; transition: opacity var(--dur-2) var(--ease-std), transform var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-std); }
-.glass-rail-handle:hover::after,
-.glass-rail-handle:focus-visible::after,
-.glass-rail-handle.is-dragging::after { opacity: 1; }
 
 /* ---------- Pages ---------- */
 .sg-empty { padding: 28px 24px; }
@@ -3647,8 +3558,7 @@ html .glass-side-card .side-search:focus-within {
 .acct-mini:hover, .acct-mini[data-popup-open] { box-shadow: 0 0 0 3px var(--glass-2); }
 
 /* 左栏 Bot 菜单和待接管提示 */
-.glass-bot-row.is-on .glass-bot-more { opacity: 1; }
-.glass-bot-more[data-popup-open] { opacity: 1; background: var(--glass-2); color: var(--ink-1); }
+.glass-bot-more[data-popup-open] { background: var(--glass-2); color: var(--ink-1); }
 .glass-bot-comp {
   position: relative;
   flex: none;
@@ -3662,7 +3572,7 @@ html .glass-side-card .side-search:focus-within {
   transition: background var(--dur-1) var(--ease-std), color var(--dur-1);
 }
 .glass-bot-comp:hover { background: var(--glass-2); color: var(--ink-1); }
-.glass-bot-comp:focus-visible, .glass-bot-more:focus-visible { outline: none; opacity: 1; }
+.glass-bot-comp:focus-visible, .glass-bot-more:focus-visible { outline: none; }
 .glass-bot-comp-dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--glass-3); animation: topbar-dot-in var(--dur-2) var(--ease-spring) both; }
 
 /* ---------- 面板栏 = 一张独立玻璃卡，头部在卡片里 ---------- */
@@ -3689,7 +3599,7 @@ html .glass-side-card .side-search:focus-within {
 .rail-card .glass-rail-scroll { margin: 0 -4px; padding: 0 4px 2px; }
 .rail-card .rail-empty { margin: 0 2px; }
 /* 统一右侧贴边抽屉（工作台 / 详情 / 旁白问答）：统一避让 48px 顶栏，内侧顶角 14px 呼应 .a-stage，零外缝。 */
-:is(.rail-sheet, .detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] {
+:is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] {
   position: fixed;
   top: var(--topbar-h, 48px);
   right: 0;
@@ -3710,18 +3620,15 @@ html .glass-side-card .side-search:focus-within {
   transition-duration: 200ms;
   transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
-.rail-sheet[data-slot="sheet-content"] {
-  max-width: min(360px, 88vw);
-}
 .detail-sheet[data-slot="sheet-content"] {
   max-width: min(400px, 100vw);
 }
-:is(.rail-sheet, .detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]:is([data-starting-style], [data-ending-style]) {
+:is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]:is([data-starting-style], [data-ending-style]) {
   opacity: 1;
   translate: none;
   transform: translateX(100%);
 }
-html[data-phone] :is(.rail-sheet, .detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] {
+html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] {
   top: var(--safe-t, 0px);
   right: 0;
   bottom: 0;
@@ -3736,7 +3643,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.rail-sheet, .detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] { transition: none; }
+  :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] { transition: none; }
   .side-search, .acct-row { transition: background var(--dur-1), border-color var(--dur-1); }
   .glass-bot-comp-dot { animation: none; }
   .rail-head-icon:active, .acct-mini { scale: 1; }
@@ -12155,7 +12062,6 @@ html[data-resizing] :is(
   transition: none;
 }
 html[data-resizing] :is(
-  .glass-rail[data-rail-motion] > .rail-card,
   [data-slot="detail-panel"] > .detail-panel-inner,
   .a-sidebar-card,
   .a-mini-rail,
@@ -12315,8 +12221,7 @@ html:is([data-perf="on"], [data-static-bg="on"]) :is(
   .jr-product-ph.is-loading,
   .chisabot-wallpaper-img-enter,
   .browser-live-dot,
-  .task-rail-worker-dot[data-pulse],
-  .glass-rail[data-rail-motion] > .rail-card
+  .task-rail-worker-dot[data-pulse]
 ) {
   animation: none;
 }
@@ -12386,7 +12291,7 @@ html .glass-shell .a-monolith {
   min-width: 0;
   flex: none;
   height: var(--topbar-h, 44px);
-  padding: 0 54px 0 17px;
+  padding: 0 var(--sp-4);
 }
 
 .chat-topic-picker {
@@ -12676,7 +12581,7 @@ html.dark .ico-btn.is-active {
   box-shadow: 0 0 0 2px var(--monolith-elevated);
 }
 
-/* 移动端顶栏工作台抽屉开关（桌面端已移至 .a-stage 右上角 .stage-rail-toggle） */
+/* 移动端顶栏工作台抽屉开关（桌面工作台开关统一在顶栏右侧） */
 .a-monolith .a-top-mobile-bar .topbar-rail-toggle {
   width: 30px;
   height: 30px;
@@ -12785,42 +12690,7 @@ html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
   border-top-right-radius: 0;
   border-right-width: 0;
 }
-/* 桌面端白色聊天舞台右上角「展开工作台」按钮（右栏/抽屉收起时渲染，与展开态右栏收起键原地重合 ΔX=0, ΔY=0） */
-.a-monolith .a-stage .stage-rail-toggle {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: var(--z-rail-toggle, 25);
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-3);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background 130ms var(--ease-out), color 130ms var(--ease-out), transform 120ms;
-}
-/* 右栏收起且存在工作台展开键时，为顶部配置提示条右侧预留避让空间，避免与 stage-rail-toggle 重叠 */
-.a-monolith.rail-closed[data-has-workbench="true"]:not([data-mobile="true"])
-  [data-testid="workspace-setup-banner"] {
-  margin-right: 52px;
-}
-.a-monolith .a-stage .stage-rail-toggle:hover {
-  background: var(--hover-wash);
-  color: var(--ink-1);
-}
-.a-monolith .a-stage .stage-rail-toggle:active {
-  transform: scale(0.95);
-}
-.a-monolith .a-stage .stage-rail-toggle svg {
-  width: 16px;
-  height: 16px;
-  display: block;
-}
+
 
 /* 左栏在桌面端无缝共享连续外框底色（单次定宽 248px/58px 落位 + 内部纯 GPU 滑入，零 width 逐帧挤压） */
 @keyframes sidebar-pane-enter {
@@ -13063,7 +12933,6 @@ html.dark :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot
   height: 32px;
   margin-right: 0;
   border-radius: 10px;
-  opacity: 0.76;
 }
 .a-monolith .glass-bot-ava > :first-child {
   border-radius: 50%;
@@ -13417,18 +13286,7 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
   border-top: 0;
 }
 
-/* 右栏外框壳体去边去重底（内部分段、空态卡与计算机预览视觉统一由 styles/shell-rail.css 等模块样式表承接） */
-.a-monolith .glass-rail.a-rail.is-collapsed {
-  border-left-width: 0;
-}
-.a-monolith .glass-rail.a-rail > .rail-card {
-  background: transparent;
-  backdrop-filter: none;
-  border: 0;
-  border-radius: var(--r-xl);
-  box-shadow: none;
-  padding: 0;
-}
+/* 右栏外框壳体与收起分隔线唯一规则在 styles/shell-rail.css。 */
 
 /* 竖屏三段对称架构：工作区通顶融入 + 44px 轻羽化顶带（左应用控制 · 中灵动伙伴岛 · 右同构窗控） */
 html .glass-shell .a-monolith[data-mobile="true"] {
@@ -13617,7 +13475,6 @@ html[data-desktop]
 @media (prefers-reduced-motion: reduce) {
   .a-top-brand-slot,
   .a-monolith .glass-main.a-stage,
-  .a-monolith .a-stage .stage-rail-toggle,
   .a-monolith .a-body [data-slot="sidebar"]:not([data-mobile="true"]),
   .mini-lens,
   .mini-bot,
