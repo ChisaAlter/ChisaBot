@@ -34,6 +34,7 @@ export type ComposerShellProps = {
   candidateStrip: ReactNode;
   inlineCompletion: ReactNode;
   editorNode: ReactNode;
+  editorTitle?: string;
   pillLeading: ReactNode;
   pillTrailing: ReactNode;
   extraTools?: ReactNode;
@@ -69,6 +70,7 @@ export function ComposerShell({
   candidateStrip,
   inlineCompletion,
   editorNode,
+  editorTitle,
   pillLeading,
   pillTrailing,
   extraTools,
@@ -123,6 +125,7 @@ export function ComposerShell({
               "composer-editor-slot min-w-0",
               isPill ? "glass-composer-bar" : "flex min-h-0 flex-1 flex-col",
             )}
+            title={editorTitle}
           >
             {isPill ? pillLeading : null}
             {editorNode}

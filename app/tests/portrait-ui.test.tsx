@@ -256,15 +256,14 @@ describe("portrait-mode UI & narrow pill composer", () => {
   });
 
   describe("Requirement 1: portrait/narrow pill composer placeholder & alignment", () => {
-    test("resolveComposerPlaceholder returns concise streaming placeholder in portrait mode and full hint on wide desktop", () => {
+    test("resolveComposerPlaceholder returns concise mode-matched hint without shortcut text in all shapes", () => {
       expect(
         resolveComposerPlaceholder({
           composing: false,
           isBusy: true,
           canQueue: true,
           disabled: false,
-          compact: true,
-          portrait: true,
+          busySendMode: "smart",
         }),
       ).toBe("正在回复，可继续输入…");
 
@@ -274,10 +273,9 @@ describe("portrait-mode UI & narrow pill composer", () => {
           isBusy: true,
           canQueue: true,
           disabled: false,
-          compact: true,
-          portrait: false,
+          busySendMode: "queue",
         }),
-      ).toBe("正在回复，可继续输入…（Esc 停止）");
+      ).toBe("输入后稍后发送…");
 
       expect(
         resolveComposerPlaceholder({
@@ -285,8 +283,6 @@ describe("portrait-mode UI & narrow pill composer", () => {
           isBusy: false,
           canQueue: false,
           disabled: false,
-          compact: true,
-          portrait: true,
         }),
       ).toBe("输入消息…");
 
@@ -296,10 +292,9 @@ describe("portrait-mode UI & narrow pill composer", () => {
           isBusy: false,
           canQueue: false,
           disabled: false,
-          compact: false,
-          portrait: false,
+          agentName: "助手",
         }),
-      ).toBe("有什么想让机器人帮你做的？用 @ 指定机器人");
+      ).toBe("给助手发消息");
 
       expect(
         resolveComposerPlaceholder({
@@ -307,8 +302,6 @@ describe("portrait-mode UI & narrow pill composer", () => {
           isBusy: true,
           canQueue: true,
           disabled: false,
-          compact: true,
-          portrait: true,
         }),
       ).toBe("");
     });

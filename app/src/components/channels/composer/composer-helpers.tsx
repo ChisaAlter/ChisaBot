@@ -16,8 +16,6 @@ import type {
 } from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { formatNumber, getLocale, t, useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
-import { Button } from "../../ui/button";
 import { chatFileRowId, stagedRowId } from "./attachments";
 import type { ComposerShape } from "./dock-geometry";
 import {
@@ -116,6 +114,9 @@ export const MAX_HEIGHT_PX = 220;
  */
 export const COMPACT_MIN_HEIGHT_PX = 19;
 
+/** Card editor single-line minHeight matching its 22px line box so vertical whitespace is symmetric. */
+export const CARD_MIN_HEIGHT_PX = 22;
+
 export const COMPACT_MAX_HEIGHT_PX = 200;
 
 /** 收起成横条时编辑器只留一行高（14px 字 × 1.5 行高 = 21px 行盒，与占位层严格同高居中）。 */
@@ -126,34 +127,35 @@ export const PILL_MIN_HEIGHT_PX = 21;
  * - 竖屏 / 窄窗（`< 768px` 或手机）流式回复时改用短句「可直接输入插话…」，避免与右侧「■ 停止」按钮挤占单行 Pill 宽度导致折行裁切；
  * - 宽屏保留完整快捷键提示「正在回复，可直接输入插话…（Esc 停止）」。
  */
+/**
+ * Single composer placeholder source: one short phrase matching the active send behavior.
+ * Shortcut details live in the editor/send `title` tooltips, never in the placeholder text.
+ */
 export function resolveComposerPlaceholder({
   agentName,
   composing,
   isBusy,
   canQueue,
   disabled,
-  compact,
-  portrait,
+  busySendMode = "smart",
 }: {
   agentName?: string | undefined;
   composing: boolean;
   isBusy: boolean;
   canQueue: boolean;
   disabled: boolean;
-  compact: boolean;
-  portrait: boolean;
+  busySendMode?: BusySendMode;
 }): string {
   if (composing) return "";
   if (isBusy && canQueue && !disabled) {
-    return portrait
-      ? t("chat.composer.placeholder.busySmartPortrait")
-      : t("chat.composer.placeholder.busySmart");
+    return busySendMode === "queue"
+      ? t("chat.composer.placeholder.busyQueuePortrait")
+      : t("chat.composer.placeholder.busySmartPortrait");
   }
-  if (agentName)
-    return t("chat.composer.placeholder.agent", { name: agentName });
-  return compact
-    ? t("chat.composer.placeholder.default")
-    : t("chat.composer.placeholder.full");
+  if (agentName?.trim()) {
+    return t("chat.composer.placeholder.agent", { name: agentName.trim() });
+  }
+  return t("chat.composer.placeholder.default");
 }
 
 /**
@@ -422,9 +424,17 @@ export function unacceptedDropReason(
  */
 export const NO_AGENTS: readonly AgentOption[] = [];
 
-export const STOP_ICON = <IconPlayerStopFilled className="size-3" />;
+export const STOP_ICON = (
+  <IconPlayerStopFilled aria-hidden="true" className="size-[14px]" />
+);
 
-export const SEND_ICON = <IconArrowUp className="size-[18px]" stroke={2.25} />;
+export const SEND_ICON = (
+  <IconArrowUp
+    aria-hidden="true"
+    className="size-[18px]"
+    stroke="var(--icon-stroke)"
+  />
+);
 
 /**
  * GIVE BACK THE STAGED ROW A REMOVED CHIP STOOD FOR — THE ONLY CALLER THIS ENDPOINT HAS.
@@ -525,33 +535,6 @@ export function retrySavedDecision<
 }
 
 /** CB-104: shown at once when the stop request fails (network, non-2xx, 5xx); pressing it asks again. */
-export function StopFailedButton({
-  className,
-  onRetry,
-}: {
-  className?: string;
-  onRetry: () => void;
-}) {
-  const t = useT();
-  return (
-    <Button
-      aria-label={t("chat.composer.stopFailed")}
-      className={cn(
-        className,
-        "w-auto whitespace-nowrap px-3 text-xs font-medium",
-      )}
-      data-testid="composer-stop-failed"
-      onClick={onRetry}
-      onMouseDown={(event) => event.preventDefault()}
-      size="sm"
-      style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
-      type="button"
-    >
-      {t("chat.composer.stopFailed")}
-    </Button>
-  );
-}
-
 /** 「上传中 63%」 beside a Send that is grey because of it. Subscribes to progress on its own. */
 export function UploadingHint({
   progress,
