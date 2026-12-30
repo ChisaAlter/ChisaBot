@@ -38,7 +38,11 @@ if (!databaseUrl) {
  * Migrations are a single ordered conversation with the database, and a pool would let two
  * statements that must be ordered land on different connections.
  */
-const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+const client = postgres(databaseUrl, {
+  max: 1,
+  prepare: false,
+  onnotice: () => {},
+});
 
 try {
   const sql = client as unknown as UnsafeSqlRunner;

@@ -1,28 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createDatabase, preparedStatementsEnabled } from "../src/db/client";
+import { createDatabase } from "../src/db/client";
 
-const PG_URL = process.env.CHISABOT_TEST_PG_URL;
-const pgTest = test.skipIf(!PG_URL);
+function requirePgUrl(): string {
+  const url = process.env.CHISABOT_TEST_PG_URL;
+  if (!url) {
+    throw new Error(
+      "CHISABOT_TEST_PG_URL is required. Run `bun run test:server` (which auto-provisions a disposable Docker Postgres 16 container) or pass CHISABOT_TEST_PG_URL explicitly.",
+    );
+  }
+  return url;
+}
 
-describe("PostgreSQL prepared-statement cache gate", () => {
-  test("only enables the named cache on Bun 1.4.4 and newer", () => {
-    expect(preparedStatementsEnabled("1.3.14")).toBe(false);
-    expect(preparedStatementsEnabled("1.4.0")).toBe(false);
-    expect(preparedStatementsEnabled("1.4.3")).toBe(false);
-    expect(preparedStatementsEnabled("1.4.4")).toBe(true);
-    expect(preparedStatementsEnabled("1.4.4-canary.1")).toBe(true);
-    expect(preparedStatementsEnabled("1.4.10")).toBe(true);
-    expect(preparedStatementsEnabled("1.5.0")).toBe(true);
-    expect(preparedStatementsEnabled("2.0.0")).toBe(true);
-    expect(preparedStatementsEnabled("0.9.9")).toBe(false);
-  });
-
-  pgTest(
-    "a real PostgreSQL connection reuses named statements and survives ALTER TABLE / DEALLOCATE ALL / concurrent transactions",
+describe("PostgreSQL unnamed extended-query gate (prepare: false)", () => {
+  test(
+    "createDatabase uses no named prepared-statement cache and survives ALTER TABLE / DEALLOCATE ALL / concurrent transactions",
     async () => {
-      const url = PG_URL;
-      if (!url) throw new Error("CHISABOT_TEST_PG_URL is required");
+      const url = requirePgUrl();
       const db = createDatabase(url, { max: 1 });
       const sql = db.$client;
       try {
@@ -53,11 +47,7 @@ describe("PostgreSQL prepared-statement cache gate", () => {
         >(
           "SELECT name, statement FROM pg_prepared_statements WHERE statement LIKE '%hot_path_prepared_probe%'",
         );
-        if (preparedStatementsEnabled()) {
-          expect(prepared.length).toBeGreaterThan(0);
-        } else {
-          expect(prepared).toHaveLength(0);
-        }
+        expect(prepared).toHaveLength(0);
 
         await sql.unsafe(
           "ALTER TABLE hot_path_prepared_probe ADD COLUMN extra integer NOT NULL DEFAULT 7",

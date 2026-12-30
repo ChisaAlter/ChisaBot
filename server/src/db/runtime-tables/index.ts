@@ -44,6 +44,10 @@ import {
 import { ensureGroupMessageIndexes } from "./group-messages";
 import { ensureGroupTodosTable, GROUP_TODOS_SCHEMA_SQL } from "./group-todo";
 import {
+  JSONB_DOUBLE_ENCODING_WHITELIST,
+  repairDoubleEncodedJsonbColumns,
+} from "./jsonb-serialization-repair";
+import {
   ensureLocalAgentInstancesTables,
   ensureLocalAgentSettingsTable,
   ensureLocalAgentTasksTable,
@@ -150,6 +154,10 @@ export {
   ensureGroupTodosTable,
   GROUP_TODOS_SCHEMA_SQL,
 } from "./group-todo";
+export type {
+  JsonbRepairColumnStat,
+  JsonbRepairReport,
+} from "./jsonb-serialization-repair";
 export {
   ensureLocalAgentInstancesTables,
   ensureLocalAgentSettingsTable,
@@ -196,6 +204,7 @@ export {
   USAGE_EVENTS_SCHEMA_SQL,
 } from "./usage-events";
 export { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
+export { JSONB_DOUBLE_ENCODING_WHITELIST, repairDoubleEncodedJsonbColumns };
 
 export const RUNTIME_TABLES_SCHEMA_SQL = [
   DATA_FORMAT_SCHEMA_SQL,
@@ -251,4 +260,5 @@ export async function ensureAllRuntimeTables(
   await ensureThreadBranchesTables(client);
   await ensureUsageEventsTable(client);
   await ensureBusyHandoffTables(client);
+  await repairDoubleEncodedJsonbColumns(client);
 }
