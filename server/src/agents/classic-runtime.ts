@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AbstractAgent,
   type BaseEvent,
@@ -252,6 +253,24 @@ function configuredModel(
   throw new Error(`Unsupported builtin model provider: ${provider}`);
 }
 
+/**
+ * 内置内核平台 AG-UI `toolCallId`（同时作为 `context.toolCallId`、`call_key` 与前端 `item.id`/`callKey` 唯一同源字符串）：
+ * `tc_<sha256(threadId + NUL + runId + NUL + seq + NUL + rawId) 前 40 hex>`，固定 43 字符，纯 `^[a-zA-Z0-9_-]+$`，
+ * 远低于 Anthropic 64 字符上限与 provider 截断线；160-bit hash 跨线程/跨 run/跨调用碰撞概率可忽略，且同一输入确定性重算一致。
+ */
+export function buildBuiltinToolCallId(
+  threadId: string,
+  runId: string,
+  seq: number,
+  rawId: string,
+): string {
+  const hash = createHash("sha256")
+    .update(`${threadId}\0${runId}\0${seq}\0${rawId}`)
+    .digest("hex")
+    .slice(0, 40);
+  return `tc_${hash}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 const MAX_PARTIAL_EXCERPT_CHARS = 600;
 
 /** AI SDK executes granted tools; this adapter only translates the stream into the shared wire contract. */
@@ -393,7 +412,8 @@ export class ClassicRuntimeAgent
        * 与 DSH `toolId`（`${sessionId}:${turn}:${step}:${rawId}`）同一原则：模型提供商每轮/每步会重复
        * 原始 `call_0`，AG-UI 以 `toolCallId` 作为会话内工具调用身份——直接透传会让 `apply` 把新一轮
        * 调用折叠进旧工具行，跨步重用时还会发出无 `TOOL_CALL_START` 的 `TOOL_CALL_ARGS`。这里在
-       * AG-UI 边界统一映射为线程+run+序号命名的平台 `toolCallId`，并同步给工具执行上下文，
+       * AG-UI 边界统一映射为 `tc_<sha256(threadId,runId,seq,rawId)前40hex>` 平台 `toolCallId`（满足 Anthropic
+       * `^[a-zA-Z0-9_-]+$` 与 ≤64 长度），并同步给工具执行上下文，
        * 保证事件流、`continuation.toolCallId`、前端 `toolCall.id`/`callKey` 完全一致。
        */
       type CallState = {
@@ -431,7 +451,12 @@ export class ClassicRuntimeAgent
       const startCall = (rawId: string, name: string): CallState => {
         const existing = openCallForRaw(rawId);
         if (existing) return existing;
-        const mappedId = `${input.threadId}:${input.runId}:${++toolSeq}:${rawId.slice(-80)}`;
+        const mappedId = buildBuiltinToolCallId(
+          input.threadId,
+          input.runId,
+          ++toolSeq,
+          rawId,
+        );
         if (!stepToolParentId) stepToolParentId = crypto.randomUUID();
         const parentMessageId = textId ?? stepToolParentId;
         const state: CallState = {

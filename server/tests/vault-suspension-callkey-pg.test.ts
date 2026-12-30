@@ -757,6 +757,8 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
     const projT3 = await projectedVaultRows(sql, threadId);
     expect(projT3).toHaveLength(3);
     for (const r of allRows) {
+      expect(String(r.call_key)).toMatch(/^[a-zA-Z0-9_-]+$/);
+      expect(String(r.call_key).length).toBeLessThanOrEqual(64);
       await assertTripleAlignment({
         sql,
         baseUrl: builtinServer.baseUrl,
@@ -1446,7 +1448,16 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
               SELECT event->>'content' AS content, event->>'toolCallId' AS tool_call_id
               FROM chisabot_local_events
               WHERE thread_id=${threadId} AND event->>'type'='TOOL_CALL_RESULT'`
-          ).filter((r) => r.tool_call_id.endsWith(":call_1"));
+          ).filter((r) => {
+            try {
+              return (
+                (JSON.parse(r.content) as { deferred?: boolean }).deferred ===
+                true
+              );
+            } catch {
+              return false;
+            }
+          });
           expect(deferredEvents.length).toBe(1);
           const parsedDeferred = JSON.parse(
             deferredEvents[0]?.content ?? "{}",
@@ -1455,12 +1466,15 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
           expect(typeof parsedDeferred.message).toBe("string");
 
           const storedMsgs = await fetchThreadMessages(sql, threadId);
+          const deferredToolCallId = deferredEvents[0]?.tool_call_id;
           const assistantWithShell = storedMsgs.find(
             (m) =>
               m.role === "assistant" &&
               Array.isArray(m.toolCalls) &&
-              m.toolCalls.some((tc: { id?: string }) =>
-                String(tc.id ?? "").endsWith(":call_1"),
+              m.toolCalls.some(
+                (tc: { id?: string; function?: { name?: string } }) =>
+                  tc.id === deferredToolCallId &&
+                  tc.function?.name === "computer_run_command",
               ),
           );
           expect(assistantWithShell).toBeTruthy();
@@ -1498,10 +1512,13 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
               expect(toolResults.has(id)).toBe(true);
             }
             const deferredResults = [...toolResults.entries()].filter(
-              ([id, content]) =>
-                id.endsWith(":call_1") && content.includes('"deferred":true'),
+              ([, content]) => content.includes('"deferred":true'),
             );
             expect(deferredResults).toHaveLength(1);
+            const firstDeferred = deferredResults[0];
+            expect(firstDeferred && allCallIds.includes(firstDeferred[0])).toBe(
+              true,
+            );
           };
 
           // 分支 A：取消 -> 正常唤醒且绝不补跑 deferred shell

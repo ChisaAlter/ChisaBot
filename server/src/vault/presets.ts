@@ -62,7 +62,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 /**
  * 凭据请求 `call_key` 口径 = 平台 AG-UI `toolCallId` 本身：
- * 内置内核在 `classic-runtime.ts` 已命名空间化为 `threadId:runId:seq:rawId`，DSH 为 `<session>:turn:step:rawId`，
+ * 内置内核在 `classic-runtime.ts` 统一生成为 `tc_<sha256前40hex>`（43 字符纯 `[a-zA-Z0-9_]`），DSH 为 `<session>:turn:step:rawId`，
  * 在会话消息历史内唯一，因此前端 `toVisibleChatItems` 的行键 `rowId`（即 `useRenderTool` 的 `callKey`）与 `call_key` 恒等。
  */
 export type StoredRequestShape = {
