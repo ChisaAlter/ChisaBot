@@ -26,6 +26,8 @@ import { unfinishedTurnReason } from "@/lib/conversations/stopped-turn";
 import { setLocale } from "@/lib/i18n";
 import { readToolName } from "@/lib/plugins/tool-name";
 import {
+  BASE,
+  describeToolAction,
   formatCommandGroupLabel,
   getToolActionLabel,
   groupActivityItems,
@@ -874,5 +876,92 @@ describe("内部路径前缀外露根修（单一 isInternalPathLabel 过滤函�
       }),
     } as never);
     expect(normalNav.stepText).toBe("已打开 工作区页面");
+  });
+});
+
+describe("BASE 全表英文显式短语自检（零词法猜测）", () => {
+  test("BASE 恰含 98 键且每行四段英文显式短语非空、无错词、入口逐字一致", () => {
+    const entries = Object.entries(BASE);
+    expect(entries).toHaveLength(98);
+    const forbidden = [
+      "Taked",
+      "Controled",
+      "Submited",
+      "Seted",
+      "Loging",
+      "Loged",
+    ];
+    for (const [key, row] of entries) {
+      const r = row ?? ["", "", "", ""];
+      const [zh, enShort, enRun, enDone] = r;
+      expect(zh.length).toBeGreaterThan(0);
+      for (const text of [enShort, enRun, enDone]) {
+        expect(text.length).toBeGreaterThan(0);
+        expect(CJK.test(text)).toBe(false);
+        expect(text.includes("_")).toBe(false);
+        for (const bad of forbidden) expect(text.includes(bad)).toBe(false);
+      }
+      expect(enRun).not.toBe(enDone);
+      expect(getToolActionLabel(key, { state: "done", locale: "en" })).toBe(
+        enShort,
+      );
+      expect(getToolActionLabel(key, { state: "running", locale: "en" })).toBe(
+        enRun,
+      );
+      const dRun = describeToolAction(key, { state: "running", locale: "en" });
+      const dDone = describeToolAction(key, { state: "done", locale: "en" });
+      for (const v of [dRun, dDone]) {
+        if (key !== "worker_plan") {
+          expect(v).not.toBeNull();
+          expect(v ?? "").not.toContain("_");
+          expect(CJK.test(v ?? "")).toBe(false);
+          for (const bad of forbidden)
+            expect((v ?? "").includes(bad)).toBe(false);
+        }
+      }
+    }
+    for (const k of [
+      "memory_save",
+      "memory_log",
+      "memory_update",
+      "memory_forget",
+      "memory_forget_undo",
+    ])
+      expect(Object.hasOwn(BASE, k)).toBe(true);
+  });
+
+  test("点名 6 处修正工具与 5 个记忆工具精确字面量（含 workStepLines 链路）", () => {
+    setLocale("en");
+    const exact: Array<[string, string, string]> = [
+      ["computer_screenshot", "Taking screenshot", "Took screenshot"],
+      [
+        "control_workflow_run",
+        "Controlling workflow run",
+        "Controlled workflow run",
+      ],
+      ["submit_application", "Submitting application", "Submitted application"],
+      ["notify_webhook_connect", "Setting up webhook", "Set up webhook"],
+      ["report_refusal", "Logging refusal", "Logged refusal"],
+      ["memory_save", "Saving to memory", "Saved to memory"],
+      ["memory_log", "Logging to memory", "Logged to memory"],
+      ["memory_update", "Updating memory", "Updated memory"],
+      ["memory_forget", "Deleting a memory", "Deleted a memory"],
+      [
+        "memory_forget_undo",
+        "Restoring a forgotten memory",
+        "Restored a forgotten memory",
+      ],
+    ];
+    for (const [name, run, done] of exact) {
+      expect(describeToolAction(name, { state: "running", locale: "en" })).toBe(
+        run,
+      );
+      expect(describeToolAction(name, { state: "done", locale: "en" })).toBe(
+        done,
+      );
+      expect(
+        workStepLines([{ name, arguments: "{}", done: true }], false),
+      ).toEqual([done]);
+    }
   });
 });
