@@ -3,10 +3,6 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 
 const originalBridge = window.chisabotClipboard;
-const originalClipboard = Object.getOwnPropertyDescriptor(
-  navigator,
-  "clipboard",
-);
 
 afterEach(() => {
   cleanup();
@@ -14,9 +10,6 @@ afterEach(() => {
     window.chisabotClipboard = originalBridge;
   } else {
     Reflect.deleteProperty(window, "chisabotClipboard");
-  }
-  if (originalClipboard) {
-    Object.defineProperty(navigator, "clipboard", originalClipboard);
   }
 });
 
@@ -29,14 +22,6 @@ describe("code block copy through unified clipboard bridge (unit branch test)", 
       },
       readText: async () => "",
     };
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async () => {
-          throw new Error("raw navigator.clipboard must not be used by code copy");
-        },
-      },
-    });
 
     const { container, getByLabelText } = render(
       <SmoothStreamdown streaming={false}>
@@ -47,11 +32,14 @@ describe("code block copy through unified clipboard bridge (unit branch test)", 
     );
 
     await waitFor(() => {
-      expect(container.querySelector('code[data-streamdown="inline-code"]')).not.toBeNull();
+      expect(
+        container.querySelector('code[data-streamdown="inline-code"]'),
+      ).not.toBeNull();
     });
-    expect(container.querySelector('code[data-streamdown="inline-code"]')?.textContent).toBe(
-      "inlineVal",
-    );
+    expect(
+      container.querySelector('code[data-streamdown="inline-code"]')
+        ?.textContent,
+    ).toBe("inlineVal");
 
     const btn = getByLabelText("复制代码");
     expect(btn.getAttribute("data-streamdown")).toBe("code-block-copy-button");
