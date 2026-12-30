@@ -27,7 +27,9 @@ export function classifyModelFailure(input: unknown): ModelFailureKind | null {
 
   if (
     status === 401 ||
-    /\b401\b/.test(lower) ||
+    /(?:^|[\s:(=])401(?:$|[\s),;]|\s+(?:unauthorized|invalid|authentication))/.test(
+      lower,
+    ) ||
     /invalid[_ ]api[_ ]key|incorrect[_ ]api[_ ]key|invalid_api_key|authentication[_ ]error|invalid bearer|unauthorized|token is invalid|key revoked|密钥无效|api key 无效|鉴权失败/.test(
       lower,
     )

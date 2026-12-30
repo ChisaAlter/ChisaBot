@@ -9,7 +9,6 @@ import {
 import type { AppVariables } from "../src/auth/guards";
 import { HeadlessToolSuspension } from "../src/computer/headless-tools";
 import { createDatabase, type Database } from "../src/db/client";
-import { computeToolCallKey } from "../src/vault/presets";
 import { createVault, type Vault } from "../src/vault/service";
 import {
   type IsolatedPg,
@@ -55,7 +54,6 @@ async function createPendingToolRow(
     threadId?: string;
     runId?: string;
     toolCallId?: string;
-    priorSameIdCount?: number;
   } = {},
 ) {
   const threadId = options.threadId ?? `thread-${randomUUID().slice(0, 8)}`;
@@ -63,22 +61,7 @@ async function createPendingToolRow(
   const toolCallId =
     options.toolCallId ?? `call_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
   await ensureThread(threadId, owner, "bot-vault-pg");
-  const priorCount = options.priorSameIdCount ?? 0;
   const messages: ApprovalContinuation["messages"] = [];
-  for (let i = 0; i < priorCount; i++) {
-    messages.push({
-      id: `m-prior-${i}-${randomUUID().slice(0, 6)}`,
-      role: "assistant",
-      content: "",
-      toolCalls: [
-        {
-          id: toolCallId,
-          type: "function",
-          function: { name: "vault_request_secret", arguments: "{}" },
-        },
-      ],
-    } as ApprovalContinuation["messages"][number]);
-  }
   messages.push({
     id: `m-cur-${randomUUID().slice(0, 8)}`,
     role: "assistant",
@@ -128,10 +111,9 @@ async function createPendingToolRow(
     throw new Error(`Expected HeadlessToolSuspension, got return: ${returned}`);
   }
   const requestId = String(suspension.waiting.requestId);
-  const expectedCallKey = computeToolCallKey(messages, toolCallId, input);
   return {
     requestId,
-    callKey: expectedCallKey,
+    callKey: toolCallId,
     threadId,
     runId,
     toolCallId,
@@ -277,11 +259,11 @@ describe("vault PG16 migration, ensure idempotency and request view contract", (
         label: "错标签",
         domains: ["bad.example"],
       },
-      { priorSameIdCount: 1, toolCallId: rawId },
+      { toolCallId: rawId },
     );
     expect(p.suspension.waiting.kind).toBe("vault_request");
     expect(p.suspension.waiting.businessTitle).toBe("配置 ima 知识库访问");
-    expect(p.callKey).toBe(`${rawId}#2`);
+    expect(p.callKey).toBe(rawId);
     expect(p.requestId).toMatch(/^vr_[0-9a-f]{20}$/);
 
     const lookup = await fetch(
@@ -344,6 +326,58 @@ describe("vault PG16 migration, ensure idempotency and request view contract", (
     };
     expect(missingBody.error).toBe("请求尚未创建或不存在");
     expect(missingBody.code).toBe("request_not_found");
+  });
+
+  test("跨两个不同 owner 持有完全相同的 call_key='call_0'：唯一约束允许共存且 lookup 只回各自 actor 的行", async () => {
+    const ownerA = "owner-dup-ck-a";
+    const ownerB = "owner-dup-ck-b";
+    const pa = await createPendingToolRow(
+      ownerA,
+      { service: "ima" },
+      { toolCallId: "call_0" },
+    );
+    const pb = await createPendingToolRow(
+      ownerB,
+      { service: "ima" },
+      { toolCallId: "call_0" },
+    );
+    expect(pa.callKey).toBe("call_0");
+    expect(pb.callKey).toBe("call_0");
+    expect(pa.requestId).not.toBe(pb.requestId);
+    expect(pa.threadId).not.toBe(pb.threadId);
+
+    const la = await fetch(
+      `${baseUrl}/api/vault/requests/lookup?callKey=${encodeURIComponent("call_0")}`,
+      { headers: { "x-test-user-id": ownerA } },
+    );
+    const lb = await fetch(
+      `${baseUrl}/api/vault/requests/lookup?callKey=${encodeURIComponent("call_0")}`,
+      { headers: { "x-test-user-id": ownerB } },
+    );
+    expect(la.status).toBe(200);
+    expect(lb.status).toBe(200);
+    expect(((await la.json()) as { request: { id: string } }).request.id).toBe(
+      pa.requestId,
+    );
+    expect(((await lb.json()) as { request: { id: string } }).request.id).toBe(
+      pb.requestId,
+    );
+
+    // 同一 run 内同一 call_key 的重复 pending 调用幂等复用自身 pending 行；不同 run（不同工具调用）则新建独立 pending。
+    const paRetry = await createPendingToolRow(
+      ownerA,
+      { service: "ima" },
+      { threadId: pa.threadId, runId: pa.runId, toolCallId: "call_0" },
+    );
+    expect(paRetry.requestId).toBe(pa.requestId);
+
+    const pc = await createPendingToolRow(
+      "owner-dup-ck-c",
+      { service: "ima" },
+      { toolCallId: "call_0" },
+    );
+    expect(pc.requestId).not.toBe(pa.requestId);
+    expect(pc.callKey).toBe("call_0");
   });
 
   test("generic 单字段走同一模板逻辑与字段元数据", async () => {
@@ -569,7 +603,10 @@ describe("真实 HTTP 并发竞态与幂等状态机", () => {
     expect(winnerIdx).toBeGreaterThanOrEqual(0);
     // 找到实际赢家的 HTTP 结果与值一致
     const winnerSub = results.indexOf(winnerFirst);
-    expect(Boolean(revealedKey) && values[winnerSub]?.values.ima_api_key === revealedKey?.value).toBe(true);
+    expect(
+      Boolean(revealedKey) &&
+        values[winnerSub]?.values.ima_api_key === revealedKey?.value,
+    ).toBe(true);
     expect(winnerSub).toBe(winnerIdx);
     expect(await countWorkItems(p.requestId)).toBe(1);
   });

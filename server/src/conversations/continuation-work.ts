@@ -1,4 +1,5 @@
 import type { ContinuationView } from "../../../shared/confirmations";
+import { withDeferredSiblingResults } from "../agents/history-sanitize";
 import { parseApprovalContinuation } from "../approvals/types";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
@@ -73,7 +74,14 @@ export async function resumePersistedContinuation(
     typeof row.continuation === "string"
       ? JSON.parse(row.continuation)
       : row.continuation;
-  const snapshot = parseApprovalContinuation(rawContinuation);
+  const parsedSnapshot = parseApprovalContinuation(rawContinuation);
+  const snapshot = {
+    ...parsedSnapshot,
+    messages: withDeferredSiblingResults(
+      parsedSnapshot.messages,
+      parsedSnapshot.toolCallId,
+    ),
+  };
   const refusal = await createDshRunJournal(database).continuationRefusal(
     snapshot.threadId,
     snapshot.runId,

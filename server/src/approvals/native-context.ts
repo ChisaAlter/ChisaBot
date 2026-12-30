@@ -16,6 +16,7 @@ import {
 
 export { CHISABOT_WAITING_METADATA };
 
+import { deferredToolResultContent } from "../agents/history-sanitize";
 import type { AuditInitiator } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import {
@@ -29,11 +30,19 @@ type NativeRun = {
   messages: Message[];
   state: unknown;
   waiting?: HeadlessToolSuspension;
+  suspensionAbort: AbortController;
+  batchToolCalls: Map<string, { parentId: string; name: string }>;
+  resultedToolCallIds: Set<string>;
+  deferredEmittedIds: Set<string>;
+  nonWriteBatch: Map<string, Promise<void>>;
   waitForCall(id: string): Promise<void>;
   suspend(error: HeadlessToolSuspension): void;
 };
 const nativeRuns = new AsyncLocalStorage<NativeRun>();
 
+export function currentNativeSuspensionSignal(): AbortSignal | undefined {
+  return nativeRuns.getStore()?.suspensionAbort.signal;
+}
 
 export async function executeNativeApprovalTool<T>(
   name: string,
@@ -41,12 +50,23 @@ export async function executeNativeApprovalTool<T>(
   toolCallId: string | undefined,
   initiator: AuditInitiator | undefined,
   execute: () => Promise<T>,
+  options?: { effect?: "read" | "write" },
 ): Promise<T> {
   const run = nativeRuns.getStore();
   if (!run || !toolCallId) return execute();
   if (run.waiting) throw run.waiting;
   await run.waitForCall(toolCallId);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   if (run.waiting) throw run.waiting;
+  const effect = options?.effect ?? "write";
+  if (effect === "write") {
+    // 同批非副作用/人机交互工具先跑完并确认未挂起后再放行副作用工具（双顺序均防兄弟 shell 抢跑）。
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (run.waiting) return deferredToolResultContent() as T;
+    const nonWrites = [...run.nonWriteBatch.values()];
+    if (nonWrites.length > 0) await Promise.all(nonWrites);
+    if (run.waiting) return deferredToolResultContent() as T;
+  }
   const callMessage = run.messages.find(
     (message) =>
       message.role === "assistant" &&
@@ -85,11 +105,24 @@ export async function executeNativeApprovalTool<T>(
         }
       : {}),
   };
+  const tracked = Promise.resolve().then(() =>
+    withApprovalContext(continuation, execute),
+  );
+  if (effect !== "write") {
+    run.nonWriteBatch.set(
+      toolCallId,
+      tracked.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+  }
   try {
-    return await withApprovalContext(continuation, execute);
+    return await tracked;
   } catch (error) {
-    if (error instanceof HeadlessToolSuspension) {
+    if (error instanceof HeadlessToolSuspension && !run.waiting) {
       run.waiting = error;
+      run.suspensionAbort.abort();
       run.suspend(error);
     }
     throw error;
@@ -111,6 +144,7 @@ class NativeApprovalMiddleware extends Middleware {
   run(input: RunAgentInput, next: AbstractAgent) {
     return new Observable<BaseEvent>((subscriber) => {
       let subscription: Subscription | undefined;
+      let suspended = false;
       const captured = new Set<string>();
       const awaiting = new Map<
         string,
@@ -124,6 +158,11 @@ class NativeApprovalMiddleware extends Middleware {
         input,
         messages: input.messages,
         state: input.state,
+        suspensionAbort: new AbortController(),
+        batchToolCalls: new Map(),
+        resultedToolCallIds: new Set(),
+        deferredEmittedIds: new Set(),
+        nonWriteBatch: new Map(),
         waitForCall(id) {
           if (captured.has(id)) return Promise.resolve();
           return new Promise<void>((resolve, reject) => {
@@ -139,6 +178,42 @@ class NativeApprovalMiddleware extends Middleware {
           });
         },
         suspend(error) {
+          if (suspended || subscriber.closed) return;
+          suspended = true;
+          const continuationRecord =
+            error.waiting.continuation &&
+            typeof error.waiting.continuation === "object"
+              ? (error.waiting.continuation as Record<string, unknown>)
+              : undefined;
+          const continuationToolCallId =
+            typeof continuationRecord?.toolCallId === "string"
+              ? continuationRecord.toolCallId
+              : undefined;
+          const suspendingParentId = continuationToolCallId
+            ? run.batchToolCalls.get(continuationToolCallId)?.parentId
+            : undefined;
+          for (const [siblingId, info] of run.batchToolCalls) {
+            if (siblingId === continuationToolCallId) continue;
+            if (
+              suspendingParentId !== undefined &&
+              info.parentId !== suspendingParentId
+            )
+              continue;
+            if (
+              run.resultedToolCallIds.has(siblingId) ||
+              run.deferredEmittedIds.has(siblingId)
+            )
+              continue;
+            run.deferredEmittedIds.add(siblingId);
+            run.resultedToolCallIds.add(siblingId);
+            subscriber.next({
+              type: EventType.TOOL_CALL_RESULT,
+              messageId: `deferred-tool:${siblingId}`,
+              toolCallId: siblingId,
+              role: "tool",
+              content: deferredToolResultContent(error.message),
+            } as BaseEvent);
+          }
           subscriber.next({
             type: EventType.CUSTOM,
             name: "chisabot.headless.waiting",
@@ -152,13 +227,9 @@ class NativeApprovalMiddleware extends Middleware {
               type: "interrupt",
               interrupts: [
                 {
-                  id: String(
-                    error.waiting.continuation &&
-                      typeof error.waiting.continuation === "object" &&
-                      "toolCallId" in error.waiting.continuation
-                      ? error.waiting.continuation.toolCallId
-                      : (error.waiting.requestId ?? "approval"),
-                  ),
+                  id:
+                    continuationToolCallId ??
+                    String(error.waiting.requestId ?? "approval"),
                   reason: "human_input",
                   message: error.message,
                   // Also on the interrupt: a run relayed through Intelligence arrives without the
@@ -182,6 +253,26 @@ class NativeApprovalMiddleware extends Middleware {
           next({ event, messages, state }) {
             run.messages = messages;
             run.state = state;
+            if (
+              event.type === EventType.TOOL_CALL_START &&
+              typeof event.toolCallId === "string"
+            ) {
+              run.batchToolCalls.set(event.toolCallId, {
+                parentId:
+                  typeof event.parentMessageId === "string"
+                    ? event.parentMessageId
+                    : "",
+                name:
+                  typeof event.toolCallName === "string"
+                    ? event.toolCallName
+                    : "",
+              });
+            } else if (
+              event.type === EventType.TOOL_CALL_RESULT &&
+              typeof event.toolCallId === "string"
+            ) {
+              run.resultedToolCallIds.add(event.toolCallId);
+            }
             if (!run.waiting) subscriber.next(event);
             if (
               event.type === EventType.TOOL_CALL_END &&

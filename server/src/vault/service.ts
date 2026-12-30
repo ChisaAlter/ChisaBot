@@ -43,7 +43,6 @@ import { markUntrusted } from "../untrusted-content";
 import { assertPublicUrl } from "../web/tools";
 import {
   buildRequestPreset,
-  computeToolCallKey,
   IMA_BUSINESS_TITLE,
   IMA_SERVICE,
   parseFieldsMeta,
@@ -1083,18 +1082,15 @@ export function createVault(
           const continuation = currentApprovalContext();
           const toolCallId = continuation?.toolCallId ?? undefined;
           const id = `vr_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
-          const callKey = toolCallId
-            ? computeToolCallKey(
-                continuation?.messages ?? [],
-                toolCallId,
-                continuation?.args,
-              )
-            : id;
+          // call_key 即平台 AG-UI toolCallId，与前端工具行 callKey（rowId）同源且同会话唯一。
+          const callKey = toolCallId || id;
+          const threadId = continuation?.threadId ?? null;
+          const runId = continuation?.runId ?? null;
           const inserted = await sql.unsafe<RequestRow[]>(
             `INSERT INTO chisabot_vault_requests
               (id, owner_user_id, agent_id, name, label, purpose, domains, status, service, fields, call_key, thread_id, run_id, continuation)
              VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,'pending',$8,$9::text::jsonb,$10,$11,$12,$13::text::jsonb)
-             ON CONFLICT (call_key) WHERE call_key IS NOT NULL DO NOTHING RETURNING *`,
+             ON CONFLICT (owner_user_id, call_key) WHERE call_key IS NOT NULL DO NOTHING RETURNING *`,
             [
               id,
               owner,
@@ -1106,32 +1102,32 @@ export function createVault(
               preset.service,
               JSON.stringify(preset.fields),
               callKey,
-              continuation?.threadId ?? null,
-              continuation?.runId ?? null,
+              threadId,
+              runId,
               continuation ? JSON.stringify(continuation) : null,
             ],
           );
           let row = inserted[0];
-          if (!row && callKey) {
-            row = (
+          if (!row) {
+            const existing = (
               await sql.unsafe<RequestRow[]>(
                 "SELECT * FROM chisabot_vault_requests WHERE owner_user_id=$1 AND call_key=$2",
                 [owner, callKey],
               )
             )[0];
-          }
-          if (!row || row.owner_user_id !== owner) {
-            return `${REFUSAL_MARKER} 凭据请求行未能唯一落库，请稍后用 vault_request_secret 重试一次。`;
-          }
-          if (
-            row.thread_id !== null &&
-            continuation?.threadId !== undefined &&
-            row.thread_id !== continuation.threadId
-          ) {
-            return `${REFUSAL_MARKER} 模型生成了重复的工具行标识（${callKey}）对应到其它会话的凭据请求，请换一个 name 后重新调用 vault_request_secret。`;
-          }
-          if (row.status !== "pending") {
-            return `⟦vault:${row.id}⟧ 这次凭据请求已经处于终态（${row.status}），不会重复创建或保存。请根据原任务上下文继续或向用户说明。`;
+            const sameCall =
+              existing &&
+              existing.owner_user_id === owner &&
+              existing.thread_id === threadId &&
+              existing.run_id === runId;
+            if (!existing || !sameCall) {
+              return `${REFUSAL_MARKER} 凭据请求标识归属冲突，请重新调用 vault_request_secret 发起新请求。`;
+            }
+            if (existing.status !== "pending") {
+              // 仅同一 run 内同一 toolCallId 的完全重复执行才会到此；不同调用绝不进入此分支。
+              return `⟦vault:${existing.id}⟧ 这次凭据请求已经处于终态（${existing.status}），不会重复创建或保存。请根据原任务上下文继续或向用户说明。`;
+            }
+            row = existing;
           }
           throw new HeadlessToolSuspension("等待你填写凭据。", {
             kind: "vault_request",
@@ -1142,6 +1138,7 @@ export function createVault(
             continuation,
           });
         },
+        "read",
       ),
       tool(
         "api_request",

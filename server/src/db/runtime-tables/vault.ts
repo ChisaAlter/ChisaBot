@@ -34,7 +34,8 @@ ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS run_id text;
 ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS continuation jsonb;
 ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS receipt jsonb;
 ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS submission_id text;
-CREATE UNIQUE INDEX IF NOT EXISTS chisabot_vault_requests_call_key_uidx ON chisabot_vault_requests (call_key) WHERE call_key IS NOT NULL;
+DROP INDEX IF EXISTS chisabot_vault_requests_call_key_uidx;
+CREATE UNIQUE INDEX IF NOT EXISTS chisabot_vault_requests_call_key_owner_uidx ON chisabot_vault_requests (owner_user_id, call_key) WHERE call_key IS NOT NULL;
 `;
 
 export async function ensureVaultTables(

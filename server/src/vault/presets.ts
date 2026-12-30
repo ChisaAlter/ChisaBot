@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type { VaultRequestViewV2 } from "../../../shared/vault";
 
 export type VaultFieldMeta = { name: string; label: string };
@@ -62,49 +61,10 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * 还原前端 `toVisibleChatItems`（chat-messages.ts）给工具行分配的 `callKey`：
- * 整条消息历史内同一个 `call.id` 第 1 次出现行键为 `id`，第 N 次（N≥2）为 `id#N`。
- * 当前正在执行的工具调用是 `continuation.messages` 中最后一条带该 `toolCallId` 的调用。
+ * 凭据请求 `call_key` 口径 = 平台 AG-UI `toolCallId` 本身：
+ * 内置内核在 `classic-runtime.ts` 已命名空间化为 `threadId:runId:seq:rawId`，DSH 为 `<session>:turn:step:rawId`，
+ * 在会话消息历史内唯一，因此前端 `toVisibleChatItems` 的行键 `rowId`（即 `useRenderTool` 的 `callKey`）与 `call_key` 恒等。
  */
-export function computeToolCallKey(
-  messages: readonly {
-    role: string;
-    toolCalls?: readonly {
-      id: string;
-      function?: { arguments?: string };
-    }[];
-  }[],
-  toolCallId: string,
-  args?: unknown,
-): string {
-  const counts = new Map<string, number>();
-  let lastPositionalKey: string | null = null;
-  let matchedByArgsKey: string | null = null;
-  for (const message of messages) {
-    if (message.role !== "assistant" || !Array.isArray(message.toolCalls)) {
-      continue;
-    }
-    for (const call of message.toolCalls) {
-      const id = String(call.id ?? "");
-      const seen = (counts.get(id) ?? 0) + 1;
-      counts.set(id, seen);
-      if (id !== toolCallId) continue;
-      const rowKey = seen === 1 ? id : `${id}#${seen}`;
-      lastPositionalKey = rowKey;
-      if (args !== undefined && call.function?.arguments) {
-        try {
-          if (isDeepStrictEqual(JSON.parse(call.function.arguments), args)) {
-            matchedByArgsKey = rowKey;
-          }
-        } catch {
-          // Ignore malformed historical JSON and rely on positional identity.
-        }
-      }
-    }
-  }
-  return matchedByArgsKey ?? lastPositionalKey ?? toolCallId;
-}
-
 export type StoredRequestShape = {
   id: string;
   name: string;

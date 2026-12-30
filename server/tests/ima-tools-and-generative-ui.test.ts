@@ -1081,6 +1081,11 @@ describe("服务端生成式 UI 预设视图模板与 render_ui 严格安全校�
     expect(classifyModelFailure("Error: 401 Invalid API key provided")).toBe(
       "model_auth",
     );
+    expect(classifyModelFailure("《小说》第401章 认证风波")).toBeNull();
+    expect(
+      classifyModelFailure({ status: 400, message: "第401章：401" }),
+    ).toBeNull();
+    expect(classifyModelFailure("HTTP 401 Unauthorized")).toBe("model_auth");
     expect(
       classifyModelFailure("authentication_error: invalid x-api-key"),
     ).toBe("model_auth");
