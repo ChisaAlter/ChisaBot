@@ -311,6 +311,61 @@ afterAll(async () => {
 });
 
 describe("Stopped & ChatTranscript error bubble layout and interactions", () => {
+  test("安静错误行使用单一子节点与纯 Tailwind 顶对齐图标容器（隔离卡片 gap 与行 baseline 对齐）", async () => {
+    const adminClient = createTestClient();
+    adminClient.setQueryData(mods.authKeys.currentUser(), {
+      id: "admin-align",
+      role: "admin",
+    });
+    const { view } = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        reason: "402 Payment Required: quota exhausted",
+      }),
+      adminClient,
+    );
+    const card = view.getByTestId("transcript-stopped");
+    expect(card.children.length).toBe(1);
+    const body = card.firstElementChild as HTMLElement;
+    expect(body.classList.contains("chat-error-body")).toBe(true);
+    expect(card.querySelector(".chat-error-icon")).toBeNull();
+
+    const title = card.querySelector<HTMLElement>(".chat-error-title");
+    expect(title?.textContent).toBe("模型额度不足");
+    const svg = card.querySelector("svg") as SVGElement;
+    expect(svg.getAttribute("class")?.includes("size-3.5")).toBe(true);
+    const iconWrap = svg.parentElement as HTMLElement;
+    for (const cls of [
+      "h-5",
+      "w-3.5",
+      "-ml-1",
+      "items-center",
+      "justify-center",
+    ])
+      expect(iconWrap.classList.contains(cls)).toBe(true);
+
+    const textRow = iconWrap.parentElement as HTMLElement;
+    for (const cls of ["flex", "min-w-0", "items-start"])
+      expect(textRow.classList.contains(cls)).toBe(true);
+    const copy = card.querySelector<HTMLElement>(
+      ".chat-error-copy",
+    ) as HTMLElement;
+    expect(iconWrap.nextElementSibling).toBe(copy);
+    const line = card.querySelector<HTMLElement>(
+      ".chat-error-line",
+    ) as HTMLElement;
+    expect(line.contains(textRow)).toBe(true);
+    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+    expect(actions?.parentElement).toBe(line);
+    expect(
+      view
+        .getByTestId("transcript-settings-link")
+        .textContent?.includes("模型设置"),
+    ).toBe(true);
+    expect(
+      view.getByRole("button", { name: "详情" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
   test("HTTP 400 invalid_request renders a quiet inline row with one text action and folded detail", async () => {
     let retried = 0;
     let withdrawn = 0;
@@ -410,8 +465,9 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
 
     const card403 = view403.view.getByTestId("transcript-stopped");
     const line403 = card403.querySelector<HTMLElement>(".chat-error-line");
-    const actions403 =
-      card403.querySelector<HTMLElement>(".chat-error-actions");
+    const actions403 = card403.querySelector<HTMLElement>(
+      ".chat-error-actions",
+    );
     expect(actions403?.parentElement).toBe(line403);
 
     const settings403 = view403.view.getByTestId("transcript-settings-link");
@@ -444,12 +500,13 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     );
     const card402 = view402.view.getByTestId("transcript-stopped");
     const line402 = card402.querySelector<HTMLElement>(".chat-error-line");
-    const actions402 =
-      card402.querySelector<HTMLElement>(".chat-error-actions");
-    expect(actions402?.parentElement).toBe(line402);
-    expect(view402.view.getByTestId("transcript-settings-link").textContent).toContain(
-      "模型设置",
+    const actions402 = card402.querySelector<HTMLElement>(
+      ".chat-error-actions",
     );
+    expect(actions402?.parentElement).toBe(line402);
+    expect(
+      view402.view.getByTestId("transcript-settings-link").textContent,
+    ).toContain("模型设置");
     expect(view402.view.queryByTestId("transcript-switch-model")).toBeNull();
     expect(view402.view.queryByTestId("transcript-withdraw")).toBeNull();
     expect(view402.view.queryByRole("button", { name: "重试" })).toBeNull();
@@ -702,7 +759,9 @@ describe("BotCoreReadinessAlert layout and interactive recovery", () => {
     const authRequests: string[] = [];
     fetchHandler = (url, init) => {
       if (
-        url.includes("/api/local-agents/environments/env-local-1/default-workspace") &&
+        url.includes(
+          "/api/local-agents/environments/env-local-1/default-workspace",
+        ) &&
         init?.method === "POST"
       ) {
         authRequests.push(url);
@@ -800,9 +859,9 @@ describe("BotCoreReadinessAlert layout and interactive recovery", () => {
     );
 
     expect(view.queryByTestId("bot-core-authorize-workspace")).toBeNull();
-    expect(view.getByTestId("bot-core-workspace-readonly").textContent).toContain(
-      "仅管理员可授权工作区目录",
-    );
+    expect(
+      view.getByTestId("bot-core-workspace-readonly").textContent,
+    ).toContain("仅管理员可授权工作区目录");
     const providerLink = view.getByRole("button", { name: "前往提供方修复 →" });
     expect(providerLink.getAttribute("href")).toBe("/settings/agent-providers");
   });
@@ -835,7 +894,8 @@ describe("InlineRecoveryBanner, ErrorCard, and CrashRecoveryCard", () => {
     expect(dangerBanner.dataset.surface).toBe("inset");
     expect(dangerBanner.className).toContain("flex-wrap");
     const dangerTextCol = dangerBanner.firstElementChild as HTMLElement | null;
-    const dangerActionsCol = dangerBanner.lastElementChild as HTMLElement | null;
+    const dangerActionsCol =
+      dangerBanner.lastElementChild as HTMLElement | null;
     expect(dangerTextCol?.className).toContain("flex-[1_1_13rem]");
     expect(dangerActionsCol?.className).toContain("flex-wrap");
     expect(dangerActionsCol?.className).toContain("ml-auto");
@@ -1125,7 +1185,10 @@ describe("Narrow portrait layout fixes across WorkspaceSetupBanner, ConfirmRow, 
   test("ConfirmRow uses non-zero flex basis, wrapping actions, and sends approve/deny decisions", async () => {
     const decisions: Array<{ url: string; decision: string }> = [];
     fetchHandler = (url, init) => {
-      if (url.includes("/api/confirmations/requests/") && init?.method === "POST") {
+      if (
+        url.includes("/api/confirmations/requests/") &&
+        init?.method === "POST"
+      ) {
         const parsed =
           typeof init.body === "string"
             ? (JSON.parse(init.body) as { decision?: string })
@@ -1180,8 +1243,12 @@ describe("Narrow portrait layout fixes across WorkspaceSetupBanner, ConfirmRow, 
     );
 
     const row = view.getByTestId("confirm-recent");
-    const content = row.querySelector<HTMLElement>('[data-slot="item-content"]');
-    const actions = row.querySelector<HTMLElement>('[data-slot="item-actions"]');
+    const content = row.querySelector<HTMLElement>(
+      '[data-slot="item-content"]',
+    );
+    const actions = row.querySelector<HTMLElement>(
+      '[data-slot="item-actions"]',
+    );
     expect(content?.className).toContain("flex-[1_1_11rem]");
     expect(actions?.className).toContain("flex-wrap");
     expect(row.textContent).toContain("在本地终端执行构建脚本");
@@ -1236,8 +1303,12 @@ describe("Narrow portrait layout fixes across WorkspaceSetupBanner, ConfirmRow, 
     );
 
     const row = view.getByTestId("settings-row-control");
-    const content = row.querySelector<HTMLElement>('[data-slot="item-content"]');
-    const actions = row.querySelector<HTMLElement>('[data-slot="item-actions"]');
+    const content = row.querySelector<HTMLElement>(
+      '[data-slot="item-content"]',
+    );
+    const actions = row.querySelector<HTMLElement>(
+      '[data-slot="item-actions"]',
+    );
     expect(content?.className).toContain("flex-[1_1_13rem]");
     expect(actions?.className).toContain("flex-wrap");
     expect(actions?.className).toContain("max-w-full");

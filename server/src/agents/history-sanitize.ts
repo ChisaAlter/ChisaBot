@@ -178,3 +178,70 @@ export function sanitizeSeededHistory(
     return surviving.has(toolCallId) && answerAt.get(toolCallId) === index;
   });
 }
+
+/** 挂起时被暂缓派发的兄弟工具返回给模型的结构化结果，保证每个 tool_call_id 都有合法配对。 */
+export function deferredToolResultContent(message?: string): string {
+  return JSON.stringify({
+    deferred: true,
+    message:
+      message?.trim() ||
+      "本次操作因同批工具挂起等待处理而暂缓执行；请勿假定其已执行，恢复后按需重新发起。",
+  });
+}
+
+/**
+ * 为 `currentToolCallId` 所在助手批次里尚无结果的非挂起兄弟 toolCall 补齐结构化 deferred tool 结果。
+ * 只插到对应助手消息（及其已有紧邻 tool 消息）之后，保证 OpenAI 工具结果紧邻且顺序合法。
+ */
+export function withDeferredSiblingResults(
+  messages: readonly Message[],
+  currentToolCallId: string,
+  message?: string,
+): Message[] {
+  const answered = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "tool" && typeof m.toolCallId === "string") {
+      answered.add(m.toolCallId);
+    }
+  }
+  let ownerIndex = -1;
+  const missing: string[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m?.role !== "assistant" || !Array.isArray(m.toolCalls)) continue;
+    if (!m.toolCalls.some((c) => c.id === currentToolCallId)) continue;
+    ownerIndex = i;
+    for (const call of m.toolCalls) {
+      if (call.id !== currentToolCallId && !answered.has(call.id)) {
+        missing.push(call.id);
+        answered.add(call.id);
+      }
+    }
+    break;
+  }
+  if (ownerIndex < 0 || missing.length === 0) return [...messages];
+  const content = deferredToolResultContent(message);
+  const out: Message[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (!m) continue;
+    out.push(m);
+    if (i !== ownerIndex) continue;
+    let j = i + 1;
+    while (j < messages.length && messages[j]?.role === "tool") {
+      const tm = messages[j];
+      if (tm) out.push(tm);
+      j += 1;
+    }
+    for (const callId of missing) {
+      out.push({
+        id: `deferred-tool:${callId}`,
+        role: "tool",
+        toolCallId: callId,
+        content,
+      });
+    }
+    i = j - 1;
+  }
+  return out;
+}

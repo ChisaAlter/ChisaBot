@@ -52,6 +52,7 @@ IM 接入（`server/src/im/`，原参考 `im.md`）参考了以下项目的设�
 - **LoopForge**：`server/src/workflows/tools.ts` 的工作流工具设计参考。
 - **DoroBot**：`server/src/plugins/mcp-shape.ts` 仅借鉴 MCP 形态思路，未复制 MITNC 代码。
 - **LibreOffice**（MPL-2.0）：随 `@deepseek-ai/libreoffice-kit` 原生包分发；源码获取：https://www.libreoffice.org/about-us/source-code/ 与 https://github.com/deepseek-ai/dsh-libreoffice-kit 。
+- **chengshx/xhai-ima-kb-mcp**（MIT，Copyright (c) 2026 程少 (xhai)，commit `998eb137b82902f21b1c2afca446f23e49bdf414`，https://github.com/chengshx/xhai-ima-kb-mcp/tree/998eb137b82902f21b1c2afca446f23e49bdf414）：移植并适配 ima 知识库上传/入库流程与腾讯云 COS 临时凭证 HMAC-SHA1 PUT 签名——上游 `src/cos.mjs` 改编至 `server/src/services/ima/cos.ts`，上游 `src/tools.mjs` 的 `checkRepeated`/`createMediaAndUpload`/`ima_upload_file`/`ima_list_addable_knowledge_bases` 改编至 `server/src/services/ima/tools.ts` 与 `server/src/services/ima/ima-client.ts`。适配点：改为不启动 MCP 进程、不读写本地配置文件、不跑 shell 的服务端纯函数与窄工具模块，Client ID / API Key 仅在服务器内存经 `vault.internal.reveal` 注入 ima 请求头，模型与用户均不可见密钥值；COS 仅允许 `*.myqcloud.com` 或隔离测试 loopback 地址、禁止自动重定向并脱敏临时密钥。各移植文件头部保留完整 MIT 许可证全文与版权行。许可证文本：https://opensource.org/licenses/MIT
 
 ## 平台分发依赖（PC 安装包 / 服务端镜像）
 
