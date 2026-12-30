@@ -1,17 +1,29 @@
 import type { ContinuationView } from "../../../shared/confirmations";
+import { parseApprovalContinuation } from "../approvals/types";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
 import { logger } from "../lib/logger";
 import { publicErrorMessage } from "../public-error";
+import type { TurnRunner } from "../turns/types";
 import {
   DEFAULT_MAX_ATTEMPTS,
   type WorkItem,
   type WorkQueue,
 } from "../work/queue";
-import { ConversationMaintenanceError } from "./maintenance";
+import {
+  configureContinuationGuard,
+  recordContinuationOutcome,
+  resetContinuationGuard,
+} from "./continuation-guard";
+import {
+  assertConversationAdmissionOpenAsync,
+  ConversationMaintenanceError,
+} from "./maintenance";
+import { createDshRunJournal } from "./run-journal";
 export type ContinuationKind =
   | "conversation.confirmation-response"
-  | "conversation.interaction-response";
+  | "conversation.interaction-response"
+  | "vault.request-resolved";
 export type ContinuationIdentity = {
   kind: ContinuationKind;
   key: string;
@@ -27,6 +39,104 @@ export const isContinuationDeferred = (error: unknown) =>
   error instanceof ContinuationDeferred ||
   error instanceof ConversationMaintenanceError ||
   (error instanceof Error && error.message === "Thread already running");
+
+/**
+ * 唯一公共续跑入口（interactions 卡片与 vault 凭据请求共用）：
+ * 防重入 `existingContinuation`、续跑拒绝检查、防卡死 guard 与 `runTurn` 回填工具结果。
+ */
+export async function resumePersistedContinuation(
+  database: Database,
+  options: {
+    runId: string;
+    load: () => Promise<{
+      ownerUserId: string;
+      agentId: string;
+      threadId: string;
+      continuation: unknown;
+      content: string;
+    } | null>;
+    runTurn: TurnRunner;
+    onAdmitted?: () => void;
+  },
+): Promise<void> {
+  configureContinuationGuard(database);
+  await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
+  const row = await options.load();
+  if (!row) return;
+  const { runId, runTurn, onAdmitted } = options;
+  const existing = await existingContinuation(database, row.threadId, runId);
+  if (existing !== "new") {
+    if (existing === "accepted") onAdmitted?.();
+    return;
+  }
+  const rawContinuation =
+    typeof row.continuation === "string"
+      ? JSON.parse(row.continuation)
+      : row.continuation;
+  const snapshot = parseApprovalContinuation(rawContinuation);
+  const refusal = await createDshRunJournal(database).continuationRefusal(
+    snapshot.threadId,
+    snapshot.runId,
+  );
+  if (refusal) {
+    if (onAdmitted) throw new ContinuationCancelled(refusal);
+    return;
+  }
+  await assertContinuationAvailable(database, row.threadId);
+  try {
+    const turnResult = await runTurn({
+      ownerUserId: row.ownerUserId,
+      agentId: row.agentId,
+      threadId: row.threadId,
+      routineId: runId,
+      runId,
+      instruction: "",
+      initiator: snapshot.initiator ?? { kind: "person" },
+      continuation: {
+        snapshot,
+        messageId: `${runId}:answer`,
+        result: { content: row.content },
+      },
+      ...(onAdmitted ? { onAdmitted } : {}),
+    });
+    if (turnResult?.toolStats) {
+      const guard = await recordContinuationOutcome(database, {
+        threadId: row.threadId,
+        outcome: {
+          successfulToolCalls: turnResult.toolStats.succeeded,
+          replyText: turnResult.replyText,
+        },
+      });
+      if (guard.stalled) {
+        await resetContinuationGuard(database, row.threadId);
+        throw new ContinuationCancelled(guard.message ?? "stalled");
+      }
+      if (
+        guard.state.noProgressStrikes === 0 &&
+        guard.state.sameErrorStrikes === 0
+      )
+        await resetContinuationGuard(database, row.threadId);
+    }
+  } catch (error) {
+    if (
+      error instanceof ContinuationCancelled ||
+      error instanceof HeadlessToolSuspension ||
+      isContinuationDeferred(error)
+    )
+      throw error;
+    if (error instanceof Error) {
+      const guard = await recordContinuationOutcome(database, {
+        threadId: row.threadId,
+        outcome: { successfulToolCalls: 0, error: error.message },
+      });
+      if (guard.stalled) {
+        await resetContinuationGuard(database, row.threadId);
+        throw new ContinuationCancelled(guard.message ?? "stalled");
+      }
+    }
+    throw error;
+  }
+}
 
 export async function assertContinuationAvailable(
   database: Database,
