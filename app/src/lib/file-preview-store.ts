@@ -9,20 +9,27 @@ import {
   useSyncExternalStore,
 } from "react";
 import { parseWorkspaceDownloadUrl } from "@/lib/chat/workspace-links";
-import { extensionOf } from "@/lib/rich-previews/extract";
-import { canonicalChatFilePath, isDocxFile } from "@/lib/rich-previews/files";
+import { canonicalChatFilePath } from "@/lib/rich-previews/files";
+import {
+  classifyFilePreview,
+  detectFilePreviewKind,
+  type FilePreviewKind,
+  isSameOriginPreviewUrl,
+  isTextReaderKind,
+  type ReaderBodyMode,
+  type ReaderFileKind,
+  toSameOriginRelativeUrl,
+} from "@/lib/rich-previews/preview-kind";
+
+export {
+  detectFilePreviewKind,
+  type FilePreviewKind,
+  isSameOriginPreviewUrl,
+  toSameOriginRelativeUrl,
+};
 
 /** 代码与纯文本在线预览体积上限（384 KiB），超出部分截断并给出完整文件下载入口。 */
 export const FILE_PREVIEW_TEXT_MAX_BYTES = 384 * 1024;
-
-export type FilePreviewKind =
-  | "pdf"
-  | "docx"
-  | "image"
-  | "html"
-  | "markdown"
-  | "code"
-  | "text";
 
 export interface FilePreviewItemInput {
   url: string;
@@ -46,13 +53,33 @@ export interface FilePreviewTab {
   metaSuffix?: string | null | undefined;
 }
 
+/** 独立文本阅读器弹窗中的文件项（仅 text / markdown / code 三种阅读类型）。 */
+export interface FileReaderItem {
+  id: string;
+  url: string;
+  name: string;
+  ext: string;
+  kind: ReaderFileKind;
+  bodyMode: ReaderBodyMode;
+  size: number | null;
+  mimeType?: string | undefined;
+  metaSuffix?: string | null | undefined;
+  canonicalPath?: string | undefined;
+  inlineText?: string | undefined;
+  revision: number;
+}
+
+export type FileReaderInput = FilePreviewItemInput & {
+  inlineText?: string | undefined;
+};
+
 export interface FilePreviewScopeState {
   tabs: readonly FilePreviewTab[];
   activeId: string | null;
 }
 
 export interface FilePreviewHostOptions {
-  /** 当宿主收到打开/聚焦文件预览请求时同步触发（用于与机器人设置抽屉互斥切换）。 */
+  /** 当宿主收到打开/聚焦侧边预览请求时同步触发（用于与机器人设置抽屉互斥切换）。 */
   onOpen?: (() => void) | undefined;
 }
 
@@ -68,159 +95,6 @@ const EMPTY_STATE: FilePreviewScopeState = Object.freeze({
 });
 
 const RELATIVE_BASE_ORIGIN = "https://chisabot.invalid";
-
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
-
-const CODE_EXTS = new Set([
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "py",
-  "go",
-  "rs",
-  "java",
-  "c",
-  "cpp",
-  "h",
-  "hpp",
-  "json",
-  "yaml",
-  "yml",
-  "toml",
-  "sh",
-  "bash",
-  "zsh",
-  "css",
-  "scss",
-  "sql",
-  "xml",
-]);
-
-const PLAIN_TEXT_EXTS = new Set([
-  "txt",
-  "log",
-  "csv",
-  "tsv",
-  "ini",
-  "conf",
-  "env",
-  "rst",
-]);
-
-const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
-const HTML_EXTS = new Set(["html", "htm"]);
-
-function decodeLastSegment(url: string): string {
-  const clean = url.split("#")[0]?.split("?")[0] ?? "";
-  const raw = clean.split("/").pop() ?? "";
-  if (!raw) return "";
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-export function isSameOriginPreviewUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
-    return false;
-  }
-  if (trimmed.startsWith("/")) {
-    try {
-      const parsed = new URL(trimmed, RELATIVE_BASE_ORIGIN);
-      return parsed.origin === RELATIVE_BASE_ORIGIN;
-    } catch {
-      return false;
-    }
-  }
-  if (!/^https?:\/\//i.test(trimmed)) return false;
-  try {
-    const parsed = new URL(trimmed);
-    const currentOrigin =
-      typeof window !== "undefined" ? window.location?.origin : undefined;
-    return Boolean(
-      currentOrigin &&
-        currentOrigin !== "null" &&
-        parsed.origin === currentOrigin,
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function toSameOriginRelativeUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return trimmed;
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      const currentOrigin =
-        typeof window !== "undefined" ? window.location?.origin : undefined;
-      if (
-        currentOrigin &&
-        currentOrigin !== "null" &&
-        parsed.origin === currentOrigin
-      ) {
-        return `${parsed.pathname}${parsed.search}`;
-      }
-    } catch {
-      // 保留原值
-    }
-  }
-  return trimmed;
-}
-
-export function detectFilePreviewKind(input: {
-  name?: string | undefined;
-  url: string;
-  mimeType?: string | undefined;
-}): { kind: FilePreviewKind; ext: string; name: string } | null {
-  if (!isSameOriginPreviewUrl(input.url)) return null;
-  const ws = parseWorkspaceDownloadUrl(input.url);
-  const resolvedName =
-    input.name?.trim() ||
-    ws?.fileName ||
-    decodeLastSegment(input.url) ||
-    "未命名文件";
-  const mime = input.mimeType?.trim().toLowerCase() ?? "";
-  const ext = (
-    extensionOf(resolvedName) ||
-    (mime.split("/")[1] ?? "").replace(/^x-/, "").slice(0, 8)
-  ).toLowerCase();
-
-  if (mime === "application/pdf" || ext === "pdf") {
-    return { kind: "pdf", ext: ext || "pdf", name: resolvedName };
-  }
-  if (isDocxFile(ext, mime || undefined)) {
-    return { kind: "docx", ext: ext || "docx", name: resolvedName };
-  }
-  if (/^image\/(png|jpeg|gif|webp)$/.test(mime) || IMAGE_EXTS.has(ext)) {
-    return { kind: "image", ext, name: resolvedName };
-  }
-  if (MARKDOWN_EXTS.has(ext) || mime === "text/markdown") {
-    return { kind: "markdown", ext: ext || "md", name: resolvedName };
-  }
-  if (HTML_EXTS.has(ext) || mime === "text/html") {
-    return { kind: "html", ext: ext || "html", name: resolvedName };
-  }
-  if (
-    CODE_EXTS.has(ext) ||
-    mime === "application/json" ||
-    mime === "application/xml"
-  ) {
-    return { kind: "code", ext, name: resolvedName };
-  }
-  if (PLAIN_TEXT_EXTS.has(ext) || mime.startsWith("text/")) {
-    return { kind: "text", ext, name: resolvedName };
-  }
-  return null;
-}
 
 export function isPreviewableFile(input: {
   url: string;
@@ -309,6 +183,8 @@ export class FilePreviewStore {
   private states = new Map<string, FilePreviewScopeState>();
   private hosts: RegisteredHostEntry[] = [];
   private nextHostId = 1;
+  private readerItem: FileReaderItem | null = null;
+  private readerSeq = 0;
   private listeners = new Set<() => void>();
 
   subscribe = (listener: () => void): (() => void) => {
@@ -328,6 +204,59 @@ export class FilePreviewStore {
     if (!scopeKey) return EMPTY_STATE;
     return this.states.get(scopeKey) ?? EMPTY_STATE;
   }
+
+  getReader = (): FileReaderItem | null => this.readerItem;
+
+  openReader(input: FileReaderInput): FileReaderItem | null {
+    const classification = classifyFilePreview({
+      url: input.url || undefined,
+      name: input.name,
+      mimeType: input.mimeType,
+    });
+    if (
+      classification?.surface !== "reader-dialog" ||
+      !isTextReaderKind(classification.kind) ||
+      classification.bodyMode === null
+    ) {
+      return null;
+    }
+
+    const trimmedUrl = input.url.trim();
+    const { canonicalKey, normalizedUrl, canonicalPath } = trimmedUrl
+      ? normalizePreviewCanonicalKey({
+          url: trimmedUrl,
+          canonicalPath: input.canonicalPath,
+        })
+      : {
+          canonicalKey: `inline:${classification.name}`,
+          normalizedUrl: "",
+          canonicalPath: undefined,
+        };
+
+    const item: FileReaderItem = {
+      id: `reader:${canonicalKey}`,
+      url: normalizedUrl,
+      name: classification.name,
+      ext: classification.ext,
+      kind: classification.kind,
+      bodyMode: classification.bodyMode,
+      size: typeof input.size === "number" ? input.size : null,
+      mimeType: input.mimeType,
+      metaSuffix: input.metaSuffix,
+      canonicalPath: canonicalPath ?? input.canonicalPath,
+      inlineText: input.inlineText,
+      revision: ++this.readerSeq,
+    };
+    this.readerItem = item;
+    this.emit();
+    return item;
+  }
+
+  closeReader = (): void => {
+    if (this.readerItem === null) return;
+    this.readerItem = null;
+    this.emit();
+  };
 
   /** 注册当前处于可见激活态的侧边预览宿主；卸载或隐藏时调用返回函数注销。 */
   registerHost(
@@ -396,6 +325,10 @@ export class FilePreviewStore {
       mimeType: input.mimeType,
     });
     if (!detected) return null;
+    if (isTextReaderKind(detected.kind)) {
+      this.openReader(input);
+      return null;
+    }
 
     const { canonicalKey, normalizedUrl, canonicalPath } =
       normalizePreviewCanonicalKey({
@@ -537,9 +470,13 @@ export class FilePreviewStore {
   }
 
   clear(): void {
-    const hadAny = this.states.size > 0 || this.hosts.length > 0;
+    const hadAny =
+      this.states.size > 0 ||
+      this.hosts.length > 0 ||
+      this.readerItem !== null;
     this.states.clear();
     this.hosts = [];
+    this.readerItem = null;
     if (hadAny) this.emit();
   }
 }
@@ -572,25 +509,45 @@ function isBlockedByUnrelatedModalDialog(
   return !dialogAncestor.querySelector("[data-file-preview-drawer]");
 }
 
+export type FilePreviewOpenResult = "reader" | "drawer" | null;
+
 /**
- * 探测当前页面是否挂载了可用侧边预览宿主并在宿主中打开文件标签。
- * 若当前无侧边宿主（如机器人资料页）或点击发生在独立模态弹窗内，则返回 `false`，由调用方平滑回退既有 `Dialog` 预览。
+ * 全站唯一的文件预览入口：
+ * - 纯文本 / 粘贴文本 / Markdown / 代码统一打开独立 `TextReaderDialog`（不依赖侧边宿主，不受模态内点击限制）；
+ * - PDF / DOCX / 图片 / HTML 在已挂载的侧边宿主中打开多标签抽屉；无宿主或被无关模态遮挡时返回 `null`，由调用方回退媒体弹窗/新标签。
  */
-export function tryOpenInFilePreviewHost(
-  input: FilePreviewItemInput,
+export function openFilePreview(
+  input: FileReaderInput,
   options?: {
     sourceElement?: Element | null | undefined;
     preferredScopeKey?: string | null | undefined;
     store?: FilePreviewStore | undefined;
   },
-): boolean {
-  if (isBlockedByUnrelatedModalDialog(options?.sourceElement)) {
-    return false;
-  }
+): FilePreviewOpenResult {
   const targetStore = options?.store ?? filePreviewStore;
+
+  if (typeof input.inlineText === "string") {
+    return targetStore.openReader(input) ? "reader" : null;
+  }
+
+  if (!isSameOriginPreviewUrl(input.url)) return null;
+  const classification = classifyFilePreview({
+    url: input.url,
+    name: input.name,
+    mimeType: input.mimeType,
+  });
+  if (!classification) return null;
+
+  if (classification.surface === "reader-dialog") {
+    return targetStore.openReader(input) ? "reader" : null;
+  }
+
+  if (isBlockedByUnrelatedModalDialog(options?.sourceElement)) {
+    return null;
+  }
   const hostKey = targetStore.getActiveHostKey(options?.preferredScopeKey);
-  if (!hostKey) return false;
-  return targetStore.open(hostKey, input) !== null;
+  if (!hostKey) return null;
+  return targetStore.open(hostKey, input) !== null ? "drawer" : null;
 }
 
 /** 在聊天页等承载 `DetailPanel` 的宿主中登记当前可见的作用域。 */
@@ -700,12 +657,12 @@ export function useFilePreviewOpener(customStore?: FilePreviewStore) {
   const preferredScopeKey = context?.scopeKey ?? null;
 
   return useCallback(
-    (input: FilePreviewItemInput, sourceElement?: Element | null): boolean =>
-      tryOpenInFilePreviewHost(input, {
+    (input: FileReaderInput, sourceElement?: Element | null): boolean =>
+      openFilePreview(input, {
         sourceElement,
         preferredScopeKey,
         store,
-      }),
+      }) !== null,
     [preferredScopeKey, store],
   );
 }

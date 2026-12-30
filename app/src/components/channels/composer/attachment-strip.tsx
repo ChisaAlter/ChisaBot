@@ -18,17 +18,11 @@ import {
   Lightbox,
   type LightboxImage,
 } from "@/components/rich-previews/lightbox";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-
 import { Skeleton } from "@/components/ui/skeleton";
+import { openFilePreview } from "@/lib/file-preview-store";
 import { t, useT } from "@/lib/i18n";
 import { EASE_OUT, ENTRANCE_SECONDS } from "@/lib/motion";
+import { classifyFilePreview } from "@/lib/rich-previews/preview-kind";
 import { formatByteSize } from "../../../../../shared/format-bytes";
 import { Collapse } from "./collapse";
 import {
@@ -136,6 +130,8 @@ export type StagedFile = {
    * for those: the card's name becomes a button that opens the whole text.
    */
   preview?: string;
+  /** 已上传完成后的同源下载地址（用于非长文本折叠卡的原位预览）。 */
+  url?: string;
 };
 
 function FileTypeIcon({ file }: { file: StagedFile }) {
@@ -502,12 +498,34 @@ export function AttachmentStrip({
             >
               <FileTypeIcon file={file} />
               <div className="min-w-0">
-                {file.preview === undefined ? (
+                {file.preview !== undefined ? (
+                  <PastedTextPreview
+                    mimeType={file.mimeType}
+                    name={file.name}
+                    text={file.preview}
+                  />
+                ) : canOpenStagedFileInReader(file) ? (
+                  <button
+                    className="block w-full truncate text-left font-medium text-xs underline-offset-2 hover:underline"
+                    data-testid="staged-file-preview-trigger"
+                    onClick={() => {
+                      if (!file.url) return;
+                      openFilePreview({
+                        url: file.url,
+                        name: file.name,
+                        size: file.size,
+                        mimeType: file.mimeType,
+                      });
+                    }}
+                    title={t("attach.openPreview", { name: file.name })}
+                    type="button"
+                  >
+                    {file.name}
+                  </button>
+                ) : (
                   <p className="truncate font-medium text-xs" title={file.name}>
                     {file.name}
                   </p>
-                ) : (
-                  <PastedTextPreview name={file.name} text={file.preview} />
                 )}
                 {file.loading ? (
                   <UploadPercent
@@ -691,40 +709,47 @@ function RemoveButton({
   );
 }
 
-/**
- * A long paste, folded into a card, opened back up. The name is the button; the dialog shows the
- * whole text exactly as it will be sent.
- */
-function PastedTextPreview({ name, text }: { name: string; text: string }) {
-  useT();
-  const [open, setOpen] = useState(false);
+function canOpenStagedFileInReader(file: StagedFile): boolean {
+  if (!file.url || file.loading) return false;
   return (
-    <>
-      <button
-        aria-label={t("attach.preview", { name })}
-        className="block w-full truncate text-left font-medium text-xs underline-offset-2 hover:underline"
-        onClick={() => setOpen(true)}
-        title={t("attach.openPreview", { name })}
-        type="button"
-      >
-        {name}
-      </button>
-      <Dialog onOpenChange={setOpen} open={open}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{name}</DialogTitle>
-          </DialogHeader>
-          <DialogBody>
-            <pre
-              className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words text-sm"
-              data-testid="pasted-text-preview"
-            >
-              {text}
-            </pre>
-          </DialogBody>
-        </DialogContent>
-      </Dialog>
-    </>
+    classifyFilePreview({
+      name: file.name,
+      mimeType: file.mimeType,
+    })?.surface === "reader-dialog"
+  );
+}
+
+/**
+ * A long paste, folded into a card. Clicking its name opens the shared text reader
+ * dialog with the in-memory text (same entry as message bubbles and file lists).
+ */
+function PastedTextPreview({
+  name,
+  text,
+  mimeType,
+}: {
+  name: string;
+  text: string;
+  mimeType?: string | undefined;
+}) {
+  return (
+    <button
+      aria-label={t("attach.preview", { name })}
+      className="block w-full truncate text-left font-medium text-xs underline-offset-2 hover:underline"
+      data-testid="pasted-text-preview"
+      onClick={() => {
+        openFilePreview({
+          url: "",
+          name,
+          mimeType: mimeType ?? "text/plain",
+          inlineText: text,
+        });
+      }}
+      title={t("attach.openPreview", { name })}
+      type="button"
+    >
+      {name}
+    </button>
   );
 }
 

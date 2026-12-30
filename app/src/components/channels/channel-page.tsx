@@ -52,7 +52,7 @@ import { useComputerActivityJump } from "@/lib/computers/auto-watch";
 import {
   FilePreviewHost,
   isPreviewableFile,
-  tryOpenInFilePreviewHost,
+  openFilePreview,
   useFilePreviewState,
 } from "@/lib/file-preview-store";
 import { markKeyboardFocus } from "@/lib/focus-modality";
@@ -348,7 +348,7 @@ export const ChannelPage = memo(function ChannelPage({
         url: parsed.canonicalUrl,
         name: parsed.fileName,
       }) &&
-      tryOpenInFilePreviewHost(
+      openFilePreview(
         {
           url: parsed.canonicalUrl,
           name: parsed.fileName,

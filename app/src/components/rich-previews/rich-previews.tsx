@@ -31,7 +31,7 @@ import {
   useState,
 } from "react";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
-import { CopyButton, writeClipboard } from "@/components/ui/copy-button";
+import { writeClipboard } from "@/components/ui/copy-button";
 import {
   Dialog,
   DialogContent,
@@ -56,6 +56,7 @@ import {
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import { ReportBrokenChatImageContext } from "@/lib/conversations/tool-renderers";
 import {
+  detectFilePreviewKind,
   isPreviewableFile,
   useFilePreviewOpener,
 } from "@/lib/file-preview-store";
@@ -75,11 +76,7 @@ import {
   type LinkRef,
   splitLinkLines,
 } from "@/lib/rich-previews/extract";
-import {
-  fileTextPreviewQueryOptions,
-  isDocxFile,
-  remoteFileSizeQueryOptions,
-} from "@/lib/rich-previews/files";
+import { remoteFileSizeQueryOptions } from "@/lib/rich-previews/files";
 import {
   imagePartialFailedMessage,
   imageUnavailableMessage,
@@ -1007,43 +1004,6 @@ function fileNameOfPath(path: string): string {
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
-const READABLE_TEXT_EXTS = new Set([
-  "md",
-  "markdown",
-  "mdx",
-  "txt",
-  "log",
-  "json",
-  "csv",
-  "tsv",
-  "yaml",
-  "yml",
-  "toml",
-  "xml",
-  "html",
-  "htm",
-  "css",
-  "scss",
-  "js",
-  "mjs",
-  "cjs",
-  "ts",
-  "tsx",
-  "jsx",
-  "py",
-  "go",
-  "rs",
-  "java",
-  "c",
-  "cpp",
-  "h",
-  "hpp",
-  "sh",
-  "bash",
-  "zsh",
-  "sql",
-]);
-
 export async function copyFileValueWithToast(
   value: string,
   successMessage: string,
@@ -1419,29 +1379,22 @@ function FileCardInner({
   ]
     .filter(Boolean)
     .join(" · ");
-  // 本站文件才预览（DESIGN.md §56、§111）：有侧边宿主时进入多标签抽屉，无侧边宿主或位于独立弹窗内时回退既有弹窗/灯箱。
+  // 本站文件才预览（DESIGN.md §56、§111）：统一入口按类型分流到独立文本阅读器或侧边媒体抽屉。
   const sameOrigin =
     (url.startsWith("/") && !url.startsWith("//")) ||
     parseWorkspaceDownloadUrl(url) !== null;
+  const previewKind = sameOrigin
+    ? (detectFilePreviewKind({ url, name: label, mimeType })?.kind ?? null)
+    : null;
   const isImage =
     sameOrigin &&
     (/^image\/(png|jpeg|gif|webp)$/.test(mimeType ?? "") || IMAGE_EXTS.has(ext));
-  const isPdf = sameOrigin && (mimeType === "application/pdf" || ext === "pdf");
-  const isDocx = sameOrigin && isDocxFile(ext, mimeType);
-  const isTextDoc =
-    sameOrigin &&
-    !isImage &&
-    !isPdf &&
-    !isDocx &&
-    (READABLE_TEXT_EXTS.has(ext) ||
-      Boolean(mimeType?.startsWith("text/")) ||
-      mimeType === "application/json" ||
-      mimeType === "application/xml");
-  const isMarkdownDoc =
-    ext === "md" ||
-    ext === "markdown" ||
-    ext === "mdx" ||
-    mimeType === "text/markdown";
+  const isPdf = previewKind === "pdf";
+  const isDocx = previewKind === "docx";
+  const isTextPreview =
+    previewKind === "text" ||
+    previewKind === "markdown" ||
+    previewKind === "code";
   const downloadHref = url.startsWith("/api/chat-files/")
     ? `${url}?download=1`
     : url;
@@ -1492,20 +1445,13 @@ function FileCardInner({
     }
   });
 
-  const textQuery = useQuery(
-    {
-      ...fileTextPreviewQueryOptions(url),
-      enabled: viewing && isTextDoc,
-    },
-    previewClient,
-  );
-  const canPreviewModal =
-    (isImage && !thumbBroken) || isPdf || isDocx || isTextDoc;
+  const canFallbackMediaModal = (isImage && !thumbBroken) || isPdf || isDocx;
+  const canPreview = previewKind !== null;
 
   const openFilePreview = useCallback(
-    (sourceEl: Element | null) => {
+    (sourceEl: Element | null): boolean => {
       if (
-        canPreviewModal &&
+        canPreview &&
         tryOpenPreview(
           {
             url,
@@ -1518,13 +1464,18 @@ function FileCardInner({
           sourceEl,
         )
       ) {
-        return;
+        return true;
       }
-      setViewing(true);
+      if (canFallbackMediaModal) {
+        setViewing(true);
+        return true;
+      }
+      return false;
     },
     [
       bytes,
-      canPreviewModal,
+      canFallbackMediaModal,
+      canPreview,
       copyTargets.workspacePath,
       label,
       metaSuffix,
@@ -1552,7 +1503,7 @@ function FileCardInner({
             ? "pdf"
             : isDocx
               ? "docx"
-              : isTextDoc
+              : isTextPreview
                 ? "text"
                 : undefined
       }
@@ -1584,15 +1535,15 @@ function FileCardInner({
         href={url}
         onClick={(event) => {
           if (
-            canPreviewModal &&
+            canPreview &&
             event.button === 0 &&
             !event.metaKey &&
             !event.ctrlKey &&
             !event.shiftKey &&
-            !event.altKey
+            !event.altKey &&
+            openFilePreview(event.currentTarget)
           ) {
             event.preventDefault();
-            openFilePreview(event.currentTarget);
           }
         }}
         rel="noopener noreferrer"
@@ -1602,12 +1553,16 @@ function FileCardInner({
         <FileNameLabel name={label} />
         <span className="rp-file-meta">{meta}</span>
       </a>
-      {isPdf || isDocx || isTextDoc ? (
+      {!isImage && canPreview ? (
         <button
           aria-label={`预览 ${label}`}
           className="rp-file-dl relative target-min-24"
           data-testid="file-preview"
-          onClick={(event) => openFilePreview(event.currentTarget)}
+          onClick={(event) => {
+            if (!openFilePreview(event.currentTarget)) {
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
+          }}
           title="预览"
           type="button"
         >
@@ -1744,71 +1699,6 @@ function FileCardInner({
             {viewPresence.mounted ? (
               <LazyDocxPreviewBody knownBytes={bytes} url={url} />
             ) : null}
-          </DialogContent>
-        </Dialog>
-      ) : null}
-      {isTextDoc ? (
-        <Dialog onOpenChange={setViewing} open={viewing}>
-          <DialogContent className="chat-doc-dialog">
-            <DialogHeader className="chat-doc-dialog-head">
-              <div className="chat-doc-dialog-title-wrap">
-                <Icon
-                  aria-hidden="true"
-                  className="size-4 shrink-0 text-muted-foreground"
-                />
-                <DialogTitle className="truncate">{label}</DialogTitle>
-              </div>
-              <div className="chat-doc-dialog-actions mr-7">
-                {typeof textQuery.data === "string" ? (
-                  <CopyButton
-                    className="chat-draft-copy"
-                    size="sm"
-                    value={textQuery.data}
-                    variant="ghost"
-                  >
-                    {"复制"}
-                  </CopyButton>
-                ) : null}
-                <button
-                  aria-label={t("bubbles.followupAria", { title: label })}
-                  className="rp-file-dl relative target-min-24"
-                  data-testid="text-dialog-followup-btn"
-                  onClick={triggerFileFollowup}
-                  title={t("bubbles.followupTitle", { title: label })}
-                  type="button"
-                >
-                  <IconMessageReply className="size-4" />
-                </button>
-                <a
-                  aria-label={`下载 ${label}`}
-                  className="rp-file-dl relative target-min-24"
-                  download={label}
-                  href={downloadHref}
-                  title="下载"
-                >
-                  <IconDownload className="size-4" />
-                </a>
-              </div>
-            </DialogHeader>
-            <div className="chat-doc-dialog-body">
-              {textQuery.isPending ? (
-                <p className="text-sm text-muted-foreground">
-                  {"正在加载文档内容…"}
-                </p>
-              ) : textQuery.isError ? (
-                <p className="text-sm text-muted-foreground">
-                  {"无法预览该文件，请点击右上角下载查看。"}
-                </p>
-              ) : isMarkdownDoc ? (
-                <div className="chat-doc-inner">
-                  <SmoothStreamdown components={markdownComponents as never}>
-                    {textQuery.data ?? ""}
-                  </SmoothStreamdown>
-                </div>
-              ) : (
-                <pre className="rp-doc-pre">{textQuery.data ?? ""}</pre>
-              )}
-            </div>
           </DialogContent>
         </Dialog>
       ) : null}

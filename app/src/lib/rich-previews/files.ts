@@ -3,7 +3,6 @@ import { tryClient } from "@/lib/client";
 
 export const richPreviewFileKeys = {
   size: (url: string) => ["file-size", url] as const,
-  textPreview: (url: string) => ["file-text-preview", url] as const,
 };
 
 export const DOCX_MIME =
@@ -35,28 +34,12 @@ export async function remoteFileSize(url: string): Promise<number | null> {
   return size;
 }
 
-/** 文本文件的正文（预览用，大文件可能慢，不设请求超时）。失败抛带状态码的 Error。 */
-export async function readFileText(url: string): Promise<string> {
-  const response = await tryClient(url, { timeoutMs: 0 });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.text();
-}
-
 export function remoteFileSizeQueryOptions(url: string) {
   return queryOptions({
     queryKey: richPreviewFileKeys.size(url),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: () => remoteFileSize(url),
-  });
-}
-
-export function fileTextPreviewQueryOptions(url: string) {
-  return queryOptions({
-    queryKey: richPreviewFileKeys.textPreview(url),
-    staleTime: 5 * 60_000,
-    retry: false,
-    queryFn: () => readFileText(url),
   });
 }
 
