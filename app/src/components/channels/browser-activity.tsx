@@ -18,7 +18,7 @@ import {
   ToolCallBindingsProvider,
   useToolCallBindings,
 } from "@/lib/chat/tool-call-binding";
-import { type MessageKey, t } from "@/lib/i18n";
+import { getLocale, type MessageKey, t } from "@/lib/i18n";
 import {
   type BrowserCompanionState,
   isBrowserCompanionOperation,
@@ -134,14 +134,25 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** 内部文件路径（如 api/chat-files/...）不是用户关心的页面标题，展示时一律过滤。 */
-function isInternalPathLabel(value: string | undefined): boolean {
+/** 内部文件路径（如 api/chat-files/...）不是用户关心的页面标题或动作目标，展示时一律过滤。 */
+export function isInternalPathLabel(value: string | undefined): boolean {
   if (!value) return false;
-  const trimmed = value.trim();
+  let trimmed = value.trim();
+  if (!trimmed) return false;
+  const fromUrl = /^https?:\/\//i.test(trimmed);
+  if (fromUrl) {
+    try {
+      trimmed = new URL(trimmed).pathname;
+    } catch {
+      return false;
+    }
+  }
+  if (trimmed.startsWith("工作区 · ")) trimmed = trimmed.slice(6).trim();
+  else if (trimmed.startsWith("工作区的 ")) trimmed = trimmed.slice(4).trim();
   return (
     /^\/?api\//i.test(trimmed) ||
-    /\/api\/chat-files\//i.test(trimmed) ||
-    trimmed.startsWith("/")
+    trimmed.includes("api/chat-files/") ||
+    (!fromUrl && trimmed.startsWith("/") && !trimmed.startsWith("/workspace/"))
   );
 }
 
@@ -162,11 +173,13 @@ function inferStepActionText(
   pending: boolean,
   href?: string,
 ): string {
-  const explicit =
+  const explicitRaw =
     nonEmptyString(result.stepLabel) ??
     nonEmptyString(args.stepLabel) ??
     nonEmptyString(args.reason) ??
     nonEmptyString(args.description);
+  const explicit =
+    explicitRaw && !isInternalPathLabel(explicitRaw) ? explicitRaw : undefined;
   if (explicit) return explicit;
 
   const host = hostLabelOf(href);
@@ -178,7 +191,9 @@ function inferStepActionText(
 
   if (name === "computer_navigate" || name === "browser_navigate") {
     const target =
-      (href ? friendlySiteName(href) : undefined) ?? t("browser.page");
+      (href && !isInternalPathLabel(href)
+        ? friendlySiteName(href, getLocale())
+        : undefined) ?? t("browser.page");
     return pending
       ? t("browser.step.openPending", { target })
       : t("browser.step.openDone", { target });

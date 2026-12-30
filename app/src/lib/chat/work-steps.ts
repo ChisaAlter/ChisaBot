@@ -1,7 +1,7 @@
 import { getLocale, t } from "@/lib/i18n";
 import {
   describeToolAction,
-  getToolActionLabel,
+  isGenericToolLabel,
 } from "../../../../shared/tool-action-label";
 import { toolResultFailed } from "../plugins/tool-result";
 
@@ -10,13 +10,12 @@ function stepDescription(
   args: Record<string, unknown>,
   running: boolean,
 ): string {
-  const locale = getLocale();
   return (
     describeToolAction(name, {
       args,
       state: running ? "running" : "done",
-      locale,
-    }) ?? (running ? "" : getToolActionLabel(name, { state: "done", locale }))
+      locale: getLocale(),
+    }) ?? ""
   );
 }
 
@@ -116,8 +115,8 @@ export function summarizeWork(calls: readonly WorkCall[]): WorkSummary | null {
       parseWorkArgs(call.arguments),
       true,
     );
-    // 说不出来的工具（worker_plan 等）不当「当前步骤」，往前找一个说得出来的；都没有就「正在处理」（§69.3 不给用户看工具名）。
-    current = line;
+    // 说不出来的工具或纯通用占位不当「当前步骤」，往前找一个具体说法；都没有就「正在处理」（§69.3 不给用户看工具名）。
+    current = line && !isGenericToolLabel(line) ? line : "";
   }
   const counted = calls.filter((call) => !PREP.has(call.name));
   return {

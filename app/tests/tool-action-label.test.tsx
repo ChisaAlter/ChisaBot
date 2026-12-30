@@ -3,9 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import {
   browserStepDetails,
+  isInternalPathLabel,
   projectBrowserGroup,
 } from "@/components/channels/browser-activity";
 import { ServerToolLine } from "@/components/channels/transcript/transcript-activity";
+import { browseChipLabel } from "@/components/computer/browse-chip";
 import {
   ActivityOutlet,
   ActivityOutletProvider,
@@ -18,8 +20,10 @@ import {
   useRegisteredToolRenderers,
 } from "@/lib/chat/renderers";
 import { TOOL_ACTIVITY_KEY } from "@/lib/chat/tool-activity";
+import { summarizeWork, workStepLines } from "@/lib/chat/work-steps";
 import { ComputerTools } from "@/lib/conversations/computer-tools";
 import { unfinishedTurnReason } from "@/lib/conversations/stopped-turn";
+import { setLocale } from "@/lib/i18n";
 import { readToolName } from "@/lib/plugins/tool-name";
 import {
   formatCommandGroupLabel,
@@ -30,6 +34,7 @@ import {
 import { describeWorkerStep } from "../../shared/work-step";
 
 const SNAKE_CASE = /[a-zA-Z0-9]+_[a-zA-Z0-9]+/;
+const CJK = /[\u3400-\u9fff]/;
 
 /** 服务端 GrantedTool 注册表与前端注册渲染器盘点出的 179 个真实工具名 + 关键别名。 */
 const REGISTERED_TOOL_NAMES = [
@@ -219,6 +224,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("zh-CN");
   cleanup();
   window.localStorage.clear();
 });
@@ -242,6 +248,10 @@ describe("唯一工具动作映射 getToolActionLabel", () => {
         expect(label).not.toBe(name);
       }
       expect(doneZh).not.toBe("执行任务步骤");
+      expect(doneEn).not.toBe("Run task step");
+      expect(runningEn).not.toBe("Running task step");
+      expect(CJK.test(doneEn)).toBe(false);
+      expect(CJK.test(runningEn)).toBe(false);
     }
   });
 
@@ -607,5 +617,262 @@ describe("browser-activity 网页标题收口", () => {
     expect(browserStepDetails(pendingStep as never).stepText).toBe(
       "正在打开 网页（example.com）",
     );
+  });
+});
+
+describe("英文 locale 回归（对照基线 f79926f5 英文能力不降级）", () => {
+  const enCalls = [
+    {
+      name: "computer_run_command",
+      arguments: JSON.stringify({ command: "npm test" }),
+      done: true,
+    },
+    {
+      name: "computer_write_file",
+      arguments: JSON.stringify({ path: "src/a.ts" }),
+      done: true,
+    },
+    {
+      name: "web_search",
+      arguments: JSON.stringify({ query: "release notes" }),
+      done: true,
+    },
+    {
+      name: "web_fetch",
+      arguments: JSON.stringify({ url: "https://example.com/a/b" }),
+      done: true,
+    },
+  ];
+
+  test("setLocale('en') 下 workStepLines 英文过去时与参数摘要精确对齐基线", () => {
+    setLocale("en");
+    expect(workStepLines(enCalls, false)).toEqual([
+      "Ran a command",
+      "Wrote src/a.ts",
+      "Searched for “release notes”",
+      "Read example.com/a/b",
+    ]);
+    const runningCalls = enCalls.map((c) => ({ ...c, done: false }));
+    expect(workStepLines(runningCalls, true)).toEqual([
+      "Running a command",
+      "Writing src/a.ts",
+      "Searching for “release notes”",
+      "Reading example.com/a/b",
+    ]);
+  });
+
+  test("describeWorkerStep 英文参数摘要齐（含 host+短路径），未收录返回 null 且不污染当前步骤", () => {
+    setLocale("en");
+    expect(
+      describeWorkerStep("web_fetch", { url: "https://example.com/a/b" }, "en"),
+    ).toBe("Reading example.com/a/b");
+    expect(
+      describeWorkerStep("web_search", { query: "release notes" }, "en"),
+    ).toBe("Searching for “release notes”");
+    expect(
+      describeWorkerStep("computer_write_file", { path: "src/a.ts" }, "en"),
+    ).toBe("Writing src/a.ts");
+    expect(describeWorkerStep("unknown_internal_xyz", {}, "en")).toBeNull();
+
+    const specificThenUnknown = [
+      {
+        name: "computer_write_file",
+        arguments: JSON.stringify({ path: "src/a.ts" }),
+        done: true,
+      },
+      { name: "unknown_internal_xyz", arguments: "{}", done: false },
+    ];
+    const summary = summarizeWork(specificThenUnknown);
+    expect(summary?.current).toBe("Writing src/a.ts");
+    expect(summary?.current).not.toContain("Run task step");
+    expect(summary?.current).not.toContain("Running task step");
+    expect(workStepLines(specificThenUnknown, true)).toEqual([
+      "Wrote src/a.ts",
+    ]);
+  });
+
+  test("setLocale('en') 下 readToolName 与 ServerToolLine 输出英文且不泄裸 snake_case/中文", () => {
+    setLocale("en");
+    expect(readToolName("vault_list").label).toBe("List credentials");
+    expect(readToolName("vault_request_secret").label).toBe(
+      "Request credential",
+    );
+    expect(readToolName("api_request").label).toBe("Call API");
+    expect(CJK.test(readToolName("vault_list").label)).toBe(false);
+    expect(SNAKE_CASE.test(readToolName("custom_internal_xyz").label)).toBe(
+      false,
+    );
+
+    const vault = render(
+      <ServerToolLine name="vault_list" result="保险箱是空的。" />,
+    );
+    expect(vault.getByText("List credentials").textContent).toBe(
+      "List credentials",
+    );
+    const req = render(
+      <ServerToolLine name="vault_request_secret" result="saved" />,
+    );
+    expect(req.getByText("Request credential").textContent).toBe(
+      "Request credential",
+    );
+  });
+
+  test("setLocale('en') 下浏览器导航主标签为纯英文域名/英文站点名，无中英混排", () => {
+    setLocale("en");
+    const makeStep = (url: string, result?: string) => ({
+      id: "s-en",
+      toolCall: {
+        id: "tc-en",
+        type: "function" as const,
+        function: {
+          name: "computer_navigate",
+          arguments: JSON.stringify({ url }),
+        },
+      },
+      ...(result !== undefined ? { result } : {}),
+    });
+    const ima = makeStep(
+      "https://ima.qq.com/agent-interface",
+      JSON.stringify({
+        ok: true,
+        url: "https://ima.qq.com/agent-interface",
+        title: "ima claw配置",
+      }),
+    );
+    const generic = makeStep(
+      "https://example.com/foo",
+      JSON.stringify({
+        ok: true,
+        url: "https://example.com/foo",
+        title: "Raw Title",
+      }),
+    );
+    const imaDetails = browserStepDetails(ima as never);
+    expect(imaDetails.stepText).toBe("Opened ima settings");
+    expect(CJK.test(imaDetails.stepText)).toBe(false);
+    expect(imaDetails.stepText).not.toContain("ima claw配置");
+    expect(
+      projectBrowserGroup(
+        { kind: "browser", id: "g-en", steps: [ima as never] },
+        { active: false },
+      ).payload.stepLabel,
+    ).toBe("Opened ima settings");
+
+    const genericDetails = browserStepDetails(generic as never);
+    expect(genericDetails.stepText).toBe("Opened example.com");
+    expect(CJK.test(genericDetails.stepText)).toBe(false);
+    const pending = makeStep("https://example.com/foo", undefined);
+    expect(browserStepDetails(pending as never).stepText).toBe(
+      "Opening example.com",
+    );
+  });
+});
+
+describe("内部路径前缀外露根修（单一 isInternalPathLabel 过滤函数）", () => {
+  test("workspace.local 带 api/chat-files 内部路径在 browseChipLabel 与 browser-activity 不外露", () => {
+    expect(isInternalPathLabel("api/chat-files/abc")).toBe(true);
+    expect(isInternalPathLabel("/api/chat-files/abc")).toBe(true);
+    expect(isInternalPathLabel("工作区 · api/chat-files/abc")).toBe(true);
+    expect(
+      isInternalPathLabel("https://workspace.local/api/chat-files/abc"),
+    ).toBe(true);
+
+    const chipDone = browseChipLabel({
+      url: "https://workspace.local/api/chat-files/abc-123/report.md",
+      title: "api/chat-files/abc-123",
+      state: "done",
+    });
+    expect(chipDone).toBe("已打开网页");
+    expect(chipDone).not.toContain("api/chat-files");
+    const chipRun = browseChipLabel({
+      url: "https://workspace.local/api/chat-files/abc",
+      state: "running",
+    });
+    expect(chipRun).not.toContain("api/chat-files");
+
+    const details = browserStepDetails({
+      id: "s-int",
+      toolCall: {
+        id: "c-int",
+        type: "function",
+        function: {
+          name: "computer_navigate",
+          arguments: JSON.stringify({
+            url: "https://workspace.local/api/chat-files/abc",
+          }),
+        },
+      },
+      result: JSON.stringify({
+        ok: true,
+        url: "https://workspace.local/api/chat-files/abc",
+        title: "api/chat-files/abc",
+      }),
+    } as never);
+    expect(details.stepText).not.toContain("api/chat-files");
+    expect(details.stepText).toBe("已打开 页面");
+
+    // stepLabel 显式参数携带内部路径也被同一函数拦截
+    const explicitStep = browserStepDetails({
+      id: "s-exp",
+      toolCall: {
+        id: "c-exp",
+        type: "function",
+        function: {
+          name: "computer_navigate",
+          arguments: JSON.stringify({
+            url: "https://workspace.local/reports/a.md",
+          }),
+        },
+      },
+      result: JSON.stringify({
+        ok: true,
+        url: "https://workspace.local/reports/a.md",
+        stepLabel: "工作区 · api/chat-files/secret.md",
+      }),
+    } as never);
+    expect(explicitStep.stepText).not.toContain("api/chat-files");
+  });
+
+  test("正常用户工作区路径不被误吞", () => {
+    expect(isInternalPathLabel("reports/q4.md")).toBe(false);
+    expect(isInternalPathLabel("/workspace/notes/a.md")).toBe(false);
+    expect(isInternalPathLabel("https://workspace.local/reports/q4.md")).toBe(
+      false,
+    );
+    expect(isInternalPathLabel("api-notes/readme.md")).toBe(false);
+
+    expect(
+      browseChipLabel({
+        url: "https://workspace.local/reports/q4.md",
+        state: "done",
+      }),
+    ).toBe("工作区 · reports/q4.md");
+    expect(
+      browseChipLabel({
+        url: "https://workspace.local/reports/q4.md",
+        title: "季度报告",
+        state: "done",
+      }),
+    ).toBe("季度报告");
+
+    const normalNav = browserStepDetails({
+      id: "s-ok",
+      toolCall: {
+        id: "c-ok",
+        type: "function",
+        function: {
+          name: "computer_navigate",
+          arguments: JSON.stringify({
+            url: "https://workspace.local/reports/q4.md",
+          }),
+        },
+      },
+      result: JSON.stringify({
+        ok: true,
+        url: "https://workspace.local/reports/q4.md",
+        title: "季度报告",
+      }),
+    } as never);
+    expect(normalNav.stepText).toBe("已打开 工作区页面");
   });
 });
