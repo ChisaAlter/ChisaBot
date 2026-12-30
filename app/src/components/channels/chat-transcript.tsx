@@ -30,7 +30,6 @@ import {
 } from "@/components/chat/work-card";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { ChatActivity } from "@/components/panels/chat-activity";
-import { writeClipboard } from "@/components/ui/copy-button";
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -67,6 +66,7 @@ import { useTailFirstMount } from "@/lib/chat/use-tail-first-mount";
 import { splitVirtualTail } from "@/lib/chat/virtual-transcript";
 import { useVirtualTranscript } from "@/lib/chat/virtual-transcript-flag";
 import { isWorkCall, summarizeWork } from "@/lib/chat/work-steps";
+import { writeClipboard } from "@/lib/clipboard";
 import { JUMP_TO_TOOL_CALL } from "@/lib/computers/activity-jump";
 import { useThreadConfirmations } from "@/lib/confirmations";
 import { objectConnectionKey } from "@/lib/connection-key";

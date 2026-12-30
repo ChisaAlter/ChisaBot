@@ -31,7 +31,6 @@ import {
   useState,
 } from "react";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
-import { writeClipboard } from "@/components/ui/copy-button";
 import {
   Dialog,
   DialogContent,
@@ -53,6 +52,7 @@ import {
   resolveFileCopyTargets,
   workspaceDownloadUrl,
 } from "@/lib/chat/workspace-links";
+import { writeClipboard } from "@/lib/clipboard";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import { ReportBrokenChatImageContext } from "@/lib/conversations/tool-renderers";
 import {

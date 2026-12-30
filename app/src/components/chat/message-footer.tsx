@@ -1,8 +1,8 @@
 import { IconCheck, IconCopy, IconLoader2 } from "@tabler/icons-react";
 import { type MouseEvent, memo, type ReactNode, useRef, useState } from "react";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { writeClipboard } from "@/components/ui/copy-button";
 import { useExternalConnection, useTimeout } from "@/hooks";
+import { writeClipboard } from "@/lib/clipboard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useLocale, useT } from "@/lib/i18n";
 import {

@@ -50,21 +50,7 @@ export async function copyText(text: string): Promise<boolean> {
     await writeClipboard(text);
     return true;
   } catch {
-    // 不安全上下文 / 没有权限：退回到选区复制。
-    try {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
@@ -93,9 +79,7 @@ export function RichUiProvider({
     }),
     [surface, ask, refresh, openLink, copy],
   );
-  return (
-    <RichUiContext value={merged}>{children}</RichUiContext>
-  );
+  return <RichUiContext value={merged}>{children}</RichUiContext>;
 }
 
 export function useRichActions(): RichActions {
@@ -160,9 +144,7 @@ export function ChoiceProvider({
     () => ({ picked: effective, pick }),
     [effective, pick],
   );
-  return (
-    <ChoiceContext value={value}>{children}</ChoiceContext>
-  );
+  return <ChoiceContext value={value}>{children}</ChoiceContext>;
 }
 
 /** 这张界面的选项状态；不在对话里（右栏面板）是 null。 */

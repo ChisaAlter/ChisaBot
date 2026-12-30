@@ -442,7 +442,7 @@
     if (!cmd) return;
     const hintEl = $("copyManualHint");
     try {
-      await navigator.clipboard.writeText(cmd);
+      await window.chisabotClipboard.writeText(cmd);
       if (typeof announceStatus === "function") {
         announceStatus(hintEl, "已复制到剪贴板");
       } else {

@@ -1,10 +1,10 @@
+import { writeClipboard } from "@/lib/clipboard";
 import {
   clientDiagnostics,
   type DiagnosticEntry,
   redactDiagnosticDetail,
   redactDiagnosticText,
 } from "@/lib/diagnostics/ring-buffer";
-import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { pcBridge } from "@/lib/pc-bridge";
 import { isStaleChunkError } from "@/lib/stale-chunk";
 
@@ -291,29 +291,11 @@ export async function exportDiagnosticsBundle(): Promise<{
   return { filename, json };
 }
 
-/** 将文本复制到剪贴板（优先 Clipboard API，降级支持 execCommand）。 */
+/** 将文本复制到剪贴板（统一走 @/lib/clipboard 的桥 / Clipboard API / execCommand 链）。 */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (canWriteClipboard()) {
-    try {
-      await writeClipboard(text);
-      return true;
-    } catch {
-      // Fallback to textarea copy below.
-    }
-  }
-  if (typeof document === "undefined") return false;
   try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    textarea.remove();
-    return ok;
+    await writeClipboard(text);
+    return true;
   } catch {
     return false;
   }
