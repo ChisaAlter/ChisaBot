@@ -4,6 +4,19 @@
 
 **适用范围**：旧屏不强制重做；新改的界面必须遵守本手册；顺手修你碰到的违规，不要全站扫荡。历史设计记录见文末附录。
 
+## 最高优先级红线（团队铁律）
+
+> 所有的前端，都只保留一套最终的方案和样式。严禁多套方案叠加
+
+1. **前端单一方案与样式硬红线（Chisa 原话，一字不差）**：上方原句为最高前端红线。
+   - 同一组件/模式只保留一套最终实现和一套样式规则；修样式直接删旧规则，严禁叠更高优先级覆盖。
+   - 组件只用 `app/src/components/ui/` 唯一原语；颜色只走 `app/src/styles/tokens.css` 令牌，严禁裸 hex/rgb。
+   - 禁止新建带版本号的全局样式文件（如 `xxx-v94.css`）；未经 Chisa 批准，不写前端底座重构代码；前端大改须先给 Chisa 方案与隔离环境真图获批。
+2. **优先级与现行静态门禁关系**：本节优先级高于下文「旧屏不强制重做」、历史兼容或旧屏惯例等宽松表述，新改与修改界面均须先满足本节红线；本节不推翻 `tokens.css` 令牌、`ui` 原语、`scripts/check-arch.ts`（`bun run check` / `bun run check:arch`）等现行静态门禁，它们继续作为底线强制执行。
+3. **生产 PR 与合并门禁**：写码线程只准推 feature 分支并用 `gh pr create` 开 PR，严禁直推/合并 `main`、严禁 `--admin`、严禁写码线程自行给 PR 打 `chisabot/local-ci` 状态、严禁自行部署生产。GitHub Actions 云 CI 因额度限制秒拒，不依赖也不加 `run-heavy-ci`；合并权唯一归属北辰 Captain，确认独立 QA 对精确完整 head SHA 打了 `chisabot/local-ci=success` 且分支最新（strict）后，仅由北辰用 `gh pr merge <N> --repo ChisaAlter/ChisaBot --merge --match-head-commit <完整head sha>` 合并。
+4. **独立 QA 门禁**：只有独立 QA 验证线程（与写码线程分开、只验证不写产品功能代码）在本地 Linux 隔离环境跑完 `bun run check`、`bun run build`、`bun run test:server` 与隔离发消息链路验证（涉及 Windows 壳打包时加跑 Windows 验证）后，才有权对精确完整 head SHA 用 `gh api` 打 `context=chisabot/local-ci`（通过 `success`，不过只能 `failure` 或 `pending`）。
+5. **隔离验证红线**：UI 复现、测试与截图一律在独立实例（独立端口、独立 PGlite/Postgres 数据库、独立 userData/浏览器 profile）进行；严禁在 Chisa 真实账号/真实对话里建测试数据，严禁关闭或抢占 Chisa 正在用的窗口、严禁接管鼠标键盘。
+
 ## §0 原则
 
 1. **Calm by default**：默认安静、克制，不抢注意力；状态只在需要时出现。

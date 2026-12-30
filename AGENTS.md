@@ -2,6 +2,27 @@
 
 面向编码智能体与维护者的项目级工程红线、门禁命令与运行时陷阱单信源。架构全貌见 [docs/architecture.md](docs/architecture.md)，部署与发版见 [docs/deploy.md](docs/deploy.md) 与 [docs/release.md](docs/release.md)。
 
+## 生产门禁与团队协作铁律（北辰团队）
+
+> 本节为团队最高优先级协作与生产门禁铁律，与下文既有工程命令、领域红线、运行时陷阱并存；若历史表述与本节门禁冲突，以本节为准。既有构建/检查命令、领域红线、`tokens.css` 与 `check-arch` 规则继续有效。
+
+1. **前端单一方案与样式硬红线（Chisa 原话，一字不差）**：
+
+   > 所有的前端，都只保留一套最终的方案和样式。严禁多套方案叠加
+
+   - 同一组件/模式只保留一套最终实现和一套样式规则；修样式直接删旧规则，严禁叠更高优先级覆盖。
+   - 组件只用 `app/src/components/ui/` 唯一原语；颜色只走 `app/src/styles/tokens.css` 令牌，严禁裸 hex/rgb。
+   - 禁止新建带版本号的全局样式文件（如 `xxx-v94.css`）；未经 Chisa 批准，不写前端底座重构代码。
+   - 本前端红线优先级高于「旧屏不强制重做」、历史兼容或旧屏惯例等宽松表述，但不推翻 `tokens.css`、`ui` 原语、`check-arch` 等现行静态门禁。
+2. **PR 与合并门禁**：所有写码线程只准在 feature 分支推送并用 `gh pr create` 开 PR，严禁直推/合并 `main`、严禁 `--admin` 绕过、严禁写码线程自行给 PR 打 `chisabot/local-ci` 状态、严禁自行部署生产。
+3. **独立 QA 与 local-ci**：只有独立 QA 验证线程（与写码线程分开、只验证不写产品功能代码）在隔离环境跑完本地 Linux 验证后，才有权对精确完整 head SHA 用 `gh api` 打 commit status `context=chisabot/local-ci`（通过才打 `state=success`，不过只能打 `failure` 或 `pending`）。门禁检查为本地 Linux 的 `bun run check`、`bun run build`、`bun run test:server` 与隔离发消息链路验证（涉及 Windows 壳打包时加跑 Windows 验证）。
+4. **云 CI 现状与准入门禁**：GitHub Actions 云 CI 因账号额度限制目前秒拒，不要依赖它也不要加 `run-heavy-ci`；以必需状态 `chisabot/local-ci=success` 与分支最新（strict）为准。
+5. **合并权唯一归属北辰 Captain**：确认 QA 对精确 head 打了 `chisabot/local-ci=success` 且分支最新后，只由北辰执行 `gh pr merge <N> --repo ChisaAlter/ChisaBot --merge --match-head-commit <完整head sha>`。
+6. **部署与热修纪律**：非热修改动攒每日最多一次上线窗口（Chisa 指定上线除外）；线上出现发消息/核心链路不可用级问题时立即冻结其它合并与部署，全库只留 1 条热修线。生产部署只能由北辰通过宿主机更新器执行（先 `request.sh status` 确认空闲，再 `ACTOR=beichen /opt/chisabot-updater/request.sh update-exact <完整 main merge sha>`，核 `/api/version` 的 `buildId`/`commit` 与 `/health`），严禁子线程各自 `docker compose up` 或绕过更新器。
+7. **隔离验证红线**：所有复现、测试、截图一律在独立实例（独立端口、独立 PGlite/Postgres 数据库、独立 userData/浏览器 profile）进行；严禁在 Chisa 的真实账号/真实对话里建测试数据，严禁关闭或抢占 Chisa 正在用的窗口、严禁接管鼠标键盘。
+8. **模型与并发纪律**：团队统一模型 `moonshotai/kimi-k3.2-flash`（reasoning high，Kimi 限额时兜底 `particle/particle-1`）；写码线程常态最多同时 2 条，同一状态机（收件箱/队列/暂停/插话）或同一全局样式文件同一时刻只准 1 条写码线程；严禁 swarm。旧小爱团队未合分支只读参考，不直接合并或 cherry-pick。
+9. **证据汇报**：汇报必须附精确 commit SHA、部署 `buildId`（涉及时）、隔离环境真实截图与测试输出摘要，禁止只报「自测全绿」；大改/产品方向/改设置语义/前端大改须先给 Chisa 方案与真图获批，普通 bug 小步热修经独立 QA 绿门禁后由北辰合并上线并直接报 Chisa。
+
 ## 命令清单（Commands）
 
 - **提交前自动钩子**：`bun install`（经跨平台 `prepare` 脚本 `bun scripts/setup-githooks.ts`）与 `.agents/setup.sh` 仅在本地尚未设置 `core.hooksPath` 时自动写入 `git config core.hooksPath .githooks`（不会覆盖既有自定义配置），在每次 `git commit` 时执行 `.githooks/pre-commit` → `bun scripts/pre-commit.ts`（对暂存文件运行 `biome check --formatter-enabled=false --error-on-warnings` 与 `bun run check:arch`）。如需手动启用或本地复跑，可执行 `git config core.hooksPath .githooks` 或 `bun scripts/pre-commit.ts`。
