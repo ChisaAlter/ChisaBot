@@ -1338,8 +1338,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 .a-monolith .glass-rail.a-rail {
   padding: 0;
   max-width: min(43vw, calc(100vw - var(--side-w) - 412px));
-  background: transparent;
-  border-left: 0;
+  background: var(--surface-panel);
+  border-inline-start: 1px solid var(--line);
 }
 
 .a-monolith.side-collapsed .glass-rail.a-rail { max-width: min(52vw, 600px); }
@@ -1347,8 +1347,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 .a-monolith .glass-rail.a-rail > .rail-card {
   max-width: 100%;
   gap: 0;
-  background: light-dark(#f3f6fa, #27292e);
-  border-radius: var(--r-xl);
+  border-radius: 0;
 }
 
 :is(.a-monolith .a-rail, .rail-sheet) .rail-head {
@@ -1357,8 +1356,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   gap: 6px;
 }
 
-.rail-sheet .rail-head {
-  border-bottom: 1px solid light-dark(#e4e6eb, #404249);
+.rail-sheet .rail-head,
+.a-rail .rail-head:has(.rail-tabs) {
+  border-bottom: 1px solid var(--line);
 }
 
 :is(.a-monolith .a-rail, .rail-sheet) .rail-tabs.lg-tabs {
@@ -1383,9 +1383,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   min-width: 40px;
   height: 100%;
   padding: 0 5px;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 400;
-  color: var(--ink-3);
+  color: var(--text-muted);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -1393,11 +1393,11 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 .rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item:hover {
-  color: var(--ink-1);
+  color: var(--text-heading);
 }
 
 .rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item[data-active="true"] {
-  color: var(--ink-1);
+  color: var(--text-heading);
   font-weight: 600;
 }
 
@@ -1408,7 +1408,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   left: calc(50% - 12px);
   width: 24px;
   height: 2px;
-  border-radius: 2px;
   background: currentColor;
 }
 
@@ -1438,6 +1437,10 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   gap: 12px;
 }
 
+.rail-card .glass-rail-scroll:is(.rail-log-scroll, .rail-panels-scroll) {
+  padding: var(--sp-4);
+}
+
 .rail-head-icon .rail-tabs-count {
   position: absolute;
   top: -2px;
@@ -1455,9 +1458,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   gap: 5px;
   min-height: 30px;
   padding: 5px 8px;
-  border-radius: 9px;
-  color: var(--ink-3);
-  font-size: 12px;
+  border-radius: var(--r-8);
+  color: var(--text-body);
+  font-size: var(--fs-12);
 }
 
 .rail-return {
@@ -1494,13 +1497,17 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   border-top: 1px solid var(--line);
 }
 
-.rail-card .rail-personal {
-  flex: none;
-  padding: 12px 14px;
-  border-radius: var(--r-bubble);
-  background: var(--surface-solid-elevated);
-  color: var(--ink-2);
-  box-shadow: var(--shadow-1);
+.rail-card .rail-item[data-surface] {
+  --lg-solid-bg: var(--surface-card);
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-card);
+  backdrop-filter: none;
+  box-shadow: none;
+  color: var(--text-body);
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
@@ -1511,23 +1518,71 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   box-shadow: none;
 }
 
+.rail-personal { flex: none; container: rail-personal / inline-size; }
+.rail-personal > p { margin-block: var(--sp-1) var(--sp-3); }
+
 .rail-personal header {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-2);
+  margin-inline-end: calc(-1 * var(--sp-2));
 }
 
 .rail-personal h3 {
   flex: 1;
   min-width: 0;
-  color: var(--ink-1);
-  font-size: 14px;
+}
+
+.rail-personal h3,
+.rail-turn-head h3,
+.rail-past > summary {
+  color: var(--text-heading);
+  font-size: var(--fs-14);
   font-weight: 600;
 }
 
-.rail-personal small { color: var(--ink-3); margin-inline: 3px; }
+.rail-personal small {
+  color: var(--text-muted);
+  margin-inline: var(--sp-2);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .rail-personal label { cursor: pointer; }
+.rail-personal label input { accent-color: var(--text-heading); }
+
+@container rail-personal (max-width: 220px) {
+  .rail-personal header { gap: 0; }
+  .rail-personal small { margin-inline: 0 var(--sp-1); }
+  .rail-personal .rail-head-icon { max-width: var(--ctl-2xs); }
+}
+
+.rail-item .live-panel-head { margin-inline-end: calc(-1 * var(--sp-2)); }
+.rail-item .live-panel-grip {
+  width: var(--ctl-2xs);
+  margin-inline-start: calc(-1 * var(--sp-3));
+}
+.rail-item .live-panel-collapse { min-height: var(--ctl-2xs); }
+.rail-item .live-panel-collapse .live-panel-title { min-width: 0; white-space: normal; }
+.rail-item .live-panel-time { flex-shrink: 1; white-space: normal; }
+.rail-item .live-panel-foot { padding-block: var(--sp-2) var(--sp-1); }
+.rail-item .live-panel-src-more { min-height: var(--ctl-2xs); }
+.rail-item .jr-kv-row { min-height: var(--ctl-lg); align-items: center; }
+.rail-item .jr-kv-row :is(.jr-kv-k, .jr-kv-v) { white-space: normal; }
+.rail-item .jr-kv-v { font-weight: 600; }
+
+.rail-item .live-panel-body :is(.jr-card, .jr-metric, .jr-carousel-item > .jr-stack),
+.rail-item :is(.live-panel-model-notice, .live-panel-error) {
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.rail-item .live-panel-error { color: var(--sem-warn); }
+.rail-item .live-panel-body .jr-metric.is-tinted::after { content: none; }
 
 .rail-card .rail-head-icon.live-panel-pin[aria-pressed="true"] {
   color: var(--accent-ink);
@@ -1545,7 +1600,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 .rail-activity-note {
   padding: 25px 10px;
   text-align: center;
-  color: var(--ink-3);
+  color: var(--text-muted);
   font-size: var(--fs-13);
 }
 
@@ -1554,45 +1609,67 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   text-align: left;
 }
 
+.rail-activity {
+  container: rail-activity / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.rail-history {
+  margin: var(--sp-2) var(--sp-1) 0;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
 .rail-turn-jump {
-  padding-left: 6px;
+  width: 100%;
+  justify-content: space-between;
+  padding-inline: 0;
+  margin-top: var(--sp-2);
   font-size: var(--fs-13);
 }
 
 .rail-turn-head {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  padding-left: 6px;
-  min-height: 32px;
-  color: var(--ink-3);
-  font-size: var(--fs-13);
+  gap: var(--sp-1) var(--sp-4);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-12);
 }
 
-.rail-turn-head svg { width: 14px; height: 14px; }
-.rail-action-list { margin: 5px 0 0; padding: 0; list-style: none; }
-.rail-action { position: relative; padding-bottom: 5px; }
-.rail-action:not(:last-child)::before {
-  content: "";
-  position: absolute;
-  top: 35px;
-  bottom: -7px;
-  left: 20px;
-  width: 1px;
-  background: var(--line-strong);
+.rail-turn-head [role="status"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--ctl-2xs);
 }
+
+.rail-turn-head button {
+  margin-inline-start: auto;
+  min-height: var(--ctl-xs);
+  padding: var(--sp-1) 0;
+}
+
+.rail-turn-head svg { width: var(--icon-xs); height: var(--icon-xs); }
+.rail-turn-head [data-turn-status="done"] svg { color: var(--sem-success); }
+.rail-action-list { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
 
 .rail-activity summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  border-radius: 11px;
-  padding: 7px 6px;
+  gap: var(--sp-3);
+  border-radius: var(--r-8);
   list-style: none;
   cursor: pointer;
-  font-size: var(--fs-13);
 }
 
+.rail-past > summary { justify-content: space-between; min-height: var(--ctl-xs); }
+.rail-past .rail-turn-jump { margin-top: 0; }
+.rail-past .rail-action-detail { margin-bottom: var(--sp-1); }
+.rail-action summary { padding-block: 6px; }
 .rail-activity summary::-webkit-details-marker { display: none; }
 .rail-activity summary:hover,
 .rail-return:hover,
@@ -1604,67 +1681,69 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   place-items: center;
   align-self: flex-start;
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--surface-solid-elevated);
-  color: var(--ink-3);
-  box-shadow: var(--shadow-1);
+  width: var(--icon-sm);
+  height: var(--icon-lg);
 }
 
-.rail-action[data-status="done"] .rail-action-mark { color: var(--sem-success); }
-.rail-action[data-status="running"] .rail-action-mark { color: var(--accent-ink); background: var(--accent-soft); }
-.rail-action[data-status="waiting"] .rail-action-mark { color: var(--sem-warn); background: var(--sem-warn-soft); }
-.rail-action[data-status="failed"] .rail-action-mark { color: var(--sem-danger); background: var(--sem-danger-soft); }
+.rail-activity :is([data-status="running"], [data-turn-status="running"]) svg:first-child { color: var(--accent-ink); }
+.rail-activity :is([data-status="waiting"], [data-turn-status="waiting"]) svg:first-child { color: var(--sem-warn); }
+.rail-activity :is([data-status="failed"], [data-turn-status="failed"]) svg:first-child { color: var(--sem-danger); }
 .rail-action-copy { flex: 1; min-width: 0; }
-.rail-action-label { color: var(--ink-1); font-weight: 500; line-height: 1.55; overflow-wrap: anywhere; }
+.rail-action-label { color: var(--text-heading); font-weight: 500; line-height: 1.55; }
 .rail-action-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: var(--sp-2);
   margin-top: 2px;
-  font-size: 12px;
-  color: var(--ink-3);
+  font-size: var(--fs-12);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.rail-action-chevron { flex: none; color: var(--ink-4); }
+.rail-action-chevron { flex: none; color: var(--text-muted); }
 .rail-activity details[open] > summary .rail-action-chevron { transform: rotate(90deg); }
 .rail-action-detail {
-  display: grid;
-  justify-items: start;
-  gap: 5px;
-  margin: 2px 5px 8px 43px;
-  padding: 10px;
-  border-radius: var(--r-12);
-  background: var(--surface-solid-elevated);
-  color: var(--ink-3);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  margin-block: var(--sp-1) var(--sp-3);
+  margin-inline-start: calc(var(--icon-sm) + var(--sp-3));
+  border-inline-start: 1px solid var(--line-strong);
+  padding-inline-start: var(--sp-3);
+  color: var(--text-muted);
 }
 
-.rail-action-detail :is(a, button) { color: var(--accent-ink); padding-inline: 3px; }
-.rail-past { margin-top: 8px; padding-top: 5px; border-top: 1px solid var(--line); }
-.rail-past > summary { gap: 5px; color: var(--ink-3); }
+.rail-action-detail :is(code, span) { width: 100%; }
+.rail-action-detail code { color: var(--text-body); font-size: var(--fs-12); }
+.rail-action-detail :is(a, button) {
+  color: var(--accent-ink);
+  min-height: var(--ctl-2xs);
+  padding: 0;
+}
+
+@container rail-activity (max-width: 240px) {
+  .rail-card .rail-activity .rail-item { padding-inline: var(--sp-3); }
+  .rail-action summary { gap: var(--sp-2); }
+  .rail-action-detail {
+    margin-inline-start: var(--ctl-2xs);
+    padding-inline-start: var(--sp-2);
+    column-gap: var(--sp-2);
+  }
+}
 
 @media (pointer: coarse) {
   .rail-activity :is(button, a, summary), .rail-handoff, .rail-return { min-height: 44px; }
 }
 
-/* 右栏与窄窗抽屉空态卡片升级为清透液态玻璃卡 */
-:is(.a-monolith .a-rail, .rail-sheet) .rail-empty {
-  border-radius: var(--r-bubble);
-  padding: 20px 16px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
-}
+.rail-card .rail-item.rail-empty { padding-block: 20px; }
 
 /* 窄窗水晶抽屉：严贴 48px 顶带下沿，左右对称留白 */
 .rail-sheet.lg-surface[data-slot="sheet-content"] {
   padding: 0;
-  background: var(--glass-bg-popover);
-  --surface-blur: var(--filter-card);
+  gap: 0;
+  --surface-bg-solid: var(--surface-panel);
+  background: var(--surface-panel);
+  --surface-blur: none;
   border-left: 1px solid var(--glass-border-strong);
   box-shadow: -12px 0 36px rgba(0, 0, 0, 0.1);
 }

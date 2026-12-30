@@ -1092,8 +1092,8 @@ const LivePanelCard = memo(function LivePanelCard({
   return (
     <article
       aria-busy={building || busy || undefined}
-      className="glass-card live-panel"
-      data-surface="inset"
+      className="rail-item live-panel"
+      data-surface="elevated"
       data-collapsed={collapsed || undefined}
       data-has-live={dataSources.length > 0 || undefined}
       data-live-panel={panel.id}
@@ -1225,7 +1225,6 @@ const LivePanelCard = memo(function LivePanelCard({
         {panel.modelNotice && !building ? (
           <p
             className="live-panel-model-notice"
-            data-surface="inset"
             data-testid="panel-model-notice"
             role="note"
           >

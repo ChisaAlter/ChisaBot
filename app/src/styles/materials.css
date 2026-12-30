@@ -771,7 +771,7 @@ html .dyn-compact-shell[data-backdrop-isolated] > .dyn-compact-view {
 html
   :is(
     [data-surface="bubble"],
-    .jr-card,
+    .jr-card:not(:where(.live-panel-body .jr-card)),
     .cf-card:not([data-surface="inset"]):not([data-state="approved"]):not(
       [data-state="denied"]
     ):not([data-state="expired"]):not([data-state="cancelled"]),

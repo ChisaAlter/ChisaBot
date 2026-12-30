@@ -269,9 +269,14 @@ export function PersonalPanels({
           const isPinned = item.id === pinned;
           const tasks = item.kind === "list" ? lines(item.text) : [];
           return (
-            <Card className="rail-personal" data-private="" key={item.id}>
+            <Card
+              className="rail-item rail-personal"
+              data-surface="elevated"
+              data-private=""
+              key={item.id}
+            >
               <header>
-                <h3>{item.title}</h3>
+                <h3 dir="auto">{item.title}</h3>
                 {tasks.length ? (
                   <small>
                     {item.checked.length} / {tasks.length}
@@ -286,7 +291,7 @@ export function PersonalPanels({
                   }
                   type="button"
                 >
-                  <IconPin className="size-4" />
+                  <IconPin aria-hidden className="size-4" />
                 </button>
                 <button
                   aria-label="编辑面板"
@@ -294,7 +299,7 @@ export function PersonalPanels({
                   onClick={() => setEditing(item)}
                   type="button"
                 >
-                  <IconPencil className="size-4" />
+                  <IconPencil aria-hidden className="size-4" />
                 </button>
                 {!pinnedOnly ? (
                   <button
@@ -303,7 +308,7 @@ export function PersonalPanels({
                     onClick={() => remove(item)}
                     type="button"
                   >
-                    <IconTrash className="size-4" />
+                    <IconTrash aria-hidden className="size-4" />
                   </button>
                 ) : null}
               </header>
@@ -312,11 +317,13 @@ export function PersonalPanels({
               ) : null}
               {item.kind === "workspace" ? <Workspace botId={botId} /> : null}
               {item.kind === "note" ? (
-                <p className="whitespace-pre-wrap">{item.text}</p>
+                <p className="whitespace-pre-wrap leading-7" dir="auto">
+                  {item.text}
+                </p>
               ) : null}
               {tasks.map((task, index) => (
                 <label
-                  className="flex items-center gap-2 py-1.5"
+                  className="flex min-h-10 items-center gap-3 py-1.5"
                   key={JSON.stringify([task, index])}
                 >
                   <input
@@ -341,6 +348,7 @@ export function PersonalPanels({
                     }}
                   />
                   <span
+                    dir="auto"
                     className={
                       item.checked.includes(index)
                         ? "text-muted-foreground line-through"

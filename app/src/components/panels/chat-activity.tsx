@@ -1,8 +1,10 @@
 import {
   IconActivity,
+  IconArrowUpRight,
   IconBrowser,
   IconCheck,
   IconChevronRight,
+  IconCircleCheck,
   IconClockPause,
   IconExclamationMark,
   IconFilePencil,
@@ -16,6 +18,7 @@ import {
 import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ActivityTurn } from "@/components/channels/transcript/turn-compaction";
+import { Card } from "@/components/ui/skyglass";
 import { useInterval } from "@/hooks";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { useLiveToolCallArgs } from "@/lib/chat/session-client";
@@ -38,7 +41,7 @@ import { describeWorkerStep } from "../../../../shared/work-step";
 import { ActivityTargetContext } from "./activity-outlet";
 
 const states = {
-  done: { label: "已完成", icon: IconCheck },
+  done: { label: "已完成", icon: IconCircleCheck },
   running: { label: "执行中", icon: IconActivity },
   waiting: { label: "等待确认", icon: IconClockPause },
   failed: { label: "未完成", icon: IconExclamationMark },
@@ -66,7 +69,9 @@ function actionIcon(tool: string) {
     case "device_run_command":
       return IconTerminal2;
     default:
-      return tool.startsWith("computer_") || tool === "web_fetch" ? IconBrowser : IconCheck;
+      return tool.startsWith("computer_") || tool === "web_fetch"
+        ? IconBrowser
+        : IconCheck;
   }
 }
 
@@ -112,8 +117,6 @@ const ActionRow = memo(function ActionRow({
     ? name.replace("browser_", "computer_")
     : name;
   const Icon = status === "done" ? actionIcon(tool) : StatusIcon;
-  const description =
-    describeWorkerStep(tool, values)?.replace(/^正在/, "") || "更新计划";
   const workspaceFile =
     (name === "computer_read_file" || name === "computer_write_file") &&
     typeof values.path === "string"
@@ -124,6 +127,9 @@ const ActionRow = memo(function ActionRow({
     name: workspaceFile.fileName,
     canonicalPath: workspaceFile.workspacePath,
   };
+  const description = workspaceFile
+    ? `${name === "computer_read_file" ? "读文件" : "写文件"} ${workspaceFile.fileName}`
+    : describeWorkerStep(tool, values)?.replace(/^正在/, "") || "更新计划";
   const formattedTime = (() => {
     if (!createdAt) return null;
     const date = new Date(createdAt);
@@ -137,7 +143,7 @@ const ActionRow = memo(function ActionRow({
             <Icon aria-hidden className="size-3.5" />
           </span>
           <span className="rail-action-copy">
-            <span className="rail-action-label" data-private="">
+            <span className="rail-action-label" data-private="" dir="auto">
               {description}
             </span>
             <span className="rail-action-meta">
@@ -155,7 +161,9 @@ const ActionRow = memo(function ActionRow({
         <div className="rail-action-detail">
           <code>{name}</code>
           {workspaceFile ? (
-            <span data-private="">{workspaceFile.workspacePath}</span>
+            <span data-private="" dir="auto">
+              {workspaceFile.workspacePath}
+            </span>
           ) : null}
           {preview && status === "done" && isPreviewableFile(preview) ? (
             <a
@@ -237,14 +245,15 @@ function TurnActions({
     replaying ? 950 : null,
   );
   const status = waiting
-    ? "等待确认"
+    ? "waiting"
     : turn.live
-      ? "执行中"
+      ? "running"
       : turn.stopped
-        ? "已停止"
+        ? "stopped"
         : turn.answered
-          ? "已完成"
-          : "未完成";
+          ? "done"
+          : "failed";
+  const { label, icon: StatusIcon } = states[status];
   const jump = () => {
     if (drawer) setPanelSheetOpen(false);
     activity.onJump(turn.key);
@@ -252,7 +261,15 @@ function TurnActions({
   return (
     <>
       <div className="rail-turn-head">
-        <span role="status">{replaying ? "回放中" : status}</span>
+        {current ? <h3>{"本轮"}</h3> : null}
+        <span role="status" data-turn-status={replaying ? "replay" : status}>
+          {replaying ? (
+            <IconPlayerPlay aria-hidden />
+          ) : (
+            <StatusIcon aria-hidden />
+          )}
+          {replaying ? "回放中" : label}
+        </span>
         {canReplay ? (
           <button onClick={() => setReplay(replaying ? null : 1)} type="button">
             {replaying ? (
@@ -291,7 +308,7 @@ function TurnActions({
       )}
       <button className="rail-turn-jump" onClick={jump} type="button">
         {waiting ? "回到对话确认" : "定位到对话"}
-        <IconChevronRight aria-hidden className="size-3.5" />
+        <IconArrowUpRight aria-hidden className="size-3.5" />
       </button>
     </>
   );
@@ -313,13 +330,13 @@ function PastTurn({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
+        <span data-private="" dir="auto">
+          {turn.title}
+        </span>
         <IconChevronRight
           aria-hidden
           className="rail-action-chevron size-3.5"
         />
-        <span className="truncate" data-private="">
-          {turn.title}
-        </span>
       </summary>
       {open ? (
         <TurnActions
@@ -347,29 +364,30 @@ export function ChatActivity(props: ActivityProps) {
   if (!latest && !props.live) return null;
   return createPortal(
     <section aria-label="当前话题动态" className="rail-activity">
-      {latest ? (
-        <TurnActions
-          activity={props}
-          current
-          drawer={target.drawer}
-          key={latest.key}
-          turn={latest}
-        />
-      ) : (
-        <p className="rail-activity-note" role="status">
-          {"正在回复…"}
-        </p>
-      )}
+      <Card className="rail-item" data-surface="elevated" key={latest?.key}>
+        {latest ? (
+          <TurnActions
+            activity={props}
+            current
+            drawer={target.drawer}
+            turn={latest}
+          />
+        ) : (
+          <p className="rail-activity-note" role="status">
+            {"正在回复…"}
+          </p>
+        )}
+      </Card>
+      {props.turns.length > 1 ? (
+        <h3 className="rail-history">{"此前"}</h3>
+      ) : null}
       {props.turns
         .slice(0, -1)
         .reverse()
         .map((turn) => (
-          <PastTurn
-            activity={props}
-            drawer={target.drawer}
-            key={turn.key}
-            turn={turn}
-          />
+          <Card className="rail-item" data-surface="elevated" key={turn.key}>
+            <PastTurn activity={props} drawer={target.drawer} turn={turn} />
+          </Card>
         ))}
     </section>,
     target.node,
