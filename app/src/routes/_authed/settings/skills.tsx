@@ -682,7 +682,9 @@ function SkillImportDialog({
                   rows={7}
                   value={markdown}
                 />
-                <FieldDescription>{"支持 --- Frontmatter ---"}</FieldDescription>
+                <FieldDescription>
+                  {"支持 --- Frontmatter ---"}
+                </FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="skill-import-slug">
@@ -973,11 +975,16 @@ function SkillDialog({
           >
             <DialogBody className="mt-4">
               <FieldGroup>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="skill-title">
-                      {"标题"}
-                      <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field className="min-w-0">
+                    <FieldLabel
+                      className="whitespace-nowrap"
+                      htmlFor="skill-title"
+                    >
+                      <span className="shrink-0" data-label-text>
+                        {"标题"}
+                      </span>
+                      <span className="font-normal text-xs text-muted-foreground">
                         {"必填"}
                       </span>
                     </FieldLabel>
@@ -999,13 +1006,16 @@ function SkillDialog({
                       value={form.title}
                     />
                   </Field>
-                  <Field>
-                    <FieldLabel htmlFor="skill-slug">
-                      {"名字"}
-                      <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-                        {skill
-                          ? "不能改"
-                          : "必填，小写字母、数字、连字符；按标题自动生成"}
+                  <Field className="min-w-0">
+                    <FieldLabel
+                      className="whitespace-nowrap"
+                      htmlFor="skill-slug"
+                    >
+                      <span className="shrink-0" data-label-text>
+                        {"名字"}
+                      </span>
+                      <span className="font-normal text-xs text-muted-foreground">
+                        {skill ? "不能改" : "必填"}
                       </span>
                     </FieldLabel>
                     <Input
@@ -1024,18 +1034,20 @@ function SkillDialog({
                       placeholder={"weekly-report"}
                       value={form.slug}
                     />
-                    {!skill && form.slug && !slugOk ? (
-                      <FieldDescription>
-                        {"2–40 个字符，首尾不能是连字符。"}
-                      </FieldDescription>
-                    ) : null}
+                    <FieldDescription>
+                      {!skill && form.slug && !slugOk
+                        ? "小写字母、数字、连字符，2–40 个字符且首尾不能是连字符。"
+                        : "小写字母、数字、连字符；按标题自动生成"}
+                    </FieldDescription>
                   </Field>
                 </div>
-                <Field>
-                  <FieldLabel htmlFor="skill-summary">
-                    {"什么时候用"}
-                    <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-                      {"一句话，机器人靠它判断要不要加载"}
+                <Field className="min-w-0">
+                  <FieldLabel
+                    className="whitespace-nowrap"
+                    htmlFor="skill-summary"
+                  >
+                    <span className="shrink-0" data-label-text>
+                      {"什么时候用"}
                     </span>
                   </FieldLabel>
                   <Input
@@ -1048,11 +1060,19 @@ function SkillDialog({
                     placeholder={"用户让我写本周工作周报时"}
                     value={form.summary}
                   />
+                  <FieldDescription>
+                    {"一句话，机器人靠它判断要不要加载"}
+                  </FieldDescription>
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="skill-instructions">
-                    {"方法说明"}
-                    <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                <Field className="min-w-0">
+                  <FieldLabel
+                    className="whitespace-nowrap"
+                    htmlFor="skill-instructions"
+                  >
+                    <span className="shrink-0" data-label-text>
+                      {"方法说明"}
+                    </span>
+                    <span className="font-normal text-xs text-muted-foreground">
                       {"必填，支持 Markdown"}
                     </span>
                   </FieldLabel>
@@ -1068,10 +1088,18 @@ function SkillDialog({
                     value={form.instructions}
                   />
                 </Field>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="skill-requires-tools">
-                      {"依赖工具（requiresTools）"}
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field className="min-w-0">
+                    <FieldLabel
+                      className="whitespace-nowrap"
+                      htmlFor="skill-requires-tools"
+                    >
+                      <span className="shrink-0" data-label-text>
+                        {"依赖工具"}
+                      </span>
+                      <span className="font-normal text-xs text-muted-foreground">
+                        {"requiresTools"}
+                      </span>
                     </FieldLabel>
                     <Input
                       className="font-mono text-xs"
@@ -1091,9 +1119,14 @@ function SkillDialog({
                     </FieldDescription>
                   </Field>
                   {!readOnly ? (
-                    <Field>
-                      <FieldLabel htmlFor="skill-reason">
-                        {"本次版本备注"}
+                    <Field className="min-w-0">
+                      <FieldLabel
+                        className="whitespace-nowrap"
+                        htmlFor="skill-reason"
+                      >
+                        <span className="shrink-0" data-label-text>
+                          {"本次版本备注"}
+                        </span>
                       </FieldLabel>
                       <Input
                         id="skill-reason"

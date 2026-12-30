@@ -32,11 +32,11 @@ import {
   navGroups,
   type SettingsViewer,
 } from "@/lib/settings/registry";
+import { cn } from "@/lib/utils";
 
 /**
- * 左栏分层：上级是设置组（可折叠），组内是子项。
- * 「常规」页自己的四个分区（常规/外观/快捷键/个性化）展开在顶层分组里。
- * 展开的持久化：当前页所在的组总是展开；其余组按 localStorage 记忆，没记过时默认展开。
+ * 设置导航：分组标题只做静态分区标识（不可折叠），全部入口直列可滚动、一次点达。
+ * 窄窗抽屉里点击任意项由 NavRow 统一自动收起抽屉，行为一致。
  */
 function preferenceGroups(
   viewer: SettingsViewer,
@@ -72,10 +72,6 @@ function preferenceGroups(
     if (!items.length) continue;
     groups.push({
       label: settingsGroupLabel(group.id, locale) ?? group.label,
-      collapsible: {
-        storageKey: `chisabot-settings-group-${group.id}`,
-        defaultOpen: true,
-      },
       items,
     });
   }
@@ -141,6 +137,9 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
           ) : undefined
         }
         {...props}
+        className={cn(props.className, "settings-section-rail")}
+        drawerClassName="settings-section-rail"
+        mobileWidth="min(85vw, 320px)"
       />
     </>
   );

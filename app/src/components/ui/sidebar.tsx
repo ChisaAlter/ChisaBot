@@ -241,6 +241,8 @@ function Sidebar({
   variant = "sidebar",
   collapsible = "offcanvas",
   className,
+  mobileWidth,
+  drawerClassName,
   children,
   dir,
   parked = false,
@@ -249,6 +251,10 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  /** 窄窗抽屉的宽度表达式（写入抽屉自身 --sidebar-width）；不传沿用桌面列宽推导。 */
+  mobileWidth?: string;
+  /** 窄窗抽屉容器上的附加布局类名（Sheet portal 到 body，默认不吃 Sidebar 外层 className）。 */
+  drawerClassName?: string;
   /**
    * 挂着但这会儿不是当前的左栏（聊天左栏在设置 / 管理里留着不卸载，`LeftRail`）：不接返回键、不拨
    * `has-collapsed-sidebar`、手机抽屉不跟着 `openMobile` 打开——这些都归当前那个左栏。外面那层负责把它藏起来。
@@ -317,14 +323,15 @@ function Sidebar({
           // 统一抽屉表面与拓扑：所有移动端/窄窗（isMobile <=768px）统一采用全高 .hk-drawer，干净覆盖顶栏与灵动岛。
           className={cn(
             "sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 p-0 text-sidebar-foreground glass hk-drawer bg-sidebar",
+            drawerClassName,
           )}
           overlayClassName="hk-drawer-overlay"
           showCloseButton={false}
           style={
             {
-              "--sidebar-width": phone
-                ? SIDEBAR_WIDTH_MOBILE
-                : `min(85vw, ${sidebarWidth})`,
+              "--sidebar-width":
+                mobileWidth ??
+                (phone ? SIDEBAR_WIDTH_MOBILE : `min(85vw, ${sidebarWidth})`),
             } as React.CSSProperties
           }
           side={side}
