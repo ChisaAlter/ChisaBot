@@ -26,6 +26,7 @@ import {
 } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
+import { queryClient } from "@/query-client";
 import { conversationCommandId } from "../../../../shared/conversation-command";
 import type { TurnHandoffEventKind } from "../../../../shared/interaction-protocol";
 import {
@@ -1552,6 +1553,10 @@ export class ConversationSession extends HttpAgent {
           if (message.role === "user") this.acceptedCommands.add(message.id);
       },
       onCustomEvent: ({ event }) => {
+        if (event.name === "chisabot.headless.waiting") {
+          // 审批挂起事件已到达即刷新审批缓存，让审批卡立即出现，不必等 10s 轮询窗口。
+          void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+        }
         if (
           event.name === "chisabot.connection" &&
           (event.value?.status === "reconnecting" ||

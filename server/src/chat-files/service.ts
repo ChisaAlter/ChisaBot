@@ -23,6 +23,7 @@ import { formatByteSize as formatSize } from "../../../shared/record-guards";
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { StoredAttachment } from "../channels/attachment-parts";
+import { HeadlessToolSuspension } from "../computer/headless-tools";
 import { defaultRuntimeEnvironment } from "../config";
 import type { Database } from "../db/client";
 import { imageDimsFor } from "../image-dims";
@@ -793,10 +794,14 @@ export function createChatFiles(
         ? path
         : null;
     } catch (error) {
+      // 工具上下文挂起（已建 pending 审批行）必须原样抛出交给回合挂起状态机接管，
+      // 吞掉会把 suspension 连同 approvalId 一起丢掉，留下无人唤醒的孤儿 pending 审批。
+      if (error instanceof HeadlessToolSuspension) throw error;
       logger.error(
         JSON.stringify({
           type: "chat-files-workspace-write-failed",
           error: error instanceof Error ? error.name : "UnknownError",
+          message: error instanceof Error ? error.message.slice(0, 240) : undefined,
           agentId,
         }),
       );
