@@ -7,7 +7,8 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { memo, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { agentQueryOptions } from "@/lib/agents/queries";
 import {
@@ -15,6 +16,7 @@ import {
   useSetBotPermission,
 } from "@/lib/bot-permission";
 import { t, useT } from "@/lib/i18n";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import {
   BOT_PERMISSION_MODES,
@@ -37,10 +39,9 @@ function permDescription(mode: BotPermissionMode): string {
 }
 
 /**
- * 输入框左下角权限开关「请求批准 / 完全访问」：
- * - `is-full` 高危橙态由 `styles.css` 单一语义令牌（`--sem-warn` / `--sem-warn-soft`）驱动；
- * - `<= 640px` 小窗自动收折 `.perm-chip-label` 保留警示图标；
- * - 弹窗通过 Portal 挂载至顶层 `z-[90]` 并使用 `data-surface="elevated"` 确保全材质高可读。
+ * 输入框权限开关「请求批准 / 完全访问」：
+ * - 视觉规则唯一收口于 `styles/composer.css`（`tokens.css` 令牌 + `--sem-warn` / `--sem-warn-soft`）；
+ * - 弹层锚定整个输入框 form 上沿而非底栏 chip，向上弹出时与草稿文本区零相交。
  */
 function PermissionChipImpl({
   agentId,
@@ -56,6 +57,14 @@ function PermissionChipImpl({
   const { choose, mutation } = useSetBotPermission(agentId, botName);
   const [open, setOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const resolveComposerAnchor = useCallback(
+    () =>
+      triggerRef.current?.closest("form.glass-composer") ??
+      triggerRef.current?.closest("form") ??
+      null,
+    [],
+  );
 
   if (!agentId) return null;
   const mode: BotPermissionMode = state.data?.mode ?? "ask";
@@ -77,9 +86,7 @@ function PermissionChipImpl({
         );
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t("perm.saveFailed"),
-      );
+      toast.error(formatUserError(error, t("perm.saveFailed")));
     }
   }
 
@@ -121,6 +128,7 @@ function PermissionChipImpl({
       }}
     >
       <Popover.Trigger
+        ref={triggerRef}
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={t("perm.aria", { label: permLabel(mode) })}
@@ -153,6 +161,7 @@ function PermissionChipImpl({
       <Popover.Portal>
         <Popover.Positioner
           align="start"
+          anchor={resolveComposerAnchor}
           className="isolate z-popover"
           side="top"
           sideOffset={8}
@@ -185,20 +194,22 @@ function PermissionChipImpl({
                 const OptionIcon = ICON[option];
                 const on = option === mode;
                 return (
-                  <button
+                  <Button
                     aria-checked={on}
                     className={cn(
                       "perm-option",
                       `is-${option}`,
-                      on && "is-on bg-[var(--active-wash)]",
+                      on && "is-on",
                     )}
                     data-mode={option}
                     disabled={saving}
                     key={option}
                     onClick={() => void pick(option)}
                     role="menuitemradio"
+                    size="default"
                     tabIndex={on ? 0 : -1}
                     type="button"
+                    variant="ghost"
                   >
                     <OptionIcon
                       aria-hidden="true"
@@ -216,7 +227,7 @@ function PermissionChipImpl({
                       aria-hidden="true"
                       className={cn("perm-option-check", !on && "invisible")}
                     />
-                  </button>
+                  </Button>
                 );
               })}
             </div>

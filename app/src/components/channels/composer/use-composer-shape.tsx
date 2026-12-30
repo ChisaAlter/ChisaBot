@@ -77,32 +77,31 @@ export function useComposerShape(params: UseComposerShapeParams) {
     onShapeChangeRef.current?.(shape);
   });
 
-  const renderAttachButton = (inToolbar: boolean) =>
+  const renderAttachButton = () =>
     attachmentsEnabled || handsOff ? (
       <Button
         aria-label={t("composer.attachFile")}
-        className={cn("glass-composer-icon", inToolbar && "cmp-attach-btn")}
+        className="composer-icon-btn"
         disabled={disabled}
         onClick={openFilePicker}
         size="icon"
         type="button"
         variant="ghost"
       >
-        <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
+        <IconPlus className="size-[16px]" />
       </Button>
     ) : compact ? (
       <Button
         aria-label={t("composer.moreOptionsUnavailable")}
         className={cn(
-          "glass-composer-icon disabled:opacity-40",
-          inToolbar && "cmp-attach-btn",
+          "composer-icon-btn disabled:opacity-40",
         )}
         disabled
         size="icon"
         type="button"
         variant="ghost"
       >
-        <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
+        <IconPlus className="size-[16px]" />
       </Button>
     ) : null;
 
@@ -111,7 +110,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
       aria-label={
         expanded ? t("composer.collapseOptions") : t("composer.expandOptions")
       }
-      className="glass-composer-icon shrink-0"
+      className="composer-icon-btn shrink-0"
       data-testid={expanded ? "composer-collapse" : "composer-expand"}
       onClick={() => setExpanded(!expanded)}
       size="icon"
@@ -136,7 +135,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
         conversationNarrow ? t("composer.toWide") : t("composer.toNarrow")
       }
       aria-pressed={conversationNarrow}
-      className="glass-composer-icon shrink-0"
+      className="composer-icon-btn shrink-0"
       data-testid="composer-shape-toggle"
       onClick={() => onConversationNarrowChange(!conversationNarrow)}
       size="icon"
@@ -155,7 +154,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
   const spotlightButton = (
     <Button
       aria-label={t("composer.spotlight")}
-      className="glass-composer-icon cmp-tool-icon"
+      className="composer-icon-btn"
       data-testid="composer-spotlight-btn"
       disabled={disabled}
       onClick={() =>
@@ -166,7 +165,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
       type="button"
       variant="ghost"
     >
-      <IconSparkles className="size-[15px]" />
+      <IconSparkles className="size-[16px]" />
     </Button>
   );
 

@@ -4,7 +4,6 @@ import type { Attachment } from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
 import { useT } from "@/lib/i18n";
-import { Button } from "../../ui/button";
 import {
   FILE_PICKER_ACCEPT,
   FILE_PICKER_ACCEPT_WITH_DOCUMENTS,
@@ -13,12 +12,9 @@ import { Collapse } from "./collapse";
 import {
   ComposerActionButton,
   type ComposerActionState,
+  ComposerStopButton,
 } from "./composer-action-button";
-import {
-  STOP_ICON,
-  StopFailedButton,
-  tooManyStagedReason,
-} from "./composer-helpers";
+import { tooManyStagedReason } from "./composer-helpers";
 
 type UseComposerActionSectionsParams = {
   actionClassName: string;
@@ -26,7 +22,6 @@ type UseComposerActionSectionsParams = {
   busySendMode?: BusySendMode;
   canAttach: boolean;
   canSend: boolean;
-  canStop: boolean;
   canStopWhileRunning: boolean;
   chatFileAgentId: string | null | undefined;
   configureModelBtnRef: React.RefObject<HTMLButtonElement | null>;
@@ -40,6 +35,7 @@ type UseComposerActionSectionsParams = {
   };
   effectiveIsAdmin: boolean;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
+  focusEditor?: (() => void) | undefined;
   handOff: (files: File[]) => void;
   handOffInputRef: React.RefObject<HTMLInputElement | null>;
   handleConfigureModel: () => void;
@@ -74,7 +70,6 @@ export function useComposerActionSections(
     busySendMode = "smart",
     canAttach,
     canSend,
-    canStop,
     canStopWhileRunning,
     chatFileAgentId,
     configureModelBtnRef,
@@ -82,6 +77,7 @@ export function useComposerActionSections(
     draft,
     effectiveIsAdmin,
     fileInputRef,
+    focusEditor,
     handOff,
     handOffInputRef,
     handleConfigureModel,
@@ -106,88 +102,77 @@ export function useComposerActionSections(
     tooManyStaged,
   } = params;
 
-  const compactStopAction =
-    parking && canStopWhileRunning ? (
-      stopFailed && onRetryStop ? (
-        <StopFailedButton
-          className="glass-composer-icon"
-          onRetry={onRetryStop}
-        />
-      ) : stopping ? (
-        <Button
-          aria-label={t("chat.composer.stoppingAria")}
-          className="glass-composer-icon w-auto whitespace-nowrap px-2.5 text-xs"
-          data-testid="composer-stopping"
-          disabled
-          onMouseDown={preventFocusLoss}
-          size="sm"
-          style={{ width: "auto" }}
-          type="button"
-          variant="ghost"
-        >
-          {t("chat.composer.stopping")}
-        </Button>
-      ) : (
-        <Button
-          aria-label={t("chat.composer.stopAria")}
-          className="glass-composer-icon shrink-0"
-          data-testid="composer-stop"
-          onClick={onStop}
-          onMouseDown={preventFocusLoss}
-          size="icon"
-          title={t("chat.composer.stopTitle")}
-          type="button"
-          variant="ghost"
-        >
-          {STOP_ICON}
-        </Button>
-      )
-    ) : null;
-  const primaryState: ComposerActionState =
-    stopFailed && onRetryStop && !parking
+  const showStopSlotControl =
+    canStopWhileRunning || Boolean(stopFailed && onRetryStop);
+  const stopState = stopping
+    ? "stopping"
+    : stopFailed && onRetryStop
       ? "retry-stop"
-      : canStop && stopping
-        ? "stopping"
-        : canStop
-          ? "stop"
-          : !disabled && needsModelSetup && effectiveIsAdmin
-            ? "configure-model"
-            : parking
-              ? busySendMode === "queue"
-                ? "queue-insert"
-                : "direct-insert"
-              : "send";
+      : "stop";
+
+  const primaryState: ComposerActionState =
+    !disabled && needsModelSetup && effectiveIsAdmin && !canStopWhileRunning
+      ? "configure-model"
+      : parking
+        ? busySendMode === "queue"
+          ? "queue-insert"
+          : "direct-insert"
+        : "send";
 
   const showModelUnconfiguredStatus =
-    !disabled && needsModelSetup && !effectiveIsAdmin && !(stopFailed && onRetryStop && !parking) && !canStop;
+    !disabled &&
+    needsModelSetup &&
+    !effectiveIsAdmin &&
+    !canStopWhileRunning &&
+    !(stopFailed && onRetryStop);
 
-  const primaryAction = showModelUnconfiguredStatus ? (
-    <span
-      className="inline-flex h-[32px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-3 text-[var(--ink-3)] text-xs"
-      data-surface="control"
-      data-testid="composer-model-unconfigured-status"
-      role="status"
+  const primaryAction = (
+    <div
+      className="composer-action-cluster inline-flex shrink-0 items-center gap-2"
+      data-testid="composer-action-cluster"
     >
-      {t("chat.composer.adminModelHint")}
-    </span>
-  ) : (
-    <>
-      {compactStopAction}
-      <ComposerActionButton
-        actionClassName={actionClassName}
-        canSend={canSend}
-        configureModelBtnRef={configureModelBtnRef}
-        key="primary"
-        modelSetupReturnTo={modelSetupReturnTo}
-        onConfigureModel={handleConfigureModel}
-        onRetryStop={onRetryStop}
-        onStop={onStop}
-        preventFocusLoss={preventFocusLoss}
-        sendLabel={sendLabel}
-        sendTitle={sendTitle}
-        state={primaryState}
-      />
-    </>
+      <div
+        className="composer-stop-slot"
+        data-testid="composer-stop-slot"
+      >
+        {showStopSlotControl ? (
+          <ComposerStopButton
+            focusEditor={focusEditor}
+            onRetryStop={onRetryStop}
+            onStop={onStop}
+            preventFocusLoss={preventFocusLoss}
+            state={stopState}
+          />
+        ) : null}
+      </div>
+      <div
+        className="composer-send-slot"
+        data-testid="composer-send-slot"
+      >
+        {showModelUnconfiguredStatus ? (
+          <span
+            className="inline-flex h-[32px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-3 text-[var(--ink-3)] text-xs"
+            data-surface="control"
+            data-testid="composer-model-unconfigured-status"
+            role="status"
+          >
+            {t("chat.composer.adminModelHint")}
+          </span>
+        ) : (
+          <ComposerActionButton
+            actionClassName={actionClassName}
+            canSend={canSend}
+            configureModelBtnRef={configureModelBtnRef}
+            modelSetupReturnTo={modelSetupReturnTo}
+            onConfigureModel={handleConfigureModel}
+            preventFocusLoss={preventFocusLoss}
+            sendLabel={sendLabel}
+            sendTitle={sendTitle}
+            state={primaryState}
+          />
+        )}
+      </div>
+    </div>
   );
 
   /**
