@@ -2,10 +2,14 @@ import { logger } from "../../lib/logger";
 import type { UnsafeSqlRunner } from "./types";
 
 /**
- * Exact whitelist of columns declared through `server/src/db/schema/json.ts` (`jsonb()`),
- * collected from the 14 schema modules that import it. Only these custom-serialized columns
- * suffered Drizzle-stringify + Bun.SQL `prepare: true` re-encoding; native drizzle `jsonb`
- * columns use a different parameter cast path and are intentionally not touched here.
+ * Whitelist of mutable columns declared through `server/src/db/schema/json.ts` (`jsonb()`)
+ * that suffered Drizzle-stringify + Bun.SQL `prepare: true` re-encoding.
+ *
+ * `audit_events.payload` is intentionally excluded: `audit_events` is an append-only audit
+ * table protected by the `audit_events_append_only` BEFORE UPDATE trigger, which raises P0001
+ * on any UPDATE and must never be disabled or bypassed. Historical string-scalar payloads stay
+ * readable (Drizzle jsonb read mapping parses them back to objects; SQL `payload->>'key'`
+ * returns NULL on a string scalar without raising), and `prepare: false` stops new string rows.
  */
 export const JSONB_DOUBLE_ENCODING_WHITELIST: readonly {
   table: string;
@@ -22,7 +26,6 @@ export const JSONB_DOUBLE_ENCODING_WHITELIST: readonly {
   { table: "agents", column: "override" },
   { table: "channels", column: "override" },
   { table: "credentials", column: "metadata" },
-  { table: "audit_events", column: "payload" },
   { table: "routine_runs", column: "waiting" },
   { table: "devices", column: "capabilities" },
   { table: "devices", column: "allowed_roots" },
@@ -163,11 +166,14 @@ export async function repairDoubleEncodedJsonbColumns(
     }
   }
 
+  const activeTables = report.tables.filter(
+    (t) => t.badBefore > 0 || t.updated > 0 || t.badAfter > 0,
+  );
   const logLine = JSON.stringify({
     type: "jsonb-double-encoding-repair",
     schema: report.schema,
     totalUpdated: report.totalUpdated,
-    tables: report.tables,
+    tables: activeTables,
   });
   if (options.log) options.log(logLine);
   else logger.info(logLine);
