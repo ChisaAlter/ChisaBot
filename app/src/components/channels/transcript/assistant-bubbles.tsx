@@ -1,7 +1,4 @@
-import {
-  IconAlertTriangle,
-  IconRefresh,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconRefresh } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -503,17 +500,23 @@ export function Stopped({
       data-testid="transcript-stopped"
       role="alert"
     >
-      <span aria-hidden="true" className="chat-error-icon">
-        <IconAlertTriangle className="size-4" />
-      </span>
-      <div className="chat-error-body min-w-0 flex-1">
+      <div className="chat-error-body w-full min-w-0 flex-1">
         <div className="chat-error-line">
-          <p className="chat-error-copy">
-            <span className="chat-error-title">{friendly.title}</span>
-            {friendly.hint ? (
-              <span className="chat-error-hint">{friendly.hint}</span>
-            ) : null}
-          </p>
+          {/* 图标与文字放在同一纯 Tailwind 顶对齐容器里：避开 .chat-error-line 基线对齐在移动端 44px 按钮下压沉标题、以及卡片 8px 间距导致的左缩进差 */}
+          <div className="flex min-w-0 flex-1 items-start gap-1">
+            <span
+              aria-hidden="true"
+              className="-ml-1 flex h-5 w-3.5 shrink-0 items-center justify-center text-[var(--sem-danger)]"
+            >
+              <IconAlertTriangle className="size-3.5" />
+            </span>
+            <p className="chat-error-copy">
+              <span className="chat-error-title">{friendly.title}</span>
+              {friendly.hint ? (
+                <span className="chat-error-hint">{friendly.hint}</span>
+              ) : null}
+            </p>
+          </div>
           {primaryAction ? (
             <div className="chat-error-actions">
               {primaryAction === "settings" && allowedSettingsLink ? (
@@ -549,7 +552,9 @@ export function Stopped({
                   type="button"
                   variant="ghost"
                 >
-                  {withdrawing ? t("msg.withdrawing") : t("bubbles.withdrawThis")}
+                  {withdrawing
+                    ? t("msg.withdrawing")
+                    : t("bubbles.withdrawThis")}
                 </Button>
               ) : null}
               {primaryAction === "retry" ? (
