@@ -41,6 +41,14 @@ const CHANNELS = new Set([
   "quick-ask:clear-pending",
 ]);
 
+contextBridge.exposeInMainWorld("chisabotClipboard", {
+  writeText: (text) =>
+    typeof text === "string"
+      ? ipcRenderer.invoke("clipboard:write-text", text).then(() => undefined)
+      : Promise.reject(new Error("剪贴板文本必须是字符串")),
+  readText: () => ipcRenderer.invoke("clipboard:read-text"),
+});
+
 contextBridge.exposeInMainWorld("chisa", {
   invoke(channel, payload) {
     if (!CHANNELS.has(channel))

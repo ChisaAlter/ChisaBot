@@ -4,8 +4,6 @@ import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { writeClipboard } from "@/lib/clipboard";
 
-export { writeClipboard };
-
 /**
  * Copy with the shared button state machine: 复制 → ✓ 已复制 (green, ~1.5s) → 复制, or ✕ 复制失败
  * plus a toast. `value` may be a function so the text is read at click time.
@@ -15,7 +13,10 @@ export function CopyButton({
   children = "复制",
   onCopied,
   ...props
-}: Omit<ComponentProps<typeof Button>, "onClick" | "state" | "feedback" | "value"> & {
+}: Omit<
+  ComponentProps<typeof Button>,
+  "onClick" | "state" | "feedback" | "value"
+> & {
   value: string | (() => string);
   onCopied?: () => void;
 }) {

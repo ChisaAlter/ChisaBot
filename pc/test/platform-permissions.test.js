@@ -58,6 +58,8 @@ describe("PLAT-03 Electron permission policy", () => {
       "midi",
       "display-capture",
       "clipboard-read",
+      "clipboard-sanitized-write",
+      "clipboard-write",
       "notifications",
     ]) {
       assert.equal(
@@ -86,8 +88,14 @@ describe("PLAT-03 Electron permission policy", () => {
     );
   });
 
-  test("allows notifications, fullscreen and clipboard-read only on server origin", async () => {
-    for (const permission of ["notifications", "fullscreen", "clipboard-read"]) {
+  test("allows notifications, fullscreen and clipboard permissions only on server origin", async () => {
+    for (const permission of [
+      "notifications",
+      "fullscreen",
+      "clipboard-read",
+      "clipboard-sanitized-write",
+      "clipboard-write",
+    ]) {
       assert.equal(
         await policy.handleRequest({
           permission,

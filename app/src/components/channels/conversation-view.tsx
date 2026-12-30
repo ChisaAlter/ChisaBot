@@ -29,7 +29,6 @@ import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
 import { QuotaWarningStrip } from "@/components/chat/quota-warning-strip";
 import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
 import { ChatBloom } from "@/components/layout/brand-mark";
-import { writeClipboard } from "@/components/ui/copy-button";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
@@ -42,6 +41,7 @@ import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import type { SentAtReading } from "@/lib/chat/send-scroll";
 import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import { deleteChatFile } from "@/lib/chat-files";
+import { writeClipboard } from "@/lib/clipboard";
 import { useConversation } from "@/lib/conversations/conversation";
 import {
   queueMessage,
