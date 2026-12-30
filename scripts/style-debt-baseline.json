@@ -1,5 +1,5 @@
 {
-  "_checksum": "sha256:f490bcfbe723f1936e9a278c6b8edd954fd2f00a7acdd9595a5aea22c76ef94b",
+  "_checksum": "sha256:0edecc5e8806d83c260d9f8b1ea63e7269403295bab22ed881ae79eb3b1c2f62",
   "app/src/components/agent-providers/driver-icon.tsx": {
     "radii": 1
   },
@@ -124,7 +124,7 @@
     "colors": 116
   },
   "app/src/styles.css": {
-    "colors": 538,
+    "colors": 535,
     "radii": 44,
     "curves": 17,
     "importants": 34
@@ -137,11 +137,24 @@
     "radii": 1,
     "curves": 3
   },
-  "app/src/styles/composer-rail-v93.css": {
-    "colors": 130,
-    "radii": 4
+  "app/src/styles/composer.css": {
+    "colors": 12,
+    "radii": 2
   },
   "app/src/styles/materials.css": {
     "colors": 2
+  },
+  "app/src/styles/misc.css": {
+    "colors": 70,
+    "radii": 1
+  },
+  "app/src/styles/settings-dialog.css": {
+    "colors": 14
+  },
+  "app/src/styles/shell-rail.css": {
+    "colors": 32
+  },
+  "app/src/styles/transcript.css": {
+    "radii": 1
   }
 }

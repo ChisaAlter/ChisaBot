@@ -3,6 +3,512 @@
  * 仅使用 tokens.css 令牌；不依赖 !important；分栏宽度由 react-resizable-panels 内联 flex 布局驱动。
  * ========================================================================== */
 
+:is(.a-monolith .a-rail, .rail-sheet) .rail-tabs.lg-tabs {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  height: 100%;
+  flex: none;
+  padding: 0;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.rail-head .rail-tabs.lg-tabs .lg-lens { display: none; }
+
+.rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item {
+  position: relative;
+  width: auto;
+  min-width: 40px;
+  height: 100%;
+  padding: 0 5px;
+  font-size: var(--fs-14);
+  font-weight: 400;
+  color: var(--text-muted);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+
+.rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item:hover {
+  color: var(--text-heading);
+}
+
+.rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item[data-active="true"] {
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+.rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: calc(50% - 12px);
+  width: 24px;
+  height: 2px;
+  background: currentColor;
+}
+
+:is(.a-monolith .a-rail, .rail-sheet) .rail-head-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-3);
+  transition:
+    background 130ms,
+    color 130ms,
+    transform 180ms var(--ease-gel);
+}
+
+:is(.a-monolith .a-rail, .rail-sheet) .rail-head-icon:hover {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+
+:is(.a-monolith .a-rail, .rail-sheet) .rail-head-icon:active {
+  transform: scale(0.93);
+}
+
+:is(.a-monolith .a-rail, .rail-sheet) .glass-rail-scroll {
+  margin: 0;
+  padding: 9px 14px 12px;
+  gap: 12px;
+}
+
+.rail-head-icon .rail-tabs-count {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+}
+
+.rail-card .rail-item[data-surface] {
+  --lg-solid-bg: var(--surface-card);
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-card);
+  backdrop-filter: none;
+  box-shadow: none;
+  color: var(--text-body);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+.dark .rail-card .lg-card {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+}
+
+@container rail-personal (max-width: 220px) {
+.rail-personal .rail-head-icon { max-width: var(--ctl-2xs); }
+}
+
+.rail-card .rail-item.rail-empty { padding-block: 20px; }
+
+.a-monolith[data-scope="app"] {
+  --chat-soft: light-dark(#f0f1f4, #313339);
+  --chat-dim: light-dark(#636972, #b3b8c3);
+  --chat-hover: light-dark(#e6edf4, #343c45);
+  --chat-paper: light-dark(#fff, #2b2c30);
+  --chat-edge: light-dark(#e4e6eb, #404249);
+  --chat-shadow: light-dark(#23345113, #0004);
+  --chat-user-bg: var(--chat-soft);
+  --chat-user-bg-solid: var(--chat-soft);
+  --chat-user-border: transparent;
+  --chat-user-shadow: none;
+}
+
+.glass-shell .a-monolith[data-has-workbench],
+.glass-shell .a-monolith[data-scope="app"][data-mobile="true"] {
+  --stage-bg: light-dark(#faf9f9, #202124);
+  --stage-scrim-bg: var(--stage-bg);
+  --ink-1: light-dark(#202126, #f2f3f5);
+  --ink-3: var(--chat-dim);
+}
+
+.glass-shell .a-monolith[data-has-workbench] {
+  --side-w: clamp(190px, 23vw, 230px);
+  --chat-composer-bottom-gap: 10px;
+  padding: 0;
+  background: var(--stage-bg);
+}
+
+.a-monolith[data-has-workbench] .glass-main.a-stage {
+  
+  transition: none;
+  background: transparent;
+  overflow: visible;
+}
+
+@media (min-width: 768px) {
+.a-monolith:not([data-mobile="true"]) [data-testid="server-connection-banner"] {
+    margin: 8px 8px 0;
+    border: 1px solid color-mix(in srgb, var(--sem-warn) 32%, transparent);
+    border-radius: var(--r-md);
+  }
+}
+
+html[data-desktop] .a-monolith[data-has-workbench] .chat-topic-bar::after {
+  content: "";
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+html[data-desktop] .a-monolith[data-has-workbench] .chat-sidebar-caption {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+html[data-desktop] .a-monolith[data-has-workbench] :is(button, a, .rail-tabs) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head {
+  position: relative;
+}
+
+.a-monolith[data-has-workbench="true"][data-island-active="true"]
+  [data-testid="workspace-setup-banner"] {
+  margin-top: var(--topbar-h, 48px);
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench="true"][data-island-active="true"]
+  [data-testid="workspace-setup-banner"] {
+  margin-top: 14px;
+}
+
+.chat-sidebar-caption, .chat-wordmark, .chat-shortcut {
+  display: none;
+}
+
+@media (min-width: 768px) {
+.glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) {
+    overflow: visible;
+  }
+
+.glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
+    border-radius: var(--r-xl);
+    background: light-dark(#f9f8f8, #2a2b2e);
+    box-shadow:
+      inset 0 0 0 1px light-dark(#fff, #ffffff24),
+      inset 0 0 0 2px light-dark(#ffffffa6, #ffffff06),
+      2px 5px 30px light-dark(#19162118, #0005);
+  }
+
+html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
+    background: light-dark(#f6f5f5, #27282b);
+    box-shadow: none;
+  }
+}
+
+.a-monolith[data-has-workbench] .chat-sidebar-caption {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  height: 32px;
+  gap: 2px;
+  margin-right: 0;
+}
+
+.a-monolith[data-has-workbench] .chat-shortcut {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-3);
+}
+
+.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut:hover {
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: light-dark(#555c66, #bec3cc);
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut:hover {
+  background: var(--chat-hover);
+  color: var(--ink-1);
+}
+
+.chat-sidebar-caption .glass-ghost-btn-ico,
+.chat-sidebar-caption .chat-shortcut svg {
+  width: 16px;
+  height: 16px;
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut svg {
+  width: 17px;
+  height: 17px;
+}
+
+.chat-bloom {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  transform: rotate(-12deg);
+}
+
+.chat-bloom b {
+  border-radius: 95% 95% 10% 95%;
+  background: linear-gradient(145deg, #39c8ec, #5872ee);
+}
+
+.chat-bloom b:nth-child(2) {
+  transform: rotate(90deg);
+  background: linear-gradient(135deg, #ca8af2, #7163e6);
+}
+
+.chat-bloom b:nth-child(3) {
+  transform: rotate(-90deg);
+  background: linear-gradient(135deg, #30d4b4, #4285f0);
+}
+
+.chat-bloom b:nth-child(4) {
+  transform: rotate(180deg);
+  background: linear-gradient(135deg, #6485ff, #5460c6);
+}
+
+.a-monolith[data-has-workbench] .side-search-row {
+  padding: 0 0 6px;
+}
+
+.a-monolith[data-has-workbench] .side-search-row[data-open="false"] {
+  display: none;
+}
+
+.a-monolith[data-has-workbench] .side-sec-label {
+  margin: 4px 0 3px;
+  padding: 0 0 0 8px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: light-dark(#555c66, #bec3cc);
+}
+
+.a-monolith[data-has-workbench] .side-sec-label .side-sec-add {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--ink-1);
+}
+
+.a-monolith[data-has-workbench] .side-sec-add svg {
+  width: 17px;
+  height: 17px;
+}
+
+.a-monolith[data-has-workbench] .glass-bot-scroll {
+  margin: 0;
+  padding: 0;
+}
+
+.a-monolith[data-has-workbench] .glass-bot-row {
+  border-radius: 20px;
+  border: 0;
+}
+
+.a-monolith[data-has-workbench] .glass-bot-row:hover { background: var(--pref-hover); }
+
+html .glass-shell .a-monolith[data-has-workbench] .glass-bot-row.is-on {
+  background: light-dark(#dbdada, #48494e);
+  box-shadow: none;
+}
+
+.a-monolith[data-has-workbench] .glass-bot-link {
+  gap: 8px;
+  min-height: 36px;
+  padding: 7px 2px 7px 8px;
+}
+
+.a-monolith[data-has-workbench] .glass-bot-text .glass-item-t {
+  font-size: 13.5px;
+  font-weight: 400;
+}
+
+.a-monolith[data-has-workbench] .glass-bot-row.is-on .glass-item-t {
+  font-weight: 500;
+}
+
+.glass-bot-list .glass-bot-row[data-main] {
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-on) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.glass-bot-list .glass-bot-row[data-main] .glass-bot-link {
+  position: relative;
+  flex: none;
+  flex-direction: column;
+  gap: 5px;
+  min-width: min(78px, 100%);
+  max-width: calc(100% - 68px);
+  padding: 8px 12px;
+  border-radius: 16px;
+}
+
+.glass-bot-list .glass-bot-row[data-main] .glass-bot-link:hover {
+  background: var(--pref-hover);
+}
+
+.glass-bot-list .glass-bot-row[data-main].is-on .glass-bot-link {
+  background: light-dark(#e8e8ea, #3c3d42);
+}
+
+.glass-bot-row[data-main] .glass-bot-text {
+  flex: none;
+  max-width: 100%;
+  text-align: center;
+}
+
+.glass-bot-list .glass-bot-row[data-main] .glass-item-t {
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.glass-bot-row[data-main] .glass-bot-ava > :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  left: auto;
+}
+
+.glass-bot-row[data-main] .glass-bot-more {
+  position: absolute;
+  top: 3px;
+  right: 0;
+}
+
+.glass-bot-row[data-main] .glass-bot-comp {
+  position: absolute;
+  left: 3px;
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0 0 0;
+  border: 0;
+}
+
+.a-monolith[data-has-workbench] .acct-row {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 6px 2px 6px 8px;
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut[aria-current="page"] {
+  background: var(--chat-hover);
+  color: var(--ink-1);
+}
+
+.a-monolith[data-has-workbench] .acct-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.a-monolith[data-has-workbench] .acct-ava .glass-avatar {
+  background: light-dark(#d2d7f5, #444b75);
+  color: light-dark(#46549a, #ced4ff);
+  box-shadow: none;
+}
+
+.a-monolith[data-has-workbench] .acct-row :is(.acct-more-ico, .acct-env-sub) {
+  display: none;
+}
+
+html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
+  gap: 4px;
+  padding-right: 4px;
+}
+
+.a-monolith .glass-topbar.settings-window-controls {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  bottom: auto;
+  left: auto;
+  width: auto;
+  height: var(--topbar-h, 44px);
+  padding: 0;
+  gap: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: var(--z-chrome);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.a-monolith .glass-topbar.settings-window-controls > * {
+  pointer-events: auto;
+}
+
+.a-monolith .glass-topbar.settings-window-controls .win-ctrls {
+  position: static;
+  right: auto;
+  top: auto;
+  height: 100%;
+  padding-right: 0;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .rail-head
+  .rail-tabs.lg-tabs {
+  gap: 4px;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .rail-head
+  .rail-tabs
+  .rail-tabs-item {
+  min-width: 34px;
+  padding: 0 3px;
+}
+
+/* ==========================================================================
+ * S2 唯一分栏与外壳最终规则（以下不重复定义上方保留的右栏内部标签/卡片令牌）
+ * ========================================================================== */
+
 /* ---------- 统一桌面聊天顶栏（左右栏同一顶栏底线） ---------- */
 .shell-chat-topbar {
   position: relative;
@@ -17,6 +523,8 @@
   gap: var(--sp-2);
   padding: 0 var(--sp-2);
   background: var(--surface-panel);
+  -webkit-app-region: drag;
+  app-region: drag;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
@@ -64,11 +572,6 @@ html[data-desktop] .shell-chat-topbar {
 html[data-desktop] .shell-chat-topbar :is(button, a) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
-}
-
-/* ---------- 工作台外壳去外圈灰缝、舞台去重复描边 ---------- */
-.glass-shell [data-testid="workspace-monolith"][data-has-workbench] {
-  padding: 0;
 }
 
 .glass-shell [data-testid="workspace-monolith"] .glass-main.a-stage {
@@ -161,10 +664,6 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   display: none;
 }
 
-#shell-split-group[data-scope="app"] #shell-left-panel .chat-wordmark {
-  display: none;
-}
-
 /* 设置 / 管理左栏（非聊天 scope）在同一分栏容器内贴边铺满 */
 #shell-split-group:not([data-scope="app"])
   #shell-left-panel
@@ -215,15 +714,6 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   pointer-events: none;
 }
 
-/* ---------- 右栏常驻面板：与左栏同一顶栏底线与贴底、1px 分隔 ---------- */
-#shell-split-group .chat-topic-bar {
-  padding-inline: var(--sp-4);
-}
-
-#shell-split-group[data-scope="app"] [data-testid="workspace-setup-banner"] {
-  margin-inline-start: var(--sp-2);
-}
-
 #shell-split-group .glass-rail.a-rail {
   width: 100%;
   height: 100%;
@@ -253,6 +743,8 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   width: 100%;
   height: var(--topbar-h, 44px);
   flex: none;
+  position: relative;
+  gap: 6px;
   padding-inline: var(--sp-3) var(--sp-2);
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -290,6 +782,8 @@ html body #chisabot-panel-sheet[data-slot="sheet-content"][data-side="right"] {
   width: 100%;
   height: var(--topbar-h, 44px);
   flex: none;
+  position: relative;
+  gap: 6px;
   padding-inline: var(--sp-3) var(--sp-2);
   border-bottom: 1px solid var(--line);
   background: transparent;

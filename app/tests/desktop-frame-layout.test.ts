@@ -1,12 +1,29 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-const railCss = await Bun.file(
-  new URL("../src/styles/composer-rail-v93.css", import.meta.url),
+// 与 app/src/main.tsx 中 5 个模块样式表的 import 顺序保持一致
+const tokensCss = await Bun.file(
+  new URL("../src/styles/tokens.css", import.meta.url),
 ).text();
 
+const moduleCss = (
+  await Promise.all(
+    [
+      "composer.css",
+      "shell-rail.css",
+      "settings-dialog.css",
+      "transcript.css",
+      "misc.css",
+    ].map((name) =>
+      Bun.file(new URL(`../src/styles/${name}`, import.meta.url)).text(),
+    ),
+  )
+).join("\n");
+
+const railCss = `${tokensCss}\n${moduleCss}`;
+
 /*
- * 桌面窗框的三条布局契约。断言的是真实样式表（composer-rail-v93.css）在给定外壳 DOM 上
- * 算出来的结果：改了选择器、或把 no-drag 挖孔写丢，这几条会先红。
+ * 桌面窗框的三条布局契约。断言的是 styles/ 下 5 个模块样式表（composer/shell-rail/settings-dialog/transcript/misc）
+ * 在给定外壳 DOM 上算出来的结果：改了选择器、或把 no-drag 挖孔写丢，这几条会先红。
  */
 
 let styleEl: HTMLStyleElement | null = null;
@@ -39,20 +56,20 @@ describe("桌面窗框 · 左栏贴窗", () => {
     </div>
   `;
 
-  test("聊天工作台外壳左侧不再留白，左栏贴着窗边", () => {
+  test("聊天工作台外壳四边贴齐窗口边，无浮层灰缝留白", () => {
     mount(shell, "win32");
     const cs = computed(document.querySelector(".a-monolith"));
     expect(cs.paddingLeft).toBe("0px");
     expect(cs.paddingTop).toBe("0px");
-    expect(cs.paddingRight).toBe("8px");
-    expect(cs.paddingBottom).toBe("8px");
+    expect(cs.paddingRight).toBe("0px");
+    expect(cs.paddingBottom).toBe("0px");
   });
 
-  test("同一外壳在 macOS 上同样贴左边", () => {
+  test("同一外壳在 macOS 上同样贴左边贴底", () => {
     mount(shell, "darwin");
-    expect(computed(document.querySelector(".a-monolith")).paddingLeft).toBe(
-      "0px",
-    );
+    const cs = computed(document.querySelector(".a-monolith"));
+    expect(cs.paddingLeft).toBe("0px");
+    expect(cs.paddingBottom).toBe("0px");
   });
 });
 
@@ -82,45 +99,63 @@ describe("桌面窗框 · macOS 红绿灯安全区", () => {
   });
 });
 
-describe("桌面窗框 · 右栏头部不吞掉窗口按钮的点击", () => {
+describe("桌面窗框 · 唯一顶栏拖拽区与分栏把手 no-drag", () => {
   const workbench = `
     <div class="glass-shell">
       <div class="a-monolith" data-has-workbench="true" data-scope="app">
-        <div class="a-body">
-          <aside class="glass-rail" data-state="expanded">
-            <header class="rail-head"><span class="rail-head-drag-guard"></span></header>
+        <header class="glass-topbar a-topbar shell-chat-topbar">
+          <button class="ico-btn topbar-rail-toggle" type="button"></button>
+        </header>
+        <div class="glass-body a-body" id="shell-split-group" data-scope="app">
+          <div id="shell-left-panel">
+            <div data-slot="sidebar" data-variant="sidebar">
+              <div data-slot="sidebar-container">
+                <div data-slot="sidebar-inner"></div>
+              </div>
+            </div>
+          </div>
+          <div class="shell-split-separator" id="left-rail-resize-handle" role="separator"></div>
+          <aside class="glass-rail a-rail" id="chisabot-panel-rail" data-state="expanded">
+            <header class="rail-head"></header>
           </aside>
         </div>
-        <header class="glass-topbar chat-window-controls">
-          <div class="win-ctrls"><button class="win-ctrl"></button></div>
-        </header>
       </div>
     </div>
   `;
 
-  test("窗控那一块的 guard 必须标成 no-drag，把右栏头部的拖动矩形挖回去", () => {
+  test("桌面顶栏整块可拖动，工作台开关与分栏把手显式 no-drag", () => {
     mount(workbench, "win32");
-    const guard = computed(document.querySelector(".rail-head-drag-guard"));
-    expect(guard.getPropertyValue("app-region")).toBe("no-drag");
-    // guard 不挡命中测试（按钮本身才接事件），宽度与顶栏窗控预留宽度同源。
-    expect(guard.pointerEvents).toBe("none");
-    expect(guard.width).toBe("132px");
-  });
-
-  test("guard 在右栏头部里排最后，绘制顺序落在头部拖动矩形之后", () => {
-    mount(workbench, "win32");
-    const head = document.querySelector(".rail-head");
-    expect(head?.lastElementChild?.classList.contains("rail-head-drag-guard")).toBe(
-      true,
-    );
-  });
-
-  test("macOS 走原生红绿灯，不需要这段 guard", () => {
-    mount(workbench, "darwin");
     expect(
-      computed(document.querySelector(".rail-head-drag-guard")).getPropertyValue(
+      computed(document.querySelector(".shell-chat-topbar")).getPropertyValue(
         "app-region",
       ),
-    ).toBe("");
+    ).toBe("drag");
+    expect(
+      computed(document.querySelector(".topbar-rail-toggle")).getPropertyValue(
+        "app-region",
+      ),
+    ).toBe("no-drag");
+    const handle = computed(
+      document.querySelector("#left-rail-resize-handle"),
+    );
+    expect(handle.getPropertyValue("app-region")).toBe("no-drag");
+    expect(handle.cursor).toBe("col-resize");
+    expect(handle.width).toBe("8px");
+  });
+
+  test("左栏与右栏平铺贴边、1px 分隔线、无浮空圆角", () => {
+    mount(workbench, "darwin");
+    const leftContainer = computed(
+      document.querySelector('[data-slot="sidebar-container"]'),
+    );
+    expect(leftContainer.borderRadius).toBe("0px");
+    expect(leftContainer.padding).toBe("0px");
+    const rail = computed(document.querySelector("#chisabot-panel-rail"));
+    expect(rail.borderRadius).toBe("0px");
+    expect(rail.getPropertyValue("border-inline-start")).toContain("solid");
+    expect(rail.getPropertyValue("border-inline-start")).toContain("1px");
+    const head = computed(document.querySelector("#chisabot-panel-rail .rail-head"));
+    expect(head.borderBottomStyle).toBe("solid");
+    expect(head.borderBottomWidth).toBe("1px");
   });
 });
