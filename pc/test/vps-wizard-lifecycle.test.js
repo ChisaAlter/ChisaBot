@@ -308,11 +308,17 @@ describe("vps-wizard UI manual SSH connect & cancel feedback", () => {
       querySelectorAll: () => [],
     };
 
+    const bridgeWrites = [];
     const windowObj = {
       chisa: {
         invoke: invokeHandler,
         onVpsDeployEvent: () => {},
         onMigrationProgress: () => {},
+      },
+      chisabotClipboard: {
+        writeText: async (text) => {
+          bridgeWrites.push(text);
+        },
       },
     };
 
@@ -323,7 +329,13 @@ describe("vps-wizard UI manual SSH connect & cancel feedback", () => {
       document,
       location: { search: "" },
       URLSearchParams,
-      navigator: { clipboard: { writeText: async () => {} } },
+      navigator: {
+        clipboard: {
+          writeText: async () => {
+            throw new Error("vps-wizard must use window.chisabotClipboard bridge");
+          },
+        },
+      },
       initTablist: () => {},
       setProgress: () => {},
       cleanError: (e) => String(e?.message || e || ""),
@@ -332,7 +344,7 @@ describe("vps-wizard UI manual SSH connect & cancel feedback", () => {
       console,
     });
 
-    return { getEl };
+    return { getEl, bridgeWrites };
   }
 
   it("verifies host fingerprint and saves cloud-ssh profile in manual ssh-tunnel mode, and opens cloud login in domain mode", async () => {
@@ -403,6 +415,16 @@ describe("vps-wizard UI manual SSH connect & cancel feedback", () => {
     const loginCall = calls.find((c) => c.channel === "login:open");
     assert.equal(loginCall?.payload?.mode, "cloud");
     assert.equal(loginCall?.payload?.serverUrl, "https://bot.example.com:8443");
+  });
+
+  it("copies manual command through window.chisabotClipboard native bridge", async () => {
+    const { getEl, bridgeWrites } = bootWizardScript(async () => true);
+    getEl("manualCmdText").textContent = "curl -fsSL https://bot.example.com/install.sh | sh";
+    await getEl("copyManualBtn").trigger("click");
+    assert.deepEqual(bridgeWrites, [
+      "curl -fsSL https://bot.example.com/install.sh | sh",
+    ]);
+    assert.equal(getEl("copyManualHint").textContent, "已复制到剪贴板");
   });
 
   it("shows immediate pending feedback when cancelling Step 3 deploy and resets on restart", async () => {

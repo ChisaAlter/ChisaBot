@@ -15,6 +15,9 @@ function registerIpc(ctx) {
   const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } =
     ctx.electron;
   const { auth, windowChrome, voiceAudio } = ctx.deps;
+  const {
+    registerClipboardIpc,
+  } = require("./clipboard-ipc");
   const wm = ctx.windowManager;
   const tc = ctx.trayController;
   const po = ctx.profileOrchestrator;
@@ -102,6 +105,13 @@ function registerIpc(ctx) {
       throw new Error(`[${error.kind || "invalid"}] ${error.message}`);
     }
   };
+
+  registerClipboardIpc({
+    ipcMain,
+    clipboard,
+    isTrustedSender: (event) =>
+      fromLocalUi(event) || fromServerPage(event) || fromSettingsPage(event),
+  });
 
   // ---------- 本机页面（登录 / VPS 向导 / 审批 / 本机确认 / 离线页 / 更新窗） ----------
 

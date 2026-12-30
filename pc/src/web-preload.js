@@ -218,6 +218,15 @@ if (isLocalPage) {
         getPreferredConstraints: () =>
           ipcRenderer.invoke("voice-audio:preferred-constraints"),
       });
+      contextBridge.exposeInMainWorld("chisabotClipboard", {
+        writeText: (text) =>
+          typeof text === "string"
+            ? ipcRenderer
+                .invoke("clipboard:write-text", text)
+                .then(() => undefined)
+            : Promise.reject(new Error("剪贴板文本必须是字符串")),
+        readText: () => ipcRenderer.invoke("clipboard:read-text"),
+      });
 
       // 外观：网页在 <html> 上维护 .dark + data-theme + data-material + data-canvas + data-sky，
       // 统一经 pc:appearance 上报 { dark, theme, material, canvas, sky }（保留旧 sky 布尔兼容字段）。

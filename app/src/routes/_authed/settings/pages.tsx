@@ -20,7 +20,6 @@ import { SettingsDialog, StatusPill } from "@/components/settings/settings-primi
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { writeClipboard } from "@/components/ui/copy-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -30,6 +29,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
+import { writeClipboard } from "@/lib/clipboard";
 import { agoText } from "@/lib/im";
 import { useRetainedValue } from "@/lib/motion";
 import { pageHead } from "@/lib/page-title";

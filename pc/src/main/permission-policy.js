@@ -3,7 +3,8 @@
 /**
  * Electron 会话权限策略：只信任当前激活的 ChisaBot 服务器 origin。
  * - media：仅允许音频（语音听写/通话），禁止摄像头与屏幕捕获；
- * - notifications / fullscreen / clipboard-read：允许服务器页面使用（与 Web 端功能一致）；
+ * - notifications / fullscreen / clipboard-read / clipboard-sanitized-write / clipboard-write：
+ *   允许服务器页面使用（与 Web 端功能一致；剪贴板写权限项参考 DS-Bot ALLOWED_MAIN_PERMISSIONS 补齐）；
  * - 其余权限（geolocation、usb、serial、midi、display-capture 等）一律拒绝。
  */
 
@@ -11,6 +12,8 @@ const TRUSTED_PERMISSIONS = new Set([
   "notifications",
   "fullscreen",
   "clipboard-read",
+  "clipboard-sanitized-write",
+  "clipboard-write",
 ]);
 
 function originOf(rawUrl) {

@@ -25,7 +25,6 @@ import { CopyAction, MessageFooter } from "@/components/chat/message-footer";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { writeClipboard } from "@/components/ui/copy-button";
 import { InlineRecoveryBanner } from "@/components/ui/inline-recovery-banner";
 import {
   Message,
@@ -43,6 +42,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { writeClipboard } from "@/lib/clipboard";
 import { isComposing } from "@/lib/composing";
 import {
   askSideThreadMutationOptions,

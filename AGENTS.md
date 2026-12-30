@@ -6,7 +6,29 @@
 
 > 本节为团队最高优先级协作与生产门禁铁律，与下文既有工程命令、领域红线、运行时陷阱并存；若历史表述与本节门禁冲突，以本节为准。既有构建/检查命令、领域红线、`tokens.css` 与 `check-arch` 规则继续有效。
 
-1. **前端单一方案与样式硬红线（Chisa 原话，一字不差）**：
+1. **全项目最高原则：严禁多套方案多套系统叠加（Chisa 原话）**：
+
+   > 还有。最高级别的标准，任何开发严禁多套方案多套系统叠加，必须保持整个项目统一性和简洁性。任何修复都需要基于这个原则
+
+   - 修复 = 删旧逻辑、收口唯一入口唯一系统，严禁两套实现、两套状态、两套样式、平行兼容分支或旁路 wrapper 并存。
+   - 每个 PR 描述必须回答「PR 两问」：①本 PR 删掉了哪部分旧实现/旧分支（列具体文件/函数/分支）？②修改后系统中做这件事的路径有几条（主路径必须 1 条）？独立 QA 拥有一票否决权：答不上或留两套并存直接打回，不进合并。
+2. **开源复用优先与许可证红线（Chisa 原话）**：
+
+   > 我提的所有问题，优先去openbot，dsbot等等热门bot项目里找实现，除非它们也没做过的，否则严禁你自己实现
+   > 总之就是优先使用别人已经写好的代码，拿来改改用，严禁自己实现，因为你写的都是一坨屎
+   > 除非非常特别，GitHub也找不到可以使用的代码，才必须让我同意后才能自己实现。
+
+   - 薄接线 / props / 接口映射适配层可以直接写；自研 UI 组件壳、交互组件、新样式结构或业务模块前，必须先报北辰查过的仓库与关键词、无可用实现的原因与最小自研范围，由北辰报莉莉转 **Chisa 本人事前批准**。
+   - 许可证红线：**OpenBot（`openbot-hub/openbot`）为 PolyForm-Noncommercial-1.0.0，严禁复制/改编任何代码进本 MIT 仓库**（只读参考思路可以）；**DS-Bot（`Fei-Craft/DS-Bot`，dev 分支）为 Apache-2.0，优先移植参考**，移植/改编须保留版权头/NOTICE 并在 PR 注明来源仓库、完整 commit SHA、文件路径、适配点与删掉旧文件清单；其它 MIT/Apache/BSD 项目可用；GPL/AGPL 项目先停下报北辰审批。
+3. **最高测试原则：穷举实机测试、严禁假装测试（Chisa 原话）**：
+
+   > 任何功能都需要QA穷举级别的全量实机测试，必须有严格的测试用例，测试用例必须针对开发的功能和涉及的功能进行全量穷举。严禁进行绕过各种条件的假装测试。
+
+   - PR 必附穷举用例矩阵（用例编号、前置条件[OS/壳或浏览器/视口宽/深浅主题/插话与审批态等]、输入样本、具体操作步骤、可断言预期），覆盖被开发功能本身与全部受影响关联功能，QA 先审矩阵漏项。
+   - 服务端/状态机验收用 Docker 隔离真实 Postgres（独立库随机端口）+ 真实 HTTP/SSE + hermetic replay（PGlite 不单独替代）；桌面能力必须在打包/安装后的真实 Electron 壳以**正常双击参数**（严禁权限/sandbox hack flag）+ 全新隔离 userData 实测（Windows Ayase、Mac mini 均隔离目录，不碰真实进程/userData），并读回真实 OS 状态（如 OS 剪贴板逐字比对）。
+   - 严禁 mock 被测接口冒充实机验收（纯函数/分支单测只作补充证据）、严禁 `.skip`/`todo`/假跳过/吞错/超时跳过/只断言存在；fail-closed，任一新增或验收用例失败即整体失败。
+
+4. **前端单一方案与样式硬红线（Chisa 原话，一字不差）**：
 
    > 所有的前端，都只保留一套最终的方案和样式。严禁多套方案叠加
 
@@ -14,14 +36,14 @@
    - 组件只用 `app/src/components/ui/` 唯一原语；颜色只走 `app/src/styles/tokens.css` 令牌，严禁裸 hex/rgb。
    - 禁止新建带版本号的全局样式文件（如 `xxx-v94.css`）；未经 Chisa 批准，不写前端底座重构代码。
    - 本前端红线优先级高于「旧屏不强制重做」、历史兼容或旧屏惯例等宽松表述，但不推翻 `tokens.css`、`ui` 原语、`check-arch` 等现行静态门禁。
-2. **PR 与合并门禁**：所有写码线程只准在 feature 分支推送并用 `gh pr create` 开 PR，严禁直推/合并 `main`、严禁 `--admin` 绕过、严禁写码线程自行给 PR 打 `chisabot/local-ci` 状态、严禁自行部署生产。
-3. **独立 QA 与 local-ci**：只有独立 QA 验证线程（与写码线程分开、只验证不写产品功能代码）在隔离环境跑完本地 Linux 验证后，才有权对精确完整 head SHA 用 `gh api` 打 commit status `context=chisabot/local-ci`（通过才打 `state=success`，不过只能打 `failure` 或 `pending`）。门禁检查为本地 Linux 的 `bun run check`、`bun run build`、`bun run test:server` 与隔离发消息链路验证（涉及 Windows 壳打包时加跑 Windows 验证）。
-4. **云 CI 现状与准入门禁**：GitHub Actions 云 CI 因账号额度限制目前秒拒，不要依赖它也不要加 `run-heavy-ci`；以必需状态 `chisabot/local-ci=success` 与分支最新（strict）为准。
-5. **合并权唯一归属北辰 Captain**：确认 QA 对精确 head 打了 `chisabot/local-ci=success` 且分支最新后，只由北辰执行 `gh pr merge <N> --repo ChisaAlter/ChisaBot --merge --match-head-commit <完整head sha>`。
-6. **部署与热修纪律**：非热修改动攒每日最多一次上线窗口（Chisa 指定上线除外）；线上出现发消息/核心链路不可用级问题时立即冻结其它合并与部署，全库只留 1 条热修线。生产部署只能由北辰通过宿主机更新器执行（先 `request.sh status` 确认空闲，再 `ACTOR=beichen /opt/chisabot-updater/request.sh update-exact <完整 main merge sha>`，核 `/api/version` 的 `buildId`/`commit` 与 `/health`），严禁子线程各自 `docker compose up` 或绕过更新器。
-7. **隔离验证红线**：所有复现、测试、截图一律在独立实例（独立端口、独立 PGlite/Postgres 数据库、独立 userData/浏览器 profile）进行；严禁在 Chisa 的真实账号/真实对话里建测试数据，严禁关闭或抢占 Chisa 正在用的窗口、严禁接管鼠标键盘。
-8. **模型与并发纪律**：团队统一模型 `moonshotai/kimi-k3.2-flash`（reasoning high，Kimi 限额时兜底 `particle/particle-1`）；写码线程常态最多同时 2 条，同一状态机（收件箱/队列/暂停/插话）或同一全局样式文件同一时刻只准 1 条写码线程；严禁 swarm。旧小爱团队未合分支只读参考，不直接合并或 cherry-pick。
-9. **证据汇报**：汇报必须附精确 commit SHA、部署 `buildId`（涉及时）、隔离环境真实截图与测试输出摘要，禁止只报「自测全绿」；大改/产品方向/改设置语义/前端大改须先给 Chisa 方案与真图获批，普通 bug 小步热修经独立 QA 绿门禁后由北辰合并上线并直接报 Chisa。
+5. **PR 与合并门禁**：所有写码线程只准在 feature 分支推送并用 `gh pr create` 开 PR，严禁直推/合并 `main`、严禁 `--admin` 绕过、严禁写码线程自行给 PR 打 `chisabot/local-ci` 状态、严禁自行部署生产。
+6. **独立 QA 与 local-ci**：只有独立 QA 验证线程（与写码线程分开、只验证不写产品功能代码）在隔离环境跑完本地 Linux 验证后，才有权对精确完整 head SHA 用 `gh api` 打 commit status `context=chisabot/local-ci`（通过才打 `state=success`，不过只能打 `failure` 或 `pending`）。门禁检查为本地 Linux 的 `bun run check`、`bun run build`、`bun run test:server` 与隔离发消息链路验证（涉及 Windows 壳打包时加跑 Windows 验证）。
+7. **云 CI 现状与准入门禁**：GitHub Actions 云 CI 因账号额度限制目前秒拒，不要依赖它也不要加 `run-heavy-ci`；以必需状态 `chisabot/local-ci=success` 与分支最新（strict）为准。
+8. **合并权唯一归属北辰 Captain**：确认 QA 对精确 head 打了 `chisabot/local-ci=success` 且分支最新后，只由北辰执行 `gh pr merge <N> --repo ChisaAlter/ChisaBot --merge --match-head-commit <完整head sha>`。
+9. **部署与热修纪律**：非热修改动攒每日最多一次上线窗口（Chisa 指定上线除外）；线上出现发消息/核心链路不可用级问题时立即冻结其它合并与部署，全库只留 1 条热修线。生产部署只能由北辰通过宿主机更新器执行（先 `request.sh status` 确认空闲，再 `ACTOR=beichen /opt/chisabot-updater/request.sh update-exact <完整 main merge sha>`，核 `/api/version` 的 `buildId`/`commit` 与 `/health`），严禁子线程各自 `docker compose up` 或绕过更新器。
+10. **隔离验证红线**：所有复现、测试、截图一律在独立实例（独立端口、独立隔离数据库[状态机/服务端验收用真实 Postgres]、独立 userData/浏览器 profile）进行；严禁在 Chisa 的真实账号/真实对话里建测试数据，严禁关闭或抢占 Chisa 正在用的窗口、严禁接管鼠标键盘。
+11. **模型与并发纪律**：团队统一模型 `moonshotai/kimi-k3.2-flash`（reasoning high，Kimi 限额时兜底 `particle/particle-1`）；写码线程常态最多同时 2 条，同一状态机（收件箱/队列/暂停/插话）或同一全局样式文件同一时刻只准 1 条写码线程；严禁 swarm。旧小爱团队未合分支只读参考，不直接合并或 cherry-pick。
+12. **证据汇报**：汇报必须附精确 commit SHA、部署 `buildId`（涉及时）、隔离环境真实截图与测试输出摘要，禁止只报「自测全绿」；大改/产品方向/改设置语义/前端大改须先给 Chisa 方案与真图获批，普通 bug 小步热修经独立 QA 绿门禁后由北辰合并上线并直接报 Chisa。
 
 ## 命令清单（Commands）
 
