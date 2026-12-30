@@ -5,7 +5,9 @@ import { TurnInterruptedMarker } from "../src/components/channels/transcript/tra
 import { resetToastsForTest, Toaster } from "../src/components/ui/toast";
 import { ClientError } from "../src/lib/client";
 import {
+  applyInboxState,
   clearTurnHandoffsForThread,
+  type InboxState,
   queuedFor,
   queueMessage,
   recordTurnHandoff,
@@ -161,5 +163,94 @@ describe("Line C recordTurnHandoff & queueMessage CB-104 convergence", () => {
     expect(outcome).toBe("send");
     expect(posts).toBe(3);
     expect(queuedFor(threadId).find((item) => item.id === "msg-cb104-smart-1")).toBeUndefined();
+  });
+});
+
+describe("Line C server-authoritative handoff restore convergence", () => {
+  const itemBase = {
+    status: "read",
+    kind: "message",
+    deliveryMode: "steer",
+    queueOrder: 1,
+    triageStatus: "revision",
+    triageConfidence: 0.58,
+    routeStrategy: "interrupt_steer",
+  } as const;
+
+  test("demotedWorkerId on interrupt_steer item maps to demoted_to_background with explicit canRestoreToBackground:false", () => {
+    const threadId = "t-linec-demoted-authority";
+    clearTurnHandoffsForThread(threadId);
+    applyInboxState(threadId, {
+      running: true,
+      items: [
+        {
+          ...itemBase,
+          id: "msg-restore-1",
+          overrideEligible: false,
+          overrideAction: null,
+          demotedWorkerId: "wk-restored-1",
+          workerTitle: "后台继续原任务",
+          message: { content: "能不能调整一下方向" },
+        },
+      ],
+    } as InboxState);
+    const rec = turnHandoffsFor(threadId).get("msg-restore-1");
+    expect(rec?.kind).toBe("demoted_to_background");
+    expect(rec?.canRestoreToBackground).toBe(false);
+    expect(rec?.workerId).toBe("wk-restored-1");
+  });
+
+  test("stale persisted canRestoreToBackground:true is overwritten by server inbox state and persisted back (reload-safe)", () => {
+    const threadId = "t-linec-reload-stale";
+    const stale = {
+      fromMessageId: "u-origin-linec",
+      fromRunId: "run-origin-linec",
+      triggerMessageId: "msg-reload-1",
+      kind: "interrupted",
+      canRestoreToBackground: true,
+      overrideExpiresAt: Date.now() + 15_000,
+      updatedAt: Date.now() - 1000,
+    };
+    resetQueuedMessages();
+    window.localStorage.setItem(
+      "chisabot-turn-handoffs",
+      JSON.stringify({ [threadId]: { "u-origin-linec": stale, "msg-reload-1": stale } }),
+    );
+    expect(turnHandoffsFor(threadId).get("msg-reload-1")?.canRestoreToBackground).toBe(true);
+
+    applyInboxState(threadId, {
+      running: true,
+      items: [
+        {
+          ...itemBase,
+          id: "msg-reload-1",
+          overrideEligible: false,
+          overrideAction: null,
+          demotedWorkerId: "wk-after-reload",
+          message: { content: "能不能调整一下方向" },
+        },
+      ],
+    } as InboxState);
+
+    const rec = turnHandoffsFor(threadId).get("msg-reload-1");
+    expect(rec?.kind).toBe("demoted_to_background");
+    expect(rec?.canRestoreToBackground).toBe(false);
+    expect(rec?.workerId).toBe("wk-after-reload");
+
+    // 从 localStorage 读出的持久化 JSON 本身已被改写；模拟真实 reload（保留 localStorage、清空内存缓存）再读一次。
+    const rawPersisted = window.localStorage.getItem("chisabot-turn-handoffs") ?? "";
+    const parsedPersisted = JSON.parse(rawPersisted) as Record<
+      string,
+      Record<string, { kind: string; canRestoreToBackground?: boolean; workerId?: string | null }>
+    >;
+    expect(parsedPersisted[threadId]?.["msg-reload-1"]?.kind).toBe("demoted_to_background");
+    expect(parsedPersisted[threadId]?.["msg-reload-1"]?.canRestoreToBackground).toBe(false);
+
+    resetQueuedMessages();
+    window.localStorage.setItem("chisabot-turn-handoffs", rawPersisted);
+    const persistedOnly = turnHandoffsFor(threadId).get("msg-reload-1");
+    expect(persistedOnly?.kind).toBe("demoted_to_background");
+    expect(persistedOnly?.canRestoreToBackground).toBe(false);
+    expect(persistedOnly?.workerId).toBe("wk-after-reload");
   });
 });

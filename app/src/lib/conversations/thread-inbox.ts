@@ -1876,6 +1876,7 @@ function inboxHandoffRecord(
   const notExpired =
     overrideExpiresAt === undefined || overrideExpiresAt > Date.now();
   const canRestore =
+    !item.demotedWorkerId &&
     overrideEligible &&
     overrideAction === "restore_interrupted_to_background" &&
     notExpired;
@@ -1884,6 +1885,7 @@ function inboxHandoffRecord(
   const workerTitle = item.workerTitle ?? null;
   let kind: TurnHandoffEventKind | null = null;
   if (
+    item.demotedWorkerId ||
     route === "demote_current_to_background" ||
     overrideAction === "stop_demoted_worker"
   )
@@ -1911,7 +1913,7 @@ function inboxHandoffRecord(
       typeof item.triage?.rationaleZh === "string"
         ? item.triage.rationaleZh
         : null,
-    ...(canRestore ? { canRestoreToBackground: true } : {}),
+    canRestoreToBackground: canRestore,
     ...(canRestore && overrideExpiresAt !== undefined
       ? { overrideExpiresAt }
       : {}),
@@ -2207,7 +2209,7 @@ export function applyInboxState(threadId: string, state: InboxState) {
         existing.kind === record.kind &&
         (existing.workerId ?? null) === (record.workerId ?? null) &&
         (existing.workerTitle ?? null) === (record.workerTitle ?? null) &&
-        (!recordCanRestore || existingCanRestore) &&
+        recordCanRestore === existingCanRestore &&
         (record.overrideExpiresAt === undefined ||
           existing.overrideExpiresAt === record.overrideExpiresAt)
       ) {
