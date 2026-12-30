@@ -1,12 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-const railCss = await Bun.file(
-  new URL("../src/styles/composer-rail-v93.css", import.meta.url),
-).text();
+// 与 app/src/main.tsx 中 5 个模块样式表的 import 顺序保持一致
+const railCss = (
+  await Promise.all(
+    [
+      "composer.css",
+      "shell-rail.css",
+      "settings-dialog.css",
+      "transcript.css",
+      "misc.css",
+    ].map((name) =>
+      Bun.file(new URL(`../src/styles/${name}`, import.meta.url)).text(),
+    ),
+  )
+).join("\n");
 
 /*
- * 桌面窗框的三条布局契约。断言的是真实样式表（composer-rail-v93.css）在给定外壳 DOM 上
- * 算出来的结果：改了选择器、或把 no-drag 挖孔写丢，这几条会先红。
+ * 桌面窗框的三条布局契约。断言的是 styles/ 下 5 个模块样式表（composer/shell-rail/settings-dialog/transcript/misc）
+ * 在给定外壳 DOM 上算出来的结果：改了选择器、或把 no-drag 挖孔写丢，这几条会先红。
  */
 
 let styleEl: HTMLStyleElement | null = null;
