@@ -2001,8 +2001,6 @@ html [data-streamdown="code-block"] {
 .dark [data-slot="select-trigger"]:focus-visible {
   background-color: rgba(255, 255, 255, 0.08);
 }
-[data-slot="switch"][data-checked] { background: var(--pal-accent, #3b82f6); }
-.dark [data-slot="switch"][data-checked] { background: var(--pal-accent, #60a5fa); }
 [data-slot="button"][data-loading="true"] { cursor: progress; }
 /* §82：输入框里放不下的占位文字 / 值收成「…」，不在框边被硬切。 */
 [data-slot="input"] { text-overflow: ellipsis; }
@@ -2585,32 +2583,6 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 [data-slot="button"] { min-height: var(--ctl-2xs); }
 [data-slot="select-trigger"] { min-height: var(--ctl-md); }
 [data-slot="select-trigger"][data-size="sm"] { min-height: var(--ctl-xs); }
-[data-slot="switch"][data-size="default"] { width: 40px; height: 24px; }
-[data-slot="switch"][data-size="default"] [data-slot="switch-thumb"] { width: 20px; height: 20px; }
-[data-slot="switch"][data-unchecked] {
-  background: var(--line-strong);
-  border-color: var(--stroke);
-}
-.dark [data-slot="switch"][data-unchecked] {
-  background: rgba(255, 255, 255, 0.18);
-  border-color: rgba(255, 255, 255, 0.28);
-}
-[data-slot="switch"][data-unchecked] [data-slot="switch-thumb"] {
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-}
-.dark [data-slot="switch"][data-unchecked] [data-slot="switch-thumb"] {
-  background: rgba(255, 255, 255, 0.9);
-}
-[data-slot="switch"][data-checked] {
-  background: var(--accent-blue);
-  border-color: transparent;
-}
-[data-slot="switch"][data-checked] [data-slot="switch-thumb"],
-.dark [data-slot="switch"][data-checked] [data-slot="switch-thumb"] {
-  background: var(--ink-on-accent, #fff);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
-}
 [data-slot="button"][data-variant="secondary"] {
   background: var(--glass-2);
   border-color: var(--stroke);
