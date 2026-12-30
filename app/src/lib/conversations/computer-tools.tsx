@@ -15,6 +15,7 @@ import {
   COMMAND_MAX_TIMEOUT_SEC,
 } from "../../../../shared/command-timeout";
 import { formatBytes } from "../../../../shared/computer-activity-labels";
+import { getToolActionLabel } from "../../../../shared/tool-action-label";
 import { useComputerToolRenderer } from "./approval-tools";
 
 /**
@@ -359,7 +360,9 @@ export function ComputerTools() {
       return (
         <ActionLine
           running={status !== "complete"}
-          label={"读取页面"}
+          label={getToolActionLabel("computer_snapshot", {
+            state: status !== "complete" ? "running" : "done",
+          })}
           detail={
             elements.length ? `${elements.length} 个可操作元素` : undefined
           }
@@ -392,7 +395,10 @@ export function ComputerTools() {
       return (
         <ActionLine
           running={status !== "complete"}
-          label={picked ? "已选择" : "已填写"}
+          label={getToolActionLabel(
+            picked ? "computer_select" : "computer_type",
+            { state: status !== "complete" ? "running" : "done" },
+          )}
           detail={
             picked
               ? `${field ? `${field}：` : ""}${picked}`
@@ -423,7 +429,10 @@ export function ComputerTools() {
       return (
         <ActionLine
           running={status !== "complete"}
-          label={selectedLabel(result) ? "已选择" : "已点击"}
+          label={getToolActionLabel(
+            selectedLabel(result) ? "computer_select" : "computer_click",
+            { state: status !== "complete" ? "running" : "done" },
+          )}
           detail={
             // Show refusal reason instead of an internal element ref.
             outcome.refused === true
@@ -454,7 +463,9 @@ export function ComputerTools() {
     render: ({ args, result, status }) => (
       <ActionLine
         running={status !== "complete"}
-        label={"已按下"}
+        label={getToolActionLabel("computer_key", {
+          state: status !== "complete" ? "running" : "done",
+        })}
         detail={typeof args?.key === "string" ? args.key : undefined}
         refused={outcomeOf(result).refused === true}
         failed={didNotWork(outcomeOf(result))}
@@ -531,7 +542,9 @@ export function ComputerTools() {
       return (
         <ActionLine
           running={status !== "complete"}
-          label={"列出的文件"}
+          label={getToolActionLabel("computer_list_files", {
+            state: status !== "complete" ? "running" : "done",
+          })}
           detail={
             outcome.refused === true || didNotWork(outcome)
               ? String(outcome.reason ?? "")
@@ -560,7 +573,9 @@ export function ComputerTools() {
       return (
         <ActionLine
           running={status !== "complete"}
-          label={"读取文件"}
+          label={getToolActionLabel("computer_read_file", {
+            state: status !== "complete" ? "running" : "done",
+          })}
           detail={
             outcome.refused === true
               ? String(outcome.reason ?? "")
@@ -610,7 +625,9 @@ export function ComputerTools() {
       return (
         <ToolLine
           running={status !== "complete"}
-          label={"运行了命令"}
+          label={getToolActionLabel("computer_run_command", {
+            state: status !== "complete" ? "running" : "done",
+          })}
           detail={
             outcome.refused === true
               ? String(outcome.reason ?? "")
@@ -655,7 +672,9 @@ export function ComputerTools() {
       return (
         <ActionLine
           running={status !== "complete"}
-          label={args?.append === true ? "已添加到文件" : "已保存的文件"}
+          label={getToolActionLabel("computer_write_file", {
+            state: status !== "complete" ? "running" : "done",
+          })}
           // Show the path, never file contents.
           detail={
             outcome.refused === true
@@ -684,7 +703,9 @@ export function ComputerTools() {
     render: ({ result, status }) => (
       <ActionLine
         running={status !== "complete"}
-        label={"已滚动"}
+        label={getToolActionLabel("computer_scroll", {
+          state: status !== "complete" ? "running" : "done",
+        })}
         refused={outcomeOf(result).refused === true}
         failed={didNotWork(outcomeOf(result))}
       />

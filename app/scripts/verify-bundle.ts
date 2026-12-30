@@ -68,7 +68,8 @@ export const ROUTE_PRELOAD_BUDGETS: Readonly<
  * while keeping the same ~1% headroom.
  */
 export const FIRST_SCREEN_GZIP_BUDGETS: Readonly<Record<string, number>> = {
-  compose: 970_000,
+  // 含 98 工具中英显式词表单模块（约 1% 余量，北辰批准上调）
+  compose: 982_000,
   chat: 1_330_000,
   settings: 730_000,
   admin: 730_000,
