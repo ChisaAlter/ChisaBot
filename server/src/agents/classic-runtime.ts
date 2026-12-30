@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AbstractAgent,
   type BaseEvent,
@@ -106,9 +107,7 @@ export function modelMessages(
   options?: { now?: Date },
 ): ModelMessage[] {
   const outboundMessages = wrapImportedMessagesForModel(
-    prunePriorTurnPreambles(
-      pruneSkillLoadResults(input.messages).messages,
-    ),
+    prunePriorTurnPreambles(pruneSkillLoadResults(input.messages).messages),
     { state: input.state, threadId: input.threadId },
   );
   const names = new Map<string, string>();
@@ -254,6 +253,24 @@ function configuredModel(
   throw new Error(`Unsupported builtin model provider: ${provider}`);
 }
 
+/**
+ * 内置内核平台 AG-UI `toolCallId`（同时作为 `context.toolCallId`、`call_key` 与前端 `item.id`/`callKey` 唯一同源字符串）：
+ * `tc_<sha256(threadId + NUL + runId + NUL + seq + NUL + rawId) 前 40 hex>`，固定 43 字符，纯 `^[a-zA-Z0-9_-]+$`，
+ * 远低于 Anthropic 64 字符上限与 provider 截断线；160-bit hash 跨线程/跨 run/跨调用碰撞概率可忽略，且同一输入确定性重算一致。
+ */
+export function buildBuiltinToolCallId(
+  threadId: string,
+  runId: string,
+  seq: number,
+  rawId: string,
+): string {
+  const hash = createHash("sha256")
+    .update(`${threadId}\0${runId}\0${seq}\0${rawId}`)
+    .digest("hex")
+    .slice(0, 40);
+  return `tc_${hash}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 const MAX_PARTIAL_EXCERPT_CHARS = 600;
 
 /** AI SDK executes granted tools; this adapter only translates the stream into the shared wire contract. */
@@ -391,10 +408,35 @@ export class ClassicRuntimeAgent
         if (!observer.closed) observer.next(event as BaseEvent);
       };
       let textId: string | undefined, reasoningId: string | undefined;
-      const calls = new Map<
-        string,
-        { started: boolean; args: boolean; ended: boolean }
-      >();
+      /*
+       * 与 DSH `toolId`（`${sessionId}:${turn}:${step}:${rawId}`）同一原则：模型提供商每轮/每步会重复
+       * 原始 `call_0`，AG-UI 以 `toolCallId` 作为会话内工具调用身份——直接透传会让 `apply` 把新一轮
+       * 调用折叠进旧工具行，跨步重用时还会发出无 `TOOL_CALL_START` 的 `TOOL_CALL_ARGS`。这里在
+       * AG-UI 边界统一映射为 `tc_<sha256(threadId,runId,seq,rawId)前40hex>` 平台 `toolCallId`（满足 Anthropic
+       * `^[a-zA-Z0-9_-]+$` 与 ≤64 长度），并同步给工具执行上下文，
+       * 保证事件流、`continuation.toolCallId`、前端 `toolCall.id`/`callKey` 完全一致。
+       */
+      type CallState = {
+        mappedId: string;
+        name: string;
+        parentMessageId: string;
+        started: boolean;
+        args: boolean;
+        ended: boolean;
+      };
+      const callsByRaw = new Map<string, CallState[]>();
+      const executeQueueByRaw = new Map<string, string[]>();
+      const resultQueueByRaw = new Map<string, string[]>();
+      let toolSeq = 0;
+      let stepToolParentId: string | undefined;
+      const openCallForRaw = (rawId: string): CallState | undefined => {
+        const list = callsByRaw.get(rawId);
+        for (let i = (list?.length ?? 0) - 1; i >= 0; i -= 1) {
+          const item = list?.[i];
+          if (item && !item.ended) return item;
+        }
+        return undefined;
+      };
       const closeText = () => {
         if (textId) emit({ type: "TEXT_MESSAGE_END", messageId: textId });
         textId = undefined;
@@ -406,18 +448,40 @@ export class ClassicRuntimeAgent
         }
         reasoningId = undefined;
       };
-      const startCall = (id: string, name: string) => {
-        let state = calls.get(id);
-        if (!state) {
-          state = { started: true, args: false, ended: false };
-          calls.set(id, state);
-          emit({
-            type: "TOOL_CALL_START",
-            toolCallId: id,
-            toolCallName: name,
-            parentMessageId: textId ?? crypto.randomUUID(),
-          });
-        }
+      const startCall = (rawId: string, name: string): CallState => {
+        const existing = openCallForRaw(rawId);
+        if (existing) return existing;
+        const mappedId = buildBuiltinToolCallId(
+          input.threadId,
+          input.runId,
+          ++toolSeq,
+          rawId,
+        );
+        if (!stepToolParentId) stepToolParentId = crypto.randomUUID();
+        const parentMessageId = textId ?? stepToolParentId;
+        const state: CallState = {
+          mappedId,
+          name,
+          parentMessageId,
+          started: true,
+          args: false,
+          ended: false,
+        };
+        const list = callsByRaw.get(rawId) ?? [];
+        list.push(state);
+        callsByRaw.set(rawId, list);
+        const execQueue = executeQueueByRaw.get(rawId) ?? [];
+        execQueue.push(mappedId);
+        executeQueueByRaw.set(rawId, execQueue);
+        const resultQueue = resultQueueByRaw.get(rawId) ?? [];
+        resultQueue.push(mappedId);
+        resultQueueByRaw.set(rawId, resultQueue);
+        emit({
+          type: "TOOL_CALL_START",
+          toolCallId: mappedId,
+          toolCallName: name,
+          parentMessageId,
+        });
         return state;
       };
       const work = async () => {
@@ -451,7 +515,12 @@ export class ClassicRuntimeAgent
             description: tool.description,
             inputSchema: tool.parameters as never,
             execute: async (args, context) => {
-              const callId = context?.toolCallId ?? crypto.randomUUID();
+              const rawCallId = context?.toolCallId;
+              const execQueue = rawCallId
+                ? executeQueueByRaw.get(rawCallId)
+                : undefined;
+              const callId =
+                execQueue?.shift() ?? rawCallId ?? crypto.randomUUID();
               const toolStartedAt = Date.now();
               activeState.activeTools.set(callId, {
                 name: tool.name,
@@ -460,7 +529,12 @@ export class ClassicRuntimeAgent
               });
               activeState.lastEventAtMs = toolStartedAt;
               try {
-                return await tool.execute(args, context);
+                return await tool.execute(
+                  args,
+                  context
+                    ? { ...context, toolCallId: callId }
+                    : { toolCallId: callId },
+                );
               } finally {
                 activeState.activeTools.delete(callId);
                 activeState.lastEventAtMs = Date.now();
@@ -584,6 +658,9 @@ export class ClassicRuntimeAgent
         for await (const part of stream.fullStream) {
           if (observer.closed) return;
           switch (part.type) {
+            case "start-step":
+              stepToolParentId = undefined;
+              break;
             case "text-start":
               closeReasoning();
               closeText();
@@ -656,11 +733,12 @@ export class ClassicRuntimeAgent
               startCall(part.id, part.toolName);
               break;
             case "tool-input-delta": {
-              const state = calls.get(part.id);
-              if (state) state.args = true;
+              const state =
+                openCallForRaw(part.id) ?? startCall(part.id, "tool");
+              state.args = true;
               emit({
                 type: "TOOL_CALL_ARGS",
-                toolCallId: part.id,
+                toolCallId: state.mappedId,
                 delta: part.delta,
               });
               break;
@@ -670,18 +748,23 @@ export class ClassicRuntimeAgent
               if (!state.args)
                 emit({
                   type: "TOOL_CALL_ARGS",
-                  toolCallId: part.toolCallId,
+                  toolCallId: state.mappedId,
                   delta: JSON.stringify(part.input),
                 });
               if (!state.ended)
-                emit({ type: "TOOL_CALL_END", toolCallId: part.toolCallId });
+                emit({
+                  type: "TOOL_CALL_END",
+                  toolCallId: state.mappedId,
+                });
               state.ended = true;
               break;
             }
             case "tool-result":
               emit({
                 type: "TOOL_CALL_RESULT",
-                toolCallId: part.toolCallId,
+                toolCallId:
+                  resultQueueByRaw.get(part.toolCallId)?.shift() ??
+                  part.toolCallId,
                 messageId: crypto.randomUUID(),
                 role: "tool",
                 content: contentResult(part.output),
@@ -690,7 +773,9 @@ export class ClassicRuntimeAgent
             case "tool-error":
               emit({
                 type: "TOOL_CALL_RESULT",
-                toolCallId: part.toolCallId,
+                toolCallId:
+                  resultQueueByRaw.get(part.toolCallId)?.shift() ??
+                  part.toolCallId,
                 messageId: crypto.randomUUID(),
                 role: "tool",
                 content: contentResult({

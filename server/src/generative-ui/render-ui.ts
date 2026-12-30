@@ -1,12 +1,12 @@
 import { z } from "zod";
 import {
-  inspectRenderUiSpec,
   RENDER_UI_SHOWN,
   RENDER_UI_TOOL,
   renderUiPrompt,
 } from "../../../shared/json-render/catalog";
 import { REPLY_SOURCES_GUIDANCE } from "../../../shared/reply-sources";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
+import { inspectModelRenderUiSpec } from "./inspect-spec";
 
 /**
  * `render_ui`：机器人用 json-render 规范在对话里画界面（取代 A2UI）。
@@ -46,7 +46,7 @@ export function executeRenderUi(args: unknown): string {
   if (!parsed.success) {
     return `${REFUSAL_MARKER} [MISSING_SPEC] /spec: render_ui 需要 spec 参数（JSONL 字符串）。`;
   }
-  const result = inspectRenderUiSpec(parsed.data.spec);
+  const result = inspectModelRenderUiSpec(parsed.data.spec);
   if (!result.ok) {
     return [
       `${REFUSAL_MARKER} 界面规范校验失败（未显示），请按以下路径、错误码与合法枚举修正后重新调用 render_ui：`,
