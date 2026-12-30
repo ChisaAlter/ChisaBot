@@ -981,9 +981,7 @@ function userLooksSecret(user: string): boolean {
     // 坏的百分号编码按原样判断。
   }
   return (
-    decoded.length >= 20 ||
-    hasSecretPrefix(decoded) ||
-    looksLikeSecret(decoded)
+    decoded.length >= 20 || hasSecretPrefix(decoded) || looksLikeSecret(decoded)
   );
 }
 
@@ -1107,9 +1105,15 @@ function redactCookieHeaders(value: string): string {
           // 但它们没有 = 以外的值需要隐藏，只有 name=value 里的第一个对才是 cookie 本体。
           const name = part.slice(0, eq).trim().toLowerCase();
           if (
-            ["path", "domain", "max-age", "expires", "samesite", "priority", "partitioned"].includes(
-              name,
-            )
+            [
+              "path",
+              "domain",
+              "max-age",
+              "expires",
+              "samesite",
+              "priority",
+              "partitioned",
+            ].includes(name)
           )
             return part;
           return `${part.slice(0, eq + 1)}${MASK}`;
@@ -1231,43 +1235,12 @@ export function redactSecretText(
  * 保险箱占位符（与 server/src/vault/service.ts 同一个格式）：名字小写、2–40 个字符。
  * 定义两份是因为 vault 的正则没有导出；改格式时两处一起改。
  */
-const SECRET_PLACEHOLDER =
-  /\{\{\s*secret:([a-z0-9][a-z0-9_-]{0,38}[a-z0-9])\s*\}\}/g;
+export { looksLikePlaintextSecret } from "../../../shared/secret-detect";
+
 export const SECRET_PLACEHOLDER_ANY = /\{\{\s*secret:([^}]*)\}\}/g;
 
-/** 一个看起来是明文密钥的值：长 token、sk- 开头、Bearer 后面的长串等。 */
-export function looksLikePlaintextSecret(
-  value: string,
-  options: { genericTokens?: boolean } = {},
-): boolean {
-  // 先把 {{secret:名字}} 去掉：`Authorization: Bearer {{secret:token}}` 是正确写法。
-  const text = value.replace(SECRET_PLACEHOLDER, " ").trim();
-  if (!text) return false;
-  if (/(?:^|[^A-Za-z0-9])(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/.test(text))
-    return true;
-  if (
-    /(?:gh[pousr]_|github_pat_|xox[baprs]-|glpat-|npm_|pypi-)[A-Za-z0-9_-]{8,}/.test(
-      text,
-    )
-  )
-    return true;
-  if (/\b(?:AKIA|ASIA)[0-9A-Z]{12,}\b/.test(text)) return true;
-  if (/\bAIza[0-9A-Za-z_-]{20,}\b/.test(text)) return true;
-  if (/\bBearer\s+[A-Za-z0-9\-._~+/]{16,}=*/i.test(text)) return true;
-  if (options.genericTokens === false) return false;
-  // 没有空格的长串（32+，同时有字母和数字；或 40+ 纯十六进制）基本就是 token。
-  for (const token of text.match(/[A-Za-z0-9_\-+/=.]{32,}/g) ?? []) {
-    if (/[A-Za-z]/.test(token) && /\d/.test(token)) return true;
-    if (/^[0-9a-f]{40,}$/i.test(token)) return true;
-  }
-  return false;
-}
-
 /** 错误信息里绝不出现密钥值：把常见 token 形状抹成 ••••（vault 已经在正文里抹过一遍）。 */
-export function redactSecretValues(
-  text: string,
-  placeholder = MASK,
-): string {
+export function redactSecretValues(text: string, placeholder = MASK): string {
   return text
     .replace(/(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/g, () => placeholder)
     .replace(

@@ -1,6 +1,6 @@
 # 第三方依赖许可摘要
 
-生成时间：2026-12-23T19:02:33.267Z
+生成时间：2026-12-30T16:34:53.899Z
 
 本文件由 `bun run license:report` 生成，列出各 manifest 声明的直接依赖与解析到的许可证。完整许可证文本与源码署名见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 与 [platform-licensing.md](../platform-licensing.md)。
 
