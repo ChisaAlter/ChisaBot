@@ -3713,7 +3713,6 @@ html .glass-side-card .side-search:focus-within {
 /* 卡片里的面板：不再是第二层浮起的玻璃，而是卡片上的一块浅色区域。 */
 .rail-card .glass-card { border-radius: var(--r-bubble); background: var(--glass-1); box-shadow: none; border: 1px solid var(--line-strong); backdrop-filter: none; }
 .dark .rail-card .glass-card { background: rgba(255, 255, 255, 0.055); }
-.dark .rail-card .rail-personal { background: rgba(255, 255, 255, 0.055); border-color: rgba(255, 255, 255, 0.09); box-shadow: none; }
 .dark .rail-card .cf-details { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.09); }
 .rail-card .glass-rail-scroll { margin: 0 -4px; padding: 0 4px 2px; }
 .rail-card .rail-empty { margin: 0 2px; }

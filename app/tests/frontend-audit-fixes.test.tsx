@@ -393,6 +393,50 @@ describe("Stale pinned server LivePanel cleanup", () => {
     });
   });
 
+  test("折叠后重新展开实时面板，保留行式读数、来源和刷新频率", async () => {
+    const qc = makeQueryClient();
+    const panel = samplePanel({
+      botId: "bot-registration",
+      title: "报名情况",
+      spec: JSON.stringify({
+        root: "card",
+        elements: {
+          card: { type: "Card", props: { title: "报名情况" }, children: ["rows"] },
+          rows: {
+            type: "KeyValue",
+            props: {
+              items: [
+                { label: "已报名", value: "42 人" },
+                { label: "剩余座位", value: "8 个" },
+              ],
+            },
+          },
+        },
+      }),
+      sources: [{ name: "报名表", url: "" }],
+      refreshMinutes: 30,
+    });
+    qc.setQueryData(livePanelKeys.list(panel.botId), [panel]);
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <LivePanelList botId={panel.botId} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    const title = view.getByRole("button", { name: "报名情况" });
+    expect(view.getAllByText("报名情况")).toHaveLength(1);
+    expect(view.getByText("42 人")).toBeTruthy();
+    fireEvent.click(title);
+    expect(title.getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(view.queryByText("42 人")).toBeNull());
+    fireEvent.click(title);
+    expect(title.getAttribute("aria-expanded")).toBe("true");
+    expect(await view.findByText("8 个")).toBeTruthy();
+    expect(view.getByText("报名表")).toBeTruthy();
+    expect(view.getByText("每 30 分钟")).toBeTruthy();
+  });
+
   test("BUG-D3: LivePanelList footer exposes full source attribution text and title tooltip", () => {
     const qc = makeQueryClient();
     const botId = "bot-live-foot";

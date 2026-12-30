@@ -42,7 +42,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ErrorCard } from "@/components/ui/skyglass";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
 import {
   useDeferWhileResizing,
   useExternalConnection,
@@ -109,8 +109,8 @@ const MAX_WIDTH = 600;
 const DEFAULT_WIDTH = 256;
 /** 方案 A 连体窗格：常驻右栏无外圈浮动留边，卡片宽度即栏宽。 */
 const CARD_INSET = 0;
-const PANEL_CARD_CLASS =
-  "glass-card glass-rail-inner rail-card flex h-full min-h-0 flex-col";
+const PANEL_RAIL_CLASS =
+  "glass-rail-inner rail-card flex h-full min-h-0 flex-col";
 
 /** Transcript width-change reflow glide time constant (ms), matching MonoCode reflow_motion.rs. */
 export const REFLOW_GLIDE_TAU_MS = 85;
@@ -842,7 +842,6 @@ export function PanelRail({ className }: { className?: string }) {
     closeSheet,
     panelSheetOpenSource(),
   );
-  // 抽屉和常驻栏用同一张卡片、同一个内容宽度；24px 是常驻栏左右的留边。
   const cardWidth = width - CARD_INSET;
   const panelBody = (
     <ScopedErrorBoundary
@@ -872,7 +871,7 @@ export function PanelRail({ className }: { className?: string }) {
         open={sheetOpen && onScreen}
       >
         <SheetContent
-          className={cn(PANEL_CARD_CLASS, "rail-sheet lg-surface")}
+          className={cn(PANEL_RAIL_CLASS, "rail-sheet lg-surface")}
           id="chisabot-panel-sheet"
           finalFocus={sheetFinalFocus}
           initialFocus={panelSheetInitialFocus}
@@ -951,7 +950,7 @@ export function PanelRail({ className }: { className?: string }) {
       ) : null}
       {/* 方案 A 连体窗格：右栏直接归属于外层单体玻璃壳，无二次 blur 叠层，靠细分隔线与底色梯度区分层次。 */}
       <section
-        className={PANEL_CARD_CLASS}
+        className={PANEL_RAIL_CLASS}
         data-surface="bare"
         onAnimationEnd={handleCardAnimationEnd}
         ref={cardRef}
@@ -1223,7 +1222,7 @@ const PanelRailBody = memo(function PanelRailBody({
         data-active={tab === "panels" || showPinned}
         hidden={tab !== "panels" && !showPinned}
       >
-        <div className="glass-rail-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+        <div className="glass-rail-scroll rail-panels-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {!botId ? (
             <RailNote>
               {rosterPending
@@ -1295,9 +1294,9 @@ const PanelRailBody = memo(function PanelRailBody({
               ) : liveList.isSuccess &&
                 !personal.items.length &&
                 (liveList.data?.length ?? 0) === 0 ? (
-                <div
-                  className="rail-empty lg-card lg-surface flex flex-col items-center gap-3"
-                  data-surface="panel"
+                <Card
+                  className="rail-item rail-empty flex flex-col items-center gap-3"
+                  data-surface="elevated"
                 >
                   <span aria-hidden className="rail-empty-emblem">
                     <IconLayoutGrid className="size-5" stroke={1.65} />
@@ -1308,7 +1307,7 @@ const PanelRailBody = memo(function PanelRailBody({
                   <p className="rail-empty-desc">
                     {t("panelRail.emptyDescription")}
                   </p>
-                </div>
+                </Card>
               ) : null}
             </>
           )}

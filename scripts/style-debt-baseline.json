@@ -1,5 +1,5 @@
 {
-  "_checksum": "sha256:86fb24d09e6fdcbe04b2b3f9ecca0525ab47067776ad8b1904847cbf3367c862",
+  "_checksum": "sha256:99c4f7cbaa00bd0fbdf07031a2eddbaf5092fa1d782ed98946e5accc72f93136",
   "app/src/components/agent-providers/driver-icon.tsx": {
     "radii": 1
   },
@@ -124,7 +124,7 @@
     "colors": 116
   },
   "app/src/styles.css": {
-    "colors": 549,
+    "colors": 547,
     "radii": 44,
     "curves": 17,
     "importants": 34
@@ -138,8 +138,8 @@
     "curves": 3
   },
   "app/src/styles/composer-rail-v93.css": {
-    "colors": 144,
-    "radii": 7
+    "colors": 140,
+    "radii": 4
   },
   "app/src/styles/materials.css": {
     "colors": 2
