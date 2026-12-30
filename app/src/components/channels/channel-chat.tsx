@@ -1,4 +1,4 @@
-import type { Message } from "@ag-ui/core";
+import type { Message, ResumeEntry } from "@ag-ui/core";
 import { useRef } from "react";
 import { toMessageContent } from "@/components/channels/attachment-parts";
 import { ChatStarters } from "@/components/channels/chat-intro";
@@ -689,23 +689,24 @@ export function ChannelChat({
       } as Message);
     }
 
-    let panelAuthoring: Awaited<typeof panelAuthoringRead>;
-    try {
-      panelAuthoring = await panelAuthoringRead;
-    } catch (error) {
+    const rollbackUnadmittedSend = () => {
       awaitingReply.current = false;
       target.setMessages(
         target.messages.filter((message) => existingMessageIds.has(message.id)),
       );
+    };
+
+    let panelAuthoring: Awaited<typeof panelAuthoringRead>;
+    try {
+      panelAuthoring = await panelAuthoringRead;
+    } catch (error) {
+      rollbackUnadmittedSend();
       throw error;
     }
     // 人在这段等待里按了停止：撤回刚加入列表的消息、也不要开 run，把字交回输入框（composer 收到失败会还原）。
     if (stopRequestedRef.current) {
       stopRequestedRef.current = false;
-      awaitingReply.current = false;
-      target.setMessages(
-        target.messages.filter((message) => existingMessageIds.has(message.id)),
-      );
+      rollbackUnadmittedSend();
       throw new Error("已停止发送。");
     }
     // 面板会话读取期间若触发了核心或模型切换，必须在真正调用 runAgent 发包前再次等待落盘并通过 fail-closed 校验。
@@ -719,10 +720,7 @@ export function ChannelChat({
         throw new Error("已停止发送。");
       }
     } catch (error) {
-      awaitingReply.current = false;
-      target.setMessages(
-        target.messages.filter((message) => existingMessageIds.has(message.id)),
-      );
+      rollbackUnadmittedSend();
       throw error;
     }
     // 草稿对话（A1）说了第一句：从这里起它是一段普通对话，离开时不删；服务端记下这条后它进列表。
@@ -744,8 +742,17 @@ export function ChannelChat({
        */
       noteRunProgress.current();
       runEventSeenRef.current = false;
+      // AG-UI 官方 resume 语义：未处理而离开的 interrupt 以 cancelled 标记放弃（含已过期的 interrupt），
+      // 只消解客户端 pendingInterrupts 守卫并给模型补齐取消态工具结果，不会把审批改成 approved。
+      const resume: ResumeEntry[] = target.pendingInterrupts.map(
+        (interrupt) => ({
+          interruptId: interrupt.id,
+          status: "cancelled",
+        }),
+      );
       const runPromise = conversationClient.runAgent({
         agent: target,
+        ...(resume.length > 0 ? { resume } : {}),
         ...(panelAuthoring || inboxSourceId || regenerationProps
           ? {
               forwardedProps: {
@@ -883,7 +890,10 @@ export function ChannelChat({
         await runPromise;
       }
     } catch (error) {
-      if (!target.isCommandAccepted(commandId)) throw error;
+      if (!target.isCommandAccepted(commandId)) {
+        rollbackUnadmittedSend();
+        throw error;
+      }
       // The message is already in the server's command log. Keep a failed execution in the
       // transcript; restoring its draft would offer to send the accepted command a second time.
       if (!stopRequestedRef.current && !connectionDropped.current) {
@@ -1012,8 +1022,10 @@ export function ChannelChat({
       if (
         !target.isCommandAccepted(commandId) &&
         !turnAnswered(target.messages)
-      )
+      ) {
+        rollbackUnadmittedSend();
         throw new Error(turnFailure.current);
+      }
     }
     return target.messages
       .filter(
