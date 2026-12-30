@@ -7,23 +7,20 @@ import {
   IconLayoutSidebarRight,
   IconPlus,
   IconRefresh,
+  IconX,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import {
   memo,
-  type AnimationEvent as ReactAnimationEvent,
-  type PointerEvent as ReactPointerEvent,
   useCallback,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { COMPOSER_INSET_REQUEST_EVENT } from "@/components/channels/composer/dock-geometry";
 import { isFollowSpringGliding } from "@/components/channels/transcript/settle-at-end";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
-import { useStageActionsSlot } from "@/components/layout/stage-actions-slot";
 import { ToggleTip } from "@/components/layout/toggle-tip";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,7 +43,6 @@ import { Card, ErrorCard } from "@/components/ui/skyglass";
 import {
   useDeferWhileResizing,
   useExternalConnection,
-  useTimeout,
   useWindowEvent,
 } from "@/hooks";
 import { useBotActivity } from "@/lib/agents/bot-activity";
@@ -57,8 +53,8 @@ import {
   roundFollowDevicePx,
 } from "@/lib/chat/follow-spring";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
-import { currentDraftFileAccount, setBotUi } from "@/lib/chat/ui-memory";
-import { desktopWindow } from "@/lib/desktop-window";
+import { currentDraftFileAccount } from "@/lib/chat/ui-memory";
+import { isComposing } from "@/lib/composing";
 import { matchesHotkey } from "@/lib/hotkeys/hotkeys";
 import { type MessageKey, t, useT } from "@/lib/i18n";
 import { KeptVisibleContext, useKeptVisible } from "@/lib/kept-visible";
@@ -89,10 +85,6 @@ import {
   useWideForRail,
 } from "@/lib/panels/rail-open";
 import { closeRailSheet } from "@/lib/panels/rail-sheet-close";
-import {
-  readStoredPreference,
-  writeStoredPreference,
-} from "@/lib/preference-storage";
 import { cn } from "@/lib/utils";
 import { ActivityOutlet } from "./activity-outlet";
 import { useLivePanels } from "./live-panels-query";
@@ -103,14 +95,9 @@ import {
   useRailTasksSummary,
 } from "./rail-tasks-summary";
 
-const WIDTH_KEY = "chisabot-panel-rail-width";
-const MIN_WIDTH = 240;
-const MAX_WIDTH = 600;
-const DEFAULT_WIDTH = 256;
-/** 方案 A 连体窗格：常驻右栏无外圈浮动留边，卡片宽度即栏宽。 */
-const CARD_INSET = 0;
 const PANEL_RAIL_CLASS =
   "glass-rail-inner rail-card flex h-full min-h-0 flex-col";
+const INITIAL_MEASURED_WIDTH_PX = 280;
 
 /** Transcript width-change reflow glide time constant (ms), matching MonoCode reflow_motion.rs. */
 export const REFLOW_GLIDE_TAU_MS = 85;
@@ -570,156 +557,47 @@ export function panelPresetBatch(
   );
 }
 
-function clampRailWidth(raw: number): number | null {
-  if (!Number.isFinite(raw) || raw <= 0) return null;
-  return Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, raw)));
-}
-
-function storedWidth() {
-  const raw = Number(readStoredPreference(WIDTH_KEY));
-  return clampRailWidth(raw) ?? DEFAULT_WIDTH;
-}
-
 /**
- * The right-hand column: the current Bot's live panels (and its computer). Resizable from its left
- * edge; the width is kept in localStorage.
+ * 右侧动态与面板内容。宽窗宽度由外层 ShellSplit 的 react-resizable-panels Panel 统一控制，
+ * 窄窗为固定 88vw 的 Sheet 抽屉；本组件只测量自身容器像素宽供面板看板分列判断。
  */
 export function PanelRail({ className }: { className?: string }) {
   const t = useT();
-  const [width, setWidth] = useState(storedWidth);
-  const [dragging, setDragging] = useState(false);
+  const [width, setWidth] = useState(INITIAL_MEASURED_WIDTH_PX);
+  const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
+  const measureRef = useCallback((node: HTMLElement | null) => {
+    setContainerEl(node);
+  }, []);
   const open = usePanelRailOpen();
-  const start = useRef<{ x: number; width: number } | null>(null);
-  const railRef = useRef<HTMLElement | null>(null);
-  const cardRef = useRef<HTMLElement | null>(null);
-  /** 拖动期真正生效的宽度：指针事件只改它和 rAF 合批的 DOM，不动 state（见下）。 */
-  const liveWidth = useRef(width);
-  const pendingWidthRef = useRef<number | null>(null);
-  const widthRafRef = useRef<number | null>(null);
-  const activeChannelId = useParams({
-    strict: false,
-    select: (params) => (params as { channelId?: string }).channelId ?? "",
-  });
   const wide = useWideForRail();
   const wideBodyReady = useDeferWhileResizing(wide);
   const sheetOpen = usePanelSheetOpen();
   const onScreen = useKeptVisible();
-  const snapshotReflowGlide = useTranscriptReflowGlide(
-    wide && onScreen,
-    activeChannelId,
-  );
+  const activeChannelId = useParams({
+    strict: false,
+    select: (params) => (params as { channelId?: string }).channelId ?? "",
+  });
+  useTranscriptReflowGlide(wide && onScreen, activeChannelId);
 
-  const commitWidthDom = useCallback((next: number) => {
-    if (railRef.current) railRef.current.style.width = `${next}px`;
-    if (cardRef.current) cardRef.current.style.width = `${next - CARD_INSET}px`;
-  }, []);
-
-  const cancelPendingWidthRaf = useCallback(() => {
-    if (
-      widthRafRef.current !== null &&
-      typeof cancelAnimationFrame === "function"
-    ) {
-      cancelAnimationFrame(widthRafRef.current);
-    }
-    widthRafRef.current = null;
-  }, []);
-
-  const flushWidthDom = useCallback(() => {
-    cancelPendingWidthRaf();
-    if (pendingWidthRef.current !== null) {
-      const next = pendingWidthRef.current;
-      pendingWidthRef.current = null;
-      commitWidthDom(next);
-    }
-  }, [cancelPendingWidthRaf, commitWidthDom]);
-
-  useLayoutEffect(
-    () => () => {
-      cancelPendingWidthRaf();
-    },
-    [cancelPendingWidthRaf],
-  );
-
-  /*
-   * 拖动期不经过 React。面板栏里挂着实时面板、计算机卡和它们各自的轮询 / 查询，
-   * 每帧 setWidth 会把整栏 reconciliation 一遍，正好和聊天列「重新换行 + 贴底」抢同一帧；而宽度真的
-   * 要改的只有两格 inline style（栏 = width，卡 = width − 24）。这里按单帧 rAF 合批写 DOM，松手才 flush +
-   * setWidth + 落盘：一次拖动从 ~60–120 次渲染降到 2 次（开始那一下的 dragging 覆盖层 + 松手）。
-   *
-   * 不会被 React 覆盖回去：state 在拖动期不变，React 按自己上一次渲染的值 diff inline style，不会重写。
-   */
-  const applyWidth = (next: number) => {
-    liveWidth.current = next;
-    pendingWidthRef.current = next;
-    if (typeof requestAnimationFrame !== "function") {
-      pendingWidthRef.current = null;
-      commitWidthDom(next);
-      return;
-    }
-    if (widthRafRef.current !== null) return;
-    widthRafRef.current = requestAnimationFrame(() => {
-      widthRafRef.current = null;
-      if (pendingWidthRef.current === null) return;
-      const target = pendingWidthRef.current;
-      pendingWidthRef.current = null;
-      commitWidthDom(target);
-    });
-  };
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    snapshotReflowGlide();
-    start.current = { x: event.clientX, width };
-    liveWidth.current = width;
-    pendingWidthRef.current = null;
-    setDragging(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!start.current) return;
-    const next = Math.round(
-      Math.min(
-        MAX_WIDTH,
-        Math.max(
-          MIN_WIDTH,
-          start.current.width + start.current.x - event.clientX,
-        ),
-      ),
-    );
-    if (next !== liveWidth.current) applyWidth(next);
-  };
-  /*
-   * 右栏宽度和展开 / 收起按机器人记（DESIGN.md §88）：换了机器人，在绘制之前换成它上次的样子；
-   * 没记过的机器人用全局最后一次的宽度。
-   */
+  // 右栏展开 / 收起按机器人记（DESIGN.md §88）；宽度统一由 ShellSplit 持久化。
   const { botId: widthBot } = usePanelBot();
-  const widthBotRef = useRef(widthBot);
-  widthBotRef.current = widthBot;
   useLayoutEffect(() => {
-    cancelPendingWidthRaf();
-    pendingWidthRef.current = null;
-    const remembered = showRailFor(widthBot);
-    const next =
-      (remembered !== undefined ? clampRailWidth(remembered) : null) ??
-      storedWidth();
-    liveWidth.current = next;
-    setWidth(next);
-  }, [widthBot, cancelPendingWidthRaf]);
-  const keepWidth = (w: number) => {
-    writeStoredPreference(WIDTH_KEY, String(w));
-    setBotUi(widthBotRef.current, { railWidth: w });
-  };
+    showRailFor(widthBot);
+  }, [widthBot]);
 
-  const onPointerUp = () => {
-    if (!start.current) return;
-    start.current = null;
-    flushWidthDom();
-    setDragging(false);
-    // 拖动期只写了 DOM：到这里才把最终宽度交给 React + localStorage / 按机器人记的那份。
-    const next = liveWidth.current;
-    setWidth(next);
-    keepWidth(next);
-  };
+  useLayoutEffect(() => {
+    if (!containerEl || typeof ResizeObserver !== "function") return;
+    const measure = () => {
+      const measured = Math.round(containerEl.getBoundingClientRect().width);
+      if (measured >= 1) {
+        setWidth((prev) => (prev === measured ? prev : measured));
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(containerEl);
+    return () => observer.disconnect();
+  }, [containerEl]);
 
   // Ctrl+Alt+B（⌘⌥B）切换宽屏右栏。
   useWindowEvent(
@@ -735,40 +613,7 @@ export function PanelRail({ className }: { className?: string }) {
   );
 
   const railVisible = (wide ? open : sheetOpen) && onScreen;
-  // 宽窗展开/收起改由单次布局落位 + 卡片纯 GPU 滑移完成（避免 260ms width/padding 逐帧挤压重排聊天区）。
-  const [railMotion, setRailMotion] = useState<"idle" | "opening" | "closing">(
-    "idle",
-  );
-  const [prevWideOpen, setPrevWideOpen] = useState({ wide, open });
-  if (prevWideOpen.wide !== wide || prevWideOpen.open !== open) {
-    const nextMotion: "idle" | "opening" | "closing" =
-      prevWideOpen.wide && wide && prevWideOpen.open !== open
-        ? open
-          ? "opening"
-          : "closing"
-        : "idle";
-    setPrevWideOpen({ wide, open });
-    if (railMotion !== nextMotion) setRailMotion(nextMotion);
-  }
-  useTimeout(
-    () => setRailMotion("idle"),
-    railMotion === "opening" ? 260 : railMotion === "closing" ? 220 : null,
-    `${railMotion}:${open}:${wide}`,
-  );
-  const handleCardAnimationEnd = useCallback(
-    (event: ReactAnimationEvent<HTMLElement>) => {
-      if (event.target !== event.currentTarget) return;
-      if (
-        event.animationName === "rail-card-enter" ||
-        event.animationName === "rail-card-exit"
-      ) {
-        setRailMotion("idle");
-      }
-    },
-    [],
-  );
-  // 窄窗口与小窗均由顶栏唯一工作台钮（◨）开合抽屉，不再挂右边缘把手或推偏消息列。
-  // 谁打开的抽屉：关掉后把焦点还给它。右边缘把手打开时它自己已被卸载，这里会是 null，回落到把手。
+  // 谁打开的抽屉：关掉后把焦点还给它。
   const sheetOpener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!sheetOpen || !onScreen || wide) return;
@@ -842,7 +687,6 @@ export function PanelRail({ className }: { className?: string }) {
     closeSheet,
     panelSheetOpenSource(),
   );
-  const cardWidth = width - CARD_INSET;
   const panelBody = (
     <ScopedErrorBoundary
       resetKey={railBotId ?? ""}
@@ -862,22 +706,31 @@ export function PanelRail({ className }: { className?: string }) {
   );
 
   if (!wide) {
-    // 窄窗口从顶栏打开右侧抽屉。
+    // 窄窗口从顶栏打开右侧抽屉：88vw 统一宽度，Esc / 遮罩 / 右上角关闭键均可关闭。
     return (
       <Sheet
-        onOpenChange={(next) =>
-          next ? openPanelSheet("user") : closeSheet("user")
-        }
+        onOpenChange={(next, details) => {
+          if (
+            !next &&
+            details?.reason === "escape-key" &&
+            isComposing(details.event)
+          ) {
+            details.cancel?.();
+            return;
+          }
+          if (next) openPanelSheet("user");
+          else closeSheet("user");
+        }}
         open={sheetOpen && onScreen}
       >
         <SheetContent
-          className={cn(PANEL_RAIL_CLASS, "rail-sheet lg-surface")}
+          className={cn(PANEL_RAIL_CLASS, "rail-sheet shell-right-sheet")}
           id="chisabot-panel-sheet"
           finalFocus={sheetFinalFocus}
           initialFocus={panelSheetInitialFocus}
+          ref={measureRef}
           showCloseButton={false}
           side="right"
-          style={{ width: cardWidth }}
         >
           <SheetTitle className="sr-only">
             {computerOn ? computerTitle : t("panelRail.title")}
@@ -891,71 +744,21 @@ export function PanelRail({ className }: { className?: string }) {
     );
   }
 
-  const keepLayoutBox = open || railMotion === "closing";
-
   return (
     <aside
       aria-hidden={open ? undefined : true}
       aria-label={t("panelRail.title")}
       className={cn(
-        "glass-rail a-rail relative flex h-full min-h-0 shrink-0 flex-col",
-        dragging && "select-none is-dragging",
+        "glass-rail a-rail relative flex h-full min-h-0 w-full shrink-0 flex-col",
         !open && "is-collapsed",
         className,
       )}
-      data-rail-motion={railMotion !== "idle" ? railMotion : undefined}
       data-state={open ? "expanded" : "collapsed"}
       id="chisabot-panel-rail"
       inert={!open}
-      ref={railRef}
-      style={
-        keepLayoutBox
-          ? { width }
-          : { width: 0, paddingLeft: 0, paddingRight: 0 }
-      }
+      ref={measureRef}
     >
-      {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter has no native element. */}
-      <div
-        aria-label={t("panelRail.resizeAria")}
-        aria-orientation="vertical"
-        aria-valuemax={MAX_WIDTH}
-        aria-valuemin={MIN_WIDTH}
-        aria-valuenow={width}
-        className={cn("glass-rail-handle", dragging && "is-dragging")}
-        onDoubleClick={() => {
-          setWidth(DEFAULT_WIDTH);
-          keepWidth(DEFAULT_WIDTH);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          const next = Math.min(
-            MAX_WIDTH,
-            Math.max(
-              MIN_WIDTH,
-              width + (event.key === "ArrowLeft" ? 20 : -20),
-            ),
-          );
-          setWidth(next);
-          keepWidth(next);
-        }}
-        onPointerCancel={onPointerUp}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        role="separator"
-        tabIndex={0}
-      />
-      {dragging ? (
-        <div className="fixed inset-0 z-chrome cursor-col-resize" />
-      ) : null}
-      {/* 方案 A 连体窗格：右栏直接归属于外层单体玻璃壳，无二次 blur 叠层，靠细分隔线与底色梯度区分层次。 */}
-      <section
-        className={PANEL_RAIL_CLASS}
-        data-surface="bare"
-        onAnimationEnd={handleCardAnimationEnd}
-        ref={cardRef}
-        style={{ width: cardWidth }}
-      >
+      <section className={PANEL_RAIL_CLASS} data-surface="bare">
         {wideBodyReady ? panelBody : null}
       </section>
     </aside>
@@ -1032,11 +835,6 @@ const PanelRailBody = memo(function PanelRailBody({
   // 「任务」卡片连同其 43 KB 样式表与详情弹窗仅在打开任务标签时按需加载，避免拖重全站首屏外壳。
   const [tasksMounted, setTasksMounted] = useState(tab === "tasks");
   if (tab === "tasks" && !tasksMounted) setTasksMounted(true);
-  const stageActionsSlot = useStageActionsSlot();
-  const moveActionsToStage =
-    !drawer &&
-    Boolean(desktopWindow()?.platform) &&
-    desktopWindow()?.platform !== "darwin";
   const headActions = (
     <div className="rail-head-actions">
       {tab === "activity" && chat?.canComputer && !chat.needsYou ? (
@@ -1105,7 +903,11 @@ const PanelRailBody = memo(function PanelRailBody({
           onClick={onCollapse}
           type="button"
         >
-          <IconLayoutSidebarRight aria-hidden size={16} stroke={1.8} />
+          {drawer ? (
+            <IconX aria-hidden size={18} stroke={1.8} />
+          ) : (
+            <IconLayoutSidebarRight aria-hidden size={16} stroke={1.8} />
+          )}
         </button>
       </ToggleTip>
     </div>
@@ -1168,14 +970,8 @@ const PanelRailBody = memo(function PanelRailBody({
             value={tab}
           />
         )}
-        {moveActionsToStage ? null : headActions}
-        {/* 右栏头部是拖窗区，但它晚于顶栏渲染、会盖掉窗口按钮的 no-drag 挖孔；
-         * 末尾这一小块把窗控所在区域再标回 no-drag，窗口按钮点击才不会被当成拖窗。 */}
-        <span aria-hidden className="rail-head-drag-guard" />
+        {headActions}
       </header>
-      {moveActionsToStage && active && stageActionsSlot
-        ? createPortal(headActions, stageActionsSlot)
-        : null}
 
       {tab === "activity" ? (
         <div

@@ -1,0 +1,342 @@
+/* ==========================================================================
+ * 主框架外壳：左侧栏、右侧栏外壳、桌面顶栏、分栏把手与窄窗右栏抽屉（S2 唯一规则集）
+ * 仅使用 tokens.css 令牌；不依赖 !important；分栏宽度由 react-resizable-panels 内联 flex 布局驱动。
+ * ========================================================================== */
+
+/* ---------- 统一桌面聊天顶栏（左右栏同一顶栏底线） ---------- */
+.shell-chat-topbar {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: var(--topbar-h, 44px);
+  min-height: var(--topbar-h, 44px);
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+  background: var(--surface-panel);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell-chat-topbar-start {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  height: 100%;
+}
+
+.shell-topbar-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-inline-start: auto;
+}
+
+.topbar-rail-toggle {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.topbar-rail-toggle svg {
+  transition: transform var(--dur-1) var(--ease-out);
+}
+
+.topbar-rail-toggle[aria-expanded="false"] svg {
+  transform: scaleX(-1);
+}
+
+html[data-desktop="darwin"] .shell-chat-topbar-start {
+  padding-inline-start: 0;
+}
+
+html[data-desktop] .shell-chat-topbar {
+  padding-inline-end: var(--sp-2);
+}
+
+html[data-desktop] .shell-chat-topbar :is(button, a) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* ---------- 工作台外壳去外圈灰缝、舞台去重复描边 ---------- */
+.glass-shell [data-testid="workspace-monolith"][data-has-workbench] {
+  padding: 0;
+}
+
+.glass-shell [data-testid="workspace-monolith"] .glass-main.a-stage {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell-split-group {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.shell-left-panel,
+.shell-right-panel,
+.shell-stage-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.shell-left-panel > *,
+.shell-right-panel > div.contents,
+.shell-stage-panel > main {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------- 左栏：贴顶栏底线、贴窗口底、与右栏同族 1px 分隔 ---------- */
+#shell-split-group[data-scope="app"]
+  #shell-left-panel
+  [data-slot="sidebar"]:not([data-mobile="true"]) {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  flex: none;
+  overflow: hidden;
+  background: var(--surface-panel);
+}
+
+#shell-split-group[data-scope="app"]
+  #shell-left-panel
+  [data-slot="sidebar"]:not([data-mobile="true"])
+  > [data-slot="sidebar-gap"] {
+  display: none;
+}
+
+#shell-split-group[data-scope="app"]
+  #shell-left-panel
+  [data-slot="sidebar"]:not([data-mobile="true"])
+  > [data-slot="sidebar-container"] {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-inline-end: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface-panel);
+  box-shadow: none;
+}
+
+#shell-split-group[data-scope="app"]
+  #shell-left-panel
+  [data-slot="sidebar-inner"] {
+  border-radius: 0;
+  background: var(--surface-panel);
+  box-shadow: none;
+  outline: 0;
+}
+
+#shell-split-group[data-scope="app"] #shell-left-panel .a-sidebar-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-panel);
+  box-shadow: none;
+  animation: none;
+}
+
+#shell-split-group[data-scope="app"]
+  #shell-left-panel
+  [data-slot="sidebar-rail"] {
+  display: none;
+}
+
+#shell-split-group[data-scope="app"] #shell-left-panel .chat-wordmark {
+  display: none;
+}
+
+/* 设置 / 管理左栏（非聊天 scope）在同一分栏容器内贴边铺满 */
+#shell-split-group:not([data-scope="app"])
+  #shell-left-panel
+  [data-slot="sidebar"]:not([data-mobile="true"]) {
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- 分栏把手：热区 8px、视觉 1px、跨分界居中 ---------- */
+.shell-split-separator {
+  position: relative;
+  width: 8px;
+  min-width: 8px;
+  margin-inline: -4px;
+  z-index: var(--z-rail-toggle);
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.shell-split-separator::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.shell-split-separator:hover::after,
+.shell-split-separator[data-separator="hover"]::after {
+  background: var(--line-strong);
+}
+
+.shell-split-separator[data-separator="active"]::after,
+.shell-split-separator:focus-visible::after {
+  background: var(--accent-ink);
+}
+
+.shell-split-separator[data-separator="disabled"] {
+  width: 0;
+  min-width: 0;
+  margin-inline: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 右栏常驻面板：与左栏同一顶栏底线与贴底、1px 分隔 ---------- */
+#shell-split-group .chat-topic-bar {
+  padding-inline: var(--sp-4);
+}
+
+#shell-split-group[data-scope="app"] [data-testid="workspace-setup-banner"] {
+  margin-inline-start: var(--sp-2);
+}
+
+#shell-split-group .glass-rail.a-rail {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  padding: 0;
+  background: var(--surface-panel);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#shell-split-group .glass-rail.a-rail.is-collapsed {
+  border-inline-start-width: 0;
+}
+
+#chisabot-panel-rail > .rail-card {
+  width: 100%;
+  max-width: 100%;
+  background: var(--surface-panel);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#chisabot-panel-rail .rail-head {
+  width: 100%;
+  height: var(--topbar-h, 44px);
+  flex: none;
+  padding-inline: var(--sp-3) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  #chisabot-panel-rail
+  .rail-head {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* ---------- 窄窗右栏抽屉：统一 88vw（640 视口 = 563px ≥ 85vw） ---------- */
+html body #chisabot-panel-sheet[data-slot="sheet-content"][data-side="right"] {
+  position: fixed;
+  top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px));
+  bottom: 0;
+  inset-inline-end: 0;
+  width: 88vw;
+  min-width: 0;
+  max-width: 100vw;
+  height: auto;
+  max-height: calc(100dvh - var(--topbar-h, 44px) - var(--safe-t, 0px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--surface-panel);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: var(--glass-shadow-lg);
+}
+
+#chisabot-panel-sheet .rail-head {
+  width: 100%;
+  height: var(--topbar-h, 44px);
+  flex: none;
+  padding-inline: var(--sp-3) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+#chisabot-panel-sheet .rail-pane {
+  min-width: 0;
+}
+
+/* ---------- Bot 行 ···：平时收起占位不动，悬停/聚焦/菜单打开显示，触屏常驻 ---------- */
+.glass-shell .glass-bot-row .glass-bot-more {
+  flex: none;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .glass-shell
+    .glass-bot-list
+    .glass-bot-row[data-main]:not(:hover, :focus-within, .menu-open)
+    .glass-bot-more,
+  .glass-shell
+    .glass-bot-row:not(:hover, :focus-within, .menu-open)
+    .glass-bot-more {
+    opacity: 0;
+  }
+}
+
+.glass-shell
+  .glass-bot-row:is(:hover, :focus-within, .menu-open)
+  .glass-bot-more,
+.glass-shell .glass-bot-more:hover,
+.glass-shell .glass-bot-more:focus-visible,
+.glass-shell .glass-bot-more[data-popup-open] {
+  opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .glass-shell .glass-bot-row .glass-bot-more {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar-rail-toggle svg,
+  .shell-split-separator::after,
+  .glass-shell .glass-bot-row .glass-bot-more {
+    transition: none;
+  }
+}

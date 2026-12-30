@@ -394,8 +394,13 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
       expect(view.queryByTestId("topbar-runtime-mode")).toBeNull();
       expect(view.queryByTestId("sidebar-runtime-mode")).toBeNull();
     });
-    const leftDragZone = view.container.querySelector(".a-top-stage-left");
-    expect(leftDragZone?.children.length).toBe(0);
+    const topbar = view.container.querySelector(".shell-chat-topbar");
+    expect(topbar).not.toBeNull();
+    expect(
+      topbar?.querySelector(".glass-topbar-start")?.querySelector(
+        '[data-testid="topbar-runtime-mode"]',
+      ),
+    ).toBeNull();
   });
 
   test("模式冲突时顶栏与侧栏均主动显示「模式异常」告警态并直达 /settings/connection", async () => {
