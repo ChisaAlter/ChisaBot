@@ -935,7 +935,7 @@ html .perm-popover .perm-option-icon {
 
 @container (max-width: 420px) {
   .chat-composer-box form.glass-composer.composer-shell .model-pill {
-    max-width: 76px;
+    max-width: 96px;
   }
 
   .chat-composer-box form.glass-composer.composer-shell .glass-composer-toolbar {
