@@ -23,6 +23,7 @@ import {
   authorityFromForwardedProps,
 } from "../../../shared/provenance";
 import { getHarnessFlags } from "../admin/harness-settings";
+import { deferredToolResultContent } from "../agents/history-sanitize";
 import { withRuntimeSurfaceTools } from "../agents/runtime-tool-context";
 import {
   approvalLevelFromForwardedProps,
@@ -127,6 +128,10 @@ const UNATTENDED_NEED_HUMAN_ZH = (what: string) =>
   `没有执行：${what}。这一轮是定时任务 / 后台触发，用户不在场，没法请他接管浏览器或登录。告诉用户：在 ChisaBot 网页聊天里当面让你再做一次。`;
 
 const MAX_TOOL_SEGMENTS = 30;
+
+function hasInterruptOutcome(event: RunFinishedEvent): boolean {
+  return event.outcome?.type === "interrupt";
+}
 
 /**
  * Executes AG-UI client tools inside the Intelligence run. Backend results are
@@ -235,6 +240,11 @@ export class HeadlessToolsMiddleware extends Middleware {
             throw new Error(
               "The headless agent ended without a terminal event.",
             );
+          // 内层已发出 interrupt 挂起终态：直接转发终态并结束，绝不在挂起后再补跑任何宿主工具。
+          if (hasInterruptOutcome(terminal)) {
+            subscriber.next(terminal);
+            return;
+          }
           const answered = new Set(
             messages.flatMap((message) =>
               message.role === "tool" ? [message.toolCallId] : [],
@@ -312,9 +322,10 @@ export class HeadlessToolsMiddleware extends Middleware {
                   request.forwardedProps,
                 )
                   ? {
-                      approvalLevelSource: approvalLevelSourceFromForwardedProps(
-                        request.forwardedProps,
-                      ),
+                      approvalLevelSource:
+                        approvalLevelSourceFromForwardedProps(
+                          request.forwardedProps,
+                        ),
                     }
                   : {}),
               };
@@ -339,6 +350,32 @@ export class HeadlessToolsMiddleware extends Middleware {
                 );
             } catch (failure) {
               if (failure instanceof HeadlessToolSuspension) {
+                for (const sibling of pending) {
+                  if (
+                    sibling.id === call.id ||
+                    answered.has(sibling.id) ||
+                    results.has(sibling.id)
+                  )
+                    continue;
+                  answered.add(sibling.id);
+                  const deferredContent = deferredToolResultContent(
+                    failure.message,
+                  );
+                  const deferredMessage: Message = {
+                    id: crypto.randomUUID(),
+                    role: "tool",
+                    toolCallId: sibling.id,
+                    content: deferredContent,
+                  };
+                  messages = [...messages, deferredMessage];
+                  subscriber.next({
+                    type: EventType.TOOL_CALL_RESULT,
+                    messageId: deferredMessage.id,
+                    toolCallId: sibling.id,
+                    role: "tool",
+                    content: deferredContent,
+                  });
+                }
                 failure.waiting.continuation ??= {
                   runId: request.runId,
                   threadId: request.threadId,
@@ -799,6 +836,7 @@ export function createHeadlessComputerTools(options: {
             : {}),
         };
       },
+      "write",
     ),
     tool(
       "computer_request_help",

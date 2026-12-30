@@ -2,25 +2,15 @@ import { sql as query } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
-import {
-  currentApprovalContext,
-  parseApprovalContinuation,
-} from "../approvals/types";
+import { currentApprovalContext } from "../approvals/types";
 import type { AppVariables } from "../auth/guards";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
 import type { TurnRunner } from "../turns/types";
+import { configureContinuationGuard } from "./continuation-guard";
 import {
-  configureContinuationGuard,
-  recordContinuationOutcome,
-  resetContinuationGuard,
-} from "./continuation-guard";
-import {
-  assertContinuationAvailable,
-  ContinuationCancelled,
   continuationView,
-  existingContinuation,
-  isContinuationDeferred,
+  resumePersistedContinuation,
   retryContinuation,
 } from "./continuation-work";
 import {
@@ -102,92 +92,31 @@ export function createConversationInteractions(
       );
     },
     async resume(callId: string, runTurn: TurnRunner, onAdmitted?: () => void) {
-      await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
-      const [row] = await sql.unsafe<
-        (Row & { continuation: unknown; agent_id: string })[]
-      >(
-        `SELECT i.*,t.agent_id FROM chisabot_conversation_interactions i
-        JOIN chisabot_local_threads t ON t.id=i.thread_id AND t.owner_user_id=i.owner_user_id WHERE i.call_id=$1 AND i.status='answered'`,
-        [callId],
-      );
-      if (!row) return;
-      const runId = `interaction:${callId}`;
-      const existing = await existingContinuation(
-        database,
-        row.thread_id,
-        runId,
-      );
-      if (existing !== "new") {
-        if (existing === "accepted") onAdmitted?.();
-        return;
-      }
-      const snapshot = parseApprovalContinuation(row.continuation);
-      const refusal = await createDshRunJournal(database).continuationRefusal(
-        snapshot.threadId,
-        snapshot.runId,
-      );
-      if (refusal) {
-        if (onAdmitted) throw new ContinuationCancelled(refusal);
-        return;
-      }
-      await assertContinuationAvailable(database, row.thread_id);
-      const content =
-        typeof row.answer === "string"
-          ? row.answer
-          : JSON.stringify(row.answer);
-      try {
-        const turnResult = await runTurn({
-          ownerUserId: row.owner_user_id,
-          agentId: row.agent_id,
-          threadId: row.thread_id,
-          routineId: runId,
-          runId,
-          instruction: "",
-          initiator: snapshot.initiator ?? { kind: "person" },
-          continuation: {
-            snapshot,
-            messageId: `${runId}:answer`,
-            result: { content },
-          },
-          ...(onAdmitted ? { onAdmitted } : {}),
-        });
-        if (turnResult?.toolStats) {
-          const guard = await recordContinuationOutcome(database, {
+      await resumePersistedContinuation(database, {
+        runId: `interaction:${callId}`,
+        load: async () => {
+          const [row] = await sql.unsafe<
+            (Row & { continuation: unknown; agent_id: string })[]
+          >(
+            `SELECT i.*,t.agent_id FROM chisabot_conversation_interactions i
+            JOIN chisabot_local_threads t ON t.id=i.thread_id AND t.owner_user_id=i.owner_user_id WHERE i.call_id=$1 AND i.status='answered'`,
+            [callId],
+          );
+          if (!row) return null;
+          return {
+            ownerUserId: row.owner_user_id,
+            agentId: row.agent_id,
             threadId: row.thread_id,
-            outcome: {
-              successfulToolCalls: turnResult.toolStats.succeeded,
-              replyText: turnResult.replyText,
-            },
-          });
-          if (guard.stalled) {
-            await resetContinuationGuard(database, row.thread_id);
-            throw new ContinuationCancelled(guard.message ?? "stalled");
-          }
-          if (
-            guard.state.noProgressStrikes === 0 &&
-            guard.state.sameErrorStrikes === 0
-          )
-            await resetContinuationGuard(database, row.thread_id);
-        }
-      } catch (error) {
-        if (
-          error instanceof ContinuationCancelled ||
-          error instanceof HeadlessToolSuspension ||
-          isContinuationDeferred(error)
-        )
-          throw error;
-        if (error instanceof Error) {
-          const guard = await recordContinuationOutcome(database, {
-            threadId: row.thread_id,
-            outcome: { successfulToolCalls: 0, error: error.message },
-          });
-          if (guard.stalled) {
-            await resetContinuationGuard(database, row.thread_id);
-            throw new ContinuationCancelled(guard.message ?? "stalled");
-          }
-        }
-        throw error;
-      }
+            continuation: row.continuation,
+            content:
+              typeof row.answer === "string"
+                ? row.answer
+                : JSON.stringify(row.answer),
+          };
+        },
+        runTurn,
+        ...(onAdmitted ? { onAdmitted } : {}),
+      });
     },
     routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>) {
       const routes = new Hono<{ Variables: AppVariables }>();

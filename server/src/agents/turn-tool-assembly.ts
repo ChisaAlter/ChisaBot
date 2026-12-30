@@ -123,6 +123,7 @@ import type {
   SchedulesService,
   VaultService,
 } from "../runtime/service-types";
+import { createImaTools } from "../services/ima/tools";
 import type { SharingService } from "../sharing/service";
 import type { UserInstructionsStore } from "../user-instructions";
 import { VAULT_GUIDANCE } from "../vault/service";
@@ -988,6 +989,7 @@ export function createTurnToolAndResolverAssembly(deps: {
           ? sharingService.tools(actorId, botId)
           : []),
         ...(stripOwnerPrivate ? [] : vault.tools(actorId, botId, initiator)),
+        ...(stripOwnerPrivate ? [] : createImaTools(actorId, { vault })),
         ...githubTools,
         ...(stripOwnerPrivate ? [] : personalSources.tools(actorId)),
         ...(isPanelRefresh ? [] : pages.tools(actorId, botId, initiator)),
