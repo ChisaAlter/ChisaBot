@@ -1,4 +1,5 @@
 import { isAccountQuotaError } from "@/lib/chat/friendly-error";
+import { getToolActionLabel } from "../../../../shared/tool-action-label";
 
 /**
  * Why the last turn ended without an answer, for a surface that has to say so itself.
@@ -251,24 +252,9 @@ export function unfinishedTurnReason(
   return null;
 }
 
-const STEP_NAMES: Record<string, string> = {
-  computer_navigate: "打开网页",
-  computer_read: "读取页面",
-  computer_snapshot: "查看页面上的按钮和输入框",
-  computer_screenshot: "截图",
-  computer_click: "点击",
-  computer_type: "填写",
-  computer_key: "按键",
-  computer_scroll: "滚动",
-  computer_tabs: "标签页",
-  computer_bookmarks: "收藏夹",
-  computer_run_command: "运行命令",
-  computer_read_file: "读取文件",
-  computer_write_file: "写入文件",
-  computer_list_files: "查看文件",
-};
 function stepName(tool: string | undefined): string {
-  return (tool && STEP_NAMES[tool]) || (tool ? tool : "上一步");
+  if (!tool) return "上一步";
+  return getToolActionLabel(tool, { state: "done" });
 }
 /** 工具报错多是英文的内部说法；认得的翻成人话，其余原样（保留原文便于排查）。 */
 function friendlyToolError(detail: string): string {

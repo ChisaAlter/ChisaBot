@@ -1,9 +1,6 @@
-import {
-  IconAlertTriangle,
-  IconLoader2,
-  IconWorld,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconLoader2, IconWorld } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
+import { isInternalPathLabel } from "@/components/channels/browser-activity";
 import "@/components/chat/turn-timeline.css";
 
 /**
@@ -13,20 +10,19 @@ function browseChipHost(url: string | undefined): string {
   if (!url) return "";
   try {
     const u = new URL(url);
-    return u.hostname === "workspace.local"
-      ? `工作区 · ${decodeURIComponent(u.pathname.slice(1))}`
-      : u.hostname.replace(/^www\./, "");
+    if (u.hostname === "workspace.local") {
+      const rel = decodeURIComponent(u.pathname.replace(/^\//, ""));
+      if (isInternalPathLabel(rel)) return "";
+      return rel ? `工作区 · ${rel}` : "工作区";
+    }
+    return u.hostname.replace(/^www\./, "");
   } catch {
     return "";
   }
 }
 
 function browseChipTitle(title: string | undefined): string {
-  if (!title) return "";
-  const trimmed = title.trim();
-  return /^\/?api\//i.test(trimmed) || trimmed.includes("/api/chat-files/")
-    ? ""
-    : title;
+  return title && !isInternalPathLabel(title) ? title.trim() : "";
 }
 
 function browseChipHref(url: string | undefined): string | undefined {
@@ -87,9 +83,7 @@ export function BrowseChip({
         })
       }
       title={
-        safeHref
-          ? `${safeHref}\n点击在右栏查看浏览器`
-          : "点击在右栏查看浏览器"
+        safeHref ? `${safeHref}\n点击在右栏查看浏览器` : "点击在右栏查看浏览器"
       }
       type="button"
     >

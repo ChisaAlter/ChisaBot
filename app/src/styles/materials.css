@@ -815,7 +815,7 @@ html
   box-shadow: var(--surface-shadow);
 }
 
-/* control：小按钮、药丸、右边缘把手、文件卡与自适应胶囊（零模糊；设置页卡片由 composer-rail-v93.css 直接绘制） */
+/* control：小按钮、药丸、右边缘把手、文件卡与自适应胶囊（零模糊；设置页卡片由 styles/settings-dialog.css 直接绘制） */
 html
   :is(
     [data-surface="control"]:not(.page-rows):not(.sg-card),

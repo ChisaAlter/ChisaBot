@@ -608,7 +608,7 @@ describe("Rule 24: project-wide prohibition on focus borders, outlines, and ring
           box-shadow: 0 18px 44px -8px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.07);
         }
       `,
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/composer.css",
     );
     expect(composerElevation).toEqual([]);
 
@@ -630,7 +630,7 @@ describe("Rule 24: project-wide prohibition on focus borders, outlines, and ring
           border-color: var(--accent);
         }
       `,
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/composer.css",
     );
     expect(blocked).toHaveLength(4);
     expect(blocked.every((v) => v.rule === "Rule 24 (no-focus-border)")).toBe(true);
@@ -835,12 +835,12 @@ describe("Rule 35: canonical design tokens single source", () => {
 
   test("honours the scoped workbench composer gap allowlist", () => {
     const allowed = findCanonicalTokenRedefinitionViolations(
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/shell-rail.css",
       ".x { --chat-composer-bottom-gap: 10px; }",
     );
     expect(allowed).toEqual([]);
     const forked = findCanonicalTokenRedefinitionViolations(
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/shell-rail.css",
       ".x { --chat-content-w: 700px; }",
     );
     expect(forked).toHaveLength(1);
@@ -872,12 +872,12 @@ describe("Rule 35: canonical design tokens single source", () => {
 
   test("honours the scoped workbench composer gap allowlist", () => {
     const allowed = findCanonicalTokenRedefinitionViolations(
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/shell-rail.css",
       ".x { --chat-composer-bottom-gap: 10px; }",
     );
     expect(allowed).toEqual([]);
     const forked = findCanonicalTokenRedefinitionViolations(
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/shell-rail.css",
       ".x { --chat-content-w: 700px; }",
     );
     expect(forked).toHaveLength(1);

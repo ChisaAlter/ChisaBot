@@ -307,7 +307,7 @@ describe("check-arch Rule 15 (css-no-layout-animation)", () => {
         .card { will-change: transform, opacity; transition: transform 200ms ease, opacity 150ms ease; }
         html .a-monolith .glass-composer { transition: padding 180ms ease; }
       `,
-      "app/src/styles/composer-rail-v93.css",
+      "app/src/styles/composer.css",
     );
     expect(cssGood).toEqual([]);
 
