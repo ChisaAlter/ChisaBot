@@ -18,6 +18,8 @@ type ObjectJsonbBuilder<TName extends string> = PgJsonbBuilder<{
  * createDatabase explicitly uses Bun's unnamed extended-query mode. Before the server describes
  * a parameter, that mode sends a plain object's string conversion rather than JSON. Drizzle must
  * serialize it once, so PostgreSQL stores an object and JSON operators can address its fields.
+ * Never enable Bun.SQL `prepare: true` on this connection: named-statement parameter typing
+ * would re-encode that string into a jsonb string scalar instead of an object.
  *
  * The old named-statement workaround passed objects through to Bun to avoid double serialization;
  * it is incompatible with the unnamed mode. Keep the schema entry point and object type while
