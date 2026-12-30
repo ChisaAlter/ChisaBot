@@ -515,10 +515,13 @@ describe("端到端真实 HTTP/SSE + 真实 PG16 + hermetic loopback LLM（内�
         ),
       { timeoutMs: 20_000, label: "SSE waiting / interrupt frame" },
     );
-    // 确认 SSE 终态帧是 interrupt(human_input)，不是继续执行工具的普通完成
-    const finishedFrame = sse.events.find((e) => e.type === "RUN_FINISHED");
-    expect(finishedFrame?.text).toContain("interrupt");
-    expect(finishedFrame?.text).toContain("vault_request");
+    // 确认 SSE 终态帧是 interrupt(human_input)，不是继续执行工具的普通完成（显式等 RUN_FINISHED 到齐，不抢 CUSTOM 与终帧间的竞态）
+    const finishedFrame = await waitUntil(
+      async () => sse.events.find((e) => e.type === "RUN_FINISHED") ?? null,
+      { timeoutMs: 20_000, label: "SSE RUN_FINISHED frame for vault suspension" },
+    );
+    expect(finishedFrame.text).toContain("interrupt");
+    expect(finishedFrame.text).toContain("vault_request");
 
     // 前端真实投影函数 toVisibleChatItems 计算出的 callKey 与 DB call_key 完全一致
     const storedBefore = await fetchThreadMessages(sql, threadId);

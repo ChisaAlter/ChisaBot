@@ -3901,7 +3901,6 @@ export const LEGACY_INLINE_DDL_ALLOWLIST: ReadonlySet<string> = new Set([
   "server/src/task-center/service.ts",
   "server/src/thread-inbox.ts",
   "server/src/thread-truncate.ts",
-  "server/src/vault/service.ts",
   "server/src/web/search-settings.ts",
   "server/src/workers/repository.ts",
 ]);

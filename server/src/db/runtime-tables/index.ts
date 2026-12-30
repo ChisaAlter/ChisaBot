@@ -85,6 +85,7 @@ import {
   ensureUsageEventsTable,
   USAGE_EVENTS_SCHEMA_SQL,
 } from "./usage-events";
+import { ensureVaultTables } from "./vault";
 import { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
 
 // Bootstrap before any plugin reads. Concurrent CREATE TABLE IF NOT EXISTS on
@@ -203,6 +204,7 @@ export {
   USAGE_EVENTS_CACHE_TIMING_MIGRATION_SQL,
   USAGE_EVENTS_SCHEMA_SQL,
 } from "./usage-events";
+export { ensureVaultTables, VAULT_SCHEMA_SQL } from "./vault";
 export { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
 export { JSONB_DOUBLE_ENCODING_WHITELIST, repairDoubleEncodedJsonbColumns };
 
@@ -260,5 +262,6 @@ export async function ensureAllRuntimeTables(
   await ensureThreadBranchesTables(client);
   await ensureUsageEventsTable(client);
   await ensureBusyHandoffTables(client);
+  await ensureVaultTables(client);
   await repairDoubleEncodedJsonbColumns(client);
 }

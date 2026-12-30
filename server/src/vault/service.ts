@@ -29,6 +29,7 @@ import {
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { ensureVaultTables } from "../db/runtime-tables/vault";
 import { logger } from "../lib/logger";
 import { redactSecretValues } from "../lib/redact";
 import {
@@ -197,12 +198,26 @@ export async function cancelVaultForRun(
     summary: "已停止，未保存凭据。",
     resolvedAt: new Date().toISOString(),
   };
-  const rows = await database.$client.unsafe<{ id: string }[]>(
-    `UPDATE chisabot_vault_requests SET status='cancelled', receipt=$3::text::jsonb
-     WHERE thread_id=$1 AND ($2::text IS NULL OR run_id=$2) AND status='pending' RETURNING id`,
-    [threadId, runId ?? null, JSON.stringify(receipt)],
-  );
-  return rows.length;
+  try {
+    const rows = await database.$client.unsafe<{ id: string }[]>(
+      `UPDATE chisabot_vault_requests SET status='cancelled', receipt=$3::text::jsonb
+       WHERE thread_id=$1 AND ($2::text IS NULL OR run_id=$2) AND status='pending' RETURNING id`,
+      [threadId, runId ?? null, JSON.stringify(receipt)],
+    );
+    return rows.length;
+  } catch (error) {
+    // 与 credentials.ts 的 isUndefinedTableError 同口径：只放行 SQLSTATE 42P01（表未建=0 行可取消），
+    // 其余序列化/约束/权限/超时错误一律抛出 fail-closed，绝不吞错。
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "42P01"
+    ) {
+      return 0;
+    }
+    throw error;
+  }
 }
 
 /** 凭据请求续跑：只走公共 resumePersistedContinuation， stopped/invalidated/pending 绝不唤醒。 */
@@ -277,42 +292,8 @@ export function createVault(
     await database.$client.begin(async (tx) => {
       // 多副本同时启动或重复 ensure() 时用事务级 advisory lock 串行化 DDL，杜绝 catalog 锁死锁。
       await tx.unsafe("SELECT pg_advisory_xact_lock(727401, 19)");
-      await tx.unsafe(`
-      CREATE TABLE IF NOT EXISTS chisabot_vault_secrets (
-        id text PRIMARY KEY,
-        owner_user_id text NOT NULL,
-        name text NOT NULL,
-        label text NOT NULL,
-        domains jsonb NOT NULL DEFAULT '[]'::jsonb,
-        value text NOT NULL,
-        hint text NOT NULL DEFAULT '',
-        created_at timestamptz NOT NULL DEFAULT now(),
-        updated_at timestamptz NOT NULL DEFAULT now(),
-        last_used_at timestamptz,
-        UNIQUE (owner_user_id, name)
-      );
-      CREATE TABLE IF NOT EXISTS chisabot_vault_requests (
-        id text PRIMARY KEY,
-        owner_user_id text NOT NULL,
-        agent_id text NOT NULL,
-        name text NOT NULL,
-        label text NOT NULL,
-        purpose text,
-        domains jsonb NOT NULL DEFAULT '[]'::jsonb,
-        status text NOT NULL DEFAULT 'pending',
-        created_at timestamptz NOT NULL DEFAULT now()
-      );
-      CREATE INDEX IF NOT EXISTS chisabot_vault_requests_owner ON chisabot_vault_requests (owner_user_id, created_at DESC);
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS service text;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS fields jsonb NOT NULL DEFAULT '[]'::jsonb;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS call_key text;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS thread_id text;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS run_id text;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS continuation jsonb;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS receipt jsonb;
-      ALTER TABLE chisabot_vault_requests ADD COLUMN IF NOT EXISTS submission_id text;
-      CREATE UNIQUE INDEX IF NOT EXISTS chisabot_vault_requests_call_key_uidx ON chisabot_vault_requests (call_key) WHERE call_key IS NOT NULL;
-    `);
+      await ensureVaultTables(tx);
+
       // 升级前存量 pending 没有 call_key：一次性原子作废（不插 work_items、不唤醒）。
       // 新代码创建的 pending 行必有非空 call_key，因此重复执行 ensure() 永远不会误清新请求。
       await tx.unsafe(
