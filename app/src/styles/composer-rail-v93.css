@@ -430,58 +430,7 @@ html .lg-lens {
   transform: translateY(0) scale(0.992);
 }
 
-/* GlassSwitch / GlassCheck / GlassSlider / GlassSlideToConfirm / GlassAccordion */
-.lg-switch {
-  position: relative;
-  width: 44px;
-  height: 24px;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: var(--inset);
-  cursor: pointer;
-  flex: none;
-  padding: 0;
-  transition:
-    background 220ms,
-    border-color 220ms;
-}
-
-.lg-switch[aria-checked="true"] {
-  background: var(--lg-primary);
-  border-color: var(--lg-primary);
-}
-
-.lg-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--stage-bg);
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
-  transition:
-    transform 280ms var(--ease-gel),
-    width 150ms;
-}
-
-html.dark .lg-switch[aria-checked="true"] .lg-switch-thumb {
-  background: var(--lg-primary-ink);
-}
-
-.lg-switch:active .lg-switch-thumb {
-  width: 24px;
-}
-
-.lg-switch[aria-checked="true"] .lg-switch-thumb {
-  transform: translateX(20px);
-}
-
-.lg-switch[aria-checked="true"]:active .lg-switch-thumb {
-  transform: translateX(14px);
-  width: 24px;
-}
-
+/* GlassCheck / GlassSlider / GlassSlideToConfirm / GlassAccordion */
 .lg-check {
   width: 19px;
   height: 19px;
@@ -2713,87 +2662,6 @@ html[data-theme="deepseek"] :is(.page-rows, .sg-card) {
   box-shadow: var(--glass-shadow-lg);
 }
 
-/* 液态凝胶拉伸 Switch（覆盖 styles.css 旧 [data-slot="switch"][data-size="default"] 尺寸与颜色） */
-.lg-switch[data-slot="switch"][data-size="default"] {
-  width: 44px;
-  height: 24px;
-  border-radius: 999px;
-}
-
-.lg-switch[data-slot="switch"][data-size="sm"] {
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-}
-
-.lg-switch[data-slot="switch"][data-unchecked] {
-  background: var(--inset);
-  border-color: var(--glass-border);
-}
-
-.lg-switch[data-slot="switch"][data-checked] {
-  background: var(--lg-primary);
-  border-color: var(--lg-primary);
-}
-
-.lg-switch[data-slot="switch"][data-size="default"] [data-slot="switch-thumb"] {
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--stage-bg);
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
-}
-
-.lg-switch[data-slot="switch"][data-size="sm"] [data-slot="switch-thumb"] {
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  background: var(--stage-bg);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-html.dark
-  .lg-switch[data-slot="switch"][data-checked]
-  [data-slot="switch-thumb"] {
-  background: var(--lg-primary-ink);
-}
-
-.lg-switch[data-slot="switch"][data-size="default"][data-checked]
-  [data-slot="switch-thumb"] {
-  transform: translateX(20px);
-}
-
-.lg-switch[data-slot="switch"][data-size="default"]:active
-  [data-slot="switch-thumb"] {
-  width: 24px;
-}
-
-.lg-switch[data-slot="switch"][data-size="default"][data-checked]:active
-  [data-slot="switch-thumb"] {
-  transform: translateX(14px);
-  width: 24px;
-}
-
-.lg-switch[data-slot="switch"][data-size="sm"][data-checked]
-  [data-slot="switch-thumb"] {
-  transform: translateX(16px);
-}
-
-.lg-switch[data-slot="switch"][data-size="sm"]:active
-  [data-slot="switch-thumb"] {
-  width: 18px;
-}
-
-.lg-switch[data-slot="switch"][data-size="sm"][data-checked]:active
-  [data-slot="switch-thumb"] {
-  transform: translateX(12px);
-  width: 18px;
-}
-
 /* 设置页光学微调与防误触重置卡片 */
 .optics-card {
   padding: 16px 18px;
@@ -2863,7 +2731,6 @@ html.dark
   .lg-group-glow,
   .lg-btn,
   .lg-card,
-  .lg-switch-thumb,
   .lg-slider-thumb,
   .a-monolith .glass-composer,
   .a-monolith .glass-composer .glass-composer-icon,
@@ -3858,33 +3725,6 @@ html .glass-shell .a-monolith[data-preferences] {
 
 .a-monolith[data-preferences] .preference-rows [data-slot="item-content"] { gap: 3px; }
 .a-monolith[data-preferences] .preference-rows [data-slot="item-actions"] { margin-top: 1px; }
-
-.a-monolith[data-preferences] .lg-switch[data-slot="switch"][data-size] {
-  width: 39px;
-  height: 18px;
-  border: 0;
-  box-shadow: inset 0 0 0 1px #00000008;
-  background: light-dark(#c4c5c7, #626469);
-}
-
-.a-monolith[data-preferences] .lg-switch[data-slot="switch"][data-checked] {
-  background: light-dark(#60adf3, #3799ed);
-}
-
-.a-monolith[data-preferences] .lg-switch[data-slot="switch"][data-size] [data-slot="switch-thumb"] {
-  position: absolute;
-  top: 1.5px;
-  left: 1.5px;
-  width: 21px;
-  height: 15px;
-  transform: none;
-  background: #fff;
-  box-shadow: 0 1px 3px #0002;
-}
-
-.a-monolith[data-preferences] .lg-switch[data-slot="switch"][data-size][data-checked] [data-slot="switch-thumb"] {
-  transform: translateX(15px);
-}
 
 /* 桌面工作区、偏好面板与详情页。 */
 .page-scroll {
