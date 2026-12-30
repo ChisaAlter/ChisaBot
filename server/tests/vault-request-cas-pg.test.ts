@@ -118,7 +118,7 @@ async function createPendingToolRow(
   let returned: string | undefined;
   try {
     returned = (await withApprovalContext(continuation, () =>
-      tool.execute(input, { toolCallId, signal: new AbortController().signal }),
+      tool.execute(input, { signal: new AbortController().signal }),
     )) as string;
   } catch (error) {
     if (error instanceof HeadlessToolSuspension) suspension = error;
@@ -524,7 +524,7 @@ describe("真实 HTTP 并发竞态与幂等状态机", () => {
         expect(saveRes.status).toBe(200);
         expect(cancelRes.status).toBe(409);
         expect(["conflict_filled", "already_cancelled"]).toContain(
-          cancelRes.body.code,
+          String(cancelRes.body.code),
         );
         saveWins += 1;
         expect(await statusOf(p.requestId)).toBe("filled");
@@ -569,7 +569,7 @@ describe("真实 HTTP 并发竞态与幂等状态机", () => {
     expect(winnerIdx).toBeGreaterThanOrEqual(0);
     // 找到实际赢家的 HTTP 结果与值一致
     const winnerSub = results.indexOf(winnerFirst);
-    expect(values[winnerSub]?.values.ima_api_key).toBe(revealedKey?.value);
+    expect(Boolean(revealedKey) && values[winnerSub]?.values.ima_api_key === revealedKey?.value).toBe(true);
     expect(winnerSub).toBe(winnerIdx);
     expect(await countWorkItems(p.requestId)).toBe(1);
   });

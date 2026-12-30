@@ -988,11 +988,7 @@ export function createVault(
       name: string,
       description: string,
       parameters: T,
-      run: (
-        input: z.infer<T>,
-        signal?: AbortSignal,
-        context?: { toolCallId?: string; signal?: AbortSignal },
-      ) => Promise<string>,
+      run: (input: z.infer<T>, signal?: AbortSignal) => Promise<string>,
       effect?: "read" | "write",
     ): GrantedTool => ({
       name,
@@ -1007,7 +1003,7 @@ export function createVault(
         if (!parsed.success)
           return `${REFUSAL_MARKER} ${name} 参数不对：${parsed.error.issues[0]?.message ?? ""}`;
         try {
-          const result = await run(parsed.data, signal, context);
+          const result = await run(parsed.data, signal);
           return signal?.aborted
             ? `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`
             : result;
@@ -1081,7 +1077,7 @@ export function createVault(
               'generic 密钥允许发往的域名（如 ["api.openai.com"]）；service="ima" 固定为 ima.qq.com',
             ),
         }),
-        async (input, _signal, context) => {
+        async (input) => {
           if (!interactive(initiator))
             return `${REFUSAL_MARKER} 这一轮不是在网页聊天里，弹不出安全输入视图。请用户在网页聊天里再让你请求一次，或去 设置 → 密钥 手工添加。`;
           let genericName = input.name ?? "";
@@ -1104,16 +1100,15 @@ export function createVault(
             domains: genericDomains,
           });
           const continuation = currentApprovalContext();
-          const toolCallId =
-            continuation?.toolCallId ?? context?.toolCallId ?? undefined;
+          const toolCallId = continuation?.toolCallId ?? undefined;
+          const id = `vr_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
           const callKey = toolCallId
             ? computeToolCallKey(
                 continuation?.messages ?? [],
                 toolCallId,
                 continuation?.args,
               )
-            : null;
-          const id = `vr_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+            : id;
           const inserted = await sql.unsafe<RequestRow[]>(
             `INSERT INTO chisabot_vault_requests
               (id, owner_user_id, agent_id, name, label, purpose, domains, status, service, fields, call_key, thread_id, run_id, continuation)

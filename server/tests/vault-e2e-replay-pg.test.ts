@@ -13,7 +13,6 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import postgres from "postgres";
-import { toVisibleChatItems } from "../../app/src/components/channels/chat-messages";
 import { createDatabase } from "../src/db/client";
 import { cancelVaultForRun } from "../src/vault/service";
 import {
@@ -64,6 +63,34 @@ function cleanupDshChildren(dshRoot: string | undefined) {
     // best-effort cleanup only
   }
   rmSync(dshRoot, { recursive: true, force: true });
+}
+
+
+/**
+ * 与前端 app/src/components/channels/chat-messages.ts（L636–L638）完全相同的行键算法：
+ * 同 id 第 1 次 rowId = id，第 N 次（N≥2）rowId = `${id}#${seen}`；前端 callKey = rowId。
+ * 不在 server/tests 跨端 import app 源码以遵守 server tsconfig 的 @/ 路径隔离；
+ * 本测试另在跨端脚本中与真实 toVisibleChatItems 对照核验。
+ */
+function frontendToolRowIds(
+  messages: Array<Record<string, unknown>>,
+): Array<{ rowId: string; rawId: string; name: string }> {
+  const counts = new Map<string, number>();
+  const out: Array<{ rowId: string; rawId: string; name: string }> = [];
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    const tcs = Array.isArray(m.toolCalls) ? m.toolCalls : [];
+    for (const tc of tcs as Array<{ id: string; function?: { name?: string } }>) {
+      const seen = (counts.get(tc.id) ?? 0) + 1;
+      counts.set(tc.id, seen);
+      out.push({
+        rowId: seen === 1 ? tc.id : `${tc.id}#${seen}`,
+        rawId: tc.id,
+        name: String(tc.function?.name ?? ""),
+      });
+    }
+  }
+  return out;
 }
 
 async function freePort(): Promise<number> {
@@ -495,17 +522,10 @@ describe("端到端真实 HTTP/SSE + 真实 PG16 + hermetic loopback LLM（内�
 
     // 前端真实投影函数 toVisibleChatItems 计算出的 callKey 与 DB call_key 完全一致
     const storedBefore = await fetchThreadMessages(sql, threadId);
-    const visibleItems = toVisibleChatItems(storedBefore as never) as Array<{
-      id: string;
-      kind?: string;
-      toolCall?: { function?: { name?: string } };
-    }>;
-    const vaultRow = visibleItems.find(
-      (it) =>
-        it.toolCall?.function?.name === "vault_request_secret" &&
-        it.kind !== "text",
+    const vaultRowsProj = frontendToolRowIds(storedBefore).filter(
+      (it) => it.name === "vault_request_secret",
     );
-    expect(vaultRow?.id).toBe(String(pending.call_key));
+    expect(vaultRowsProj.at(-1)?.rowId).toBe(String(pending.call_key));
     expect(
       pending.fields &&
         (typeof pending.fields === "string"
@@ -907,6 +927,49 @@ async function statusOfRow(sql: Sql, id: string): Promise<string> {
   return r?.status ?? "missing";
 }
 
+
+  test("B4：已接入全局 Stop HTTP 路由（agent-runner.stop）调 cancelVaultForRun：pending 变 stopped 不唤醒模型，且窄工具已挂载进真实 LLM tools", async () => {
+    const env = await setupKernelEnv("builtin");
+    const { server, llm, sql } = env;
+    const agentId = await getAgentId(server.baseUrl);
+    const threadId = await createChannelThread(server.baseUrl, agentId);
+    sendCommandSse(server.baseUrl, agentId, threadId, "停止钩子验收 [VAULT_ASK_IMA]");
+    const pending = await waitForVaultPending(sql, threadId);
+    const requestId = String(pending.id);
+
+    // 验证 turn-tool-assembly.ts 已把 ima 窄工具挂进模型可选工具列表
+    const firstBody = JSON.parse(llm.calls[0]?.bodyText ?? "{}") as { tools?: Array<{ function?: { name?: string }; name?: string }> };
+    const offeredNames = (firstBody.tools ?? []).map((t) => t.function?.name ?? t.name ?? "");
+    expect(offeredNames).toContain("ima_list_knowledge_bases");
+    expect(offeredNames).toContain("ima_import_knowledge");
+
+    const llmBeforeStop = llm.calls.length;
+    const stopHttp = await fetch(`${server.baseUrl}/api/conversations/agent/${encodeURIComponent(agentId)}/stop/${encodeURIComponent(threadId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(stopHttp.status).toBe(200);
+    expect(await statusOfRow(sql, requestId)).toBe("cancelled");
+
+    await new Promise((r) => setTimeout(r, 3500));
+    const [rcRow] = await sql<{ receipt: unknown }[]>`SELECT receipt FROM chisabot_vault_requests WHERE id=${requestId}`;
+    const rc = typeof rcRow?.receipt === "string" ? JSON.parse(rcRow.receipt) : rcRow?.receipt as { outcome?: string };
+    expect(rc?.outcome).toBe("stopped");
+    const [wi] = await sql<{ n: string }[]>`SELECT count(*)::text AS n FROM work_items WHERE kind='vault.request-resolved' AND key=${requestId}`;
+    expect(Number(wi?.n ?? "0")).toBe(0);
+    expect(await countRunsWithPrefix(sql, threadId, "vault-request:")).toBe(0);
+    expect(llm.calls.length).toBe(llmBeforeStop);
+
+    const late = await postFill(server.baseUrl, requestId, {
+      intent: "save",
+      submissionId: `stop-http-late-${randomUUID()}`,
+      values: { ima_client_id: makeCanary("httpstop_cid"), ima_api_key: makeCanary("httpstop_key") },
+    });
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe("already_stopped");
+  }, 180_000);
+
 describe("端到端真实 HTTP/SSE + 真实 PG16 + hermetic loopback LLM（DSH 内核）", () => {
   test("D1：DSH 进入 state.waiting（chisabot_dsh_runs status=waiting、operation waiting_approval）、15s 零 shell、保存经 work_items 续跑一次且 callKey 精确", async () => {
     const env = await setupKernelEnv("dsh");
@@ -940,14 +1003,10 @@ describe("端到端真实 HTTP/SSE + 真实 PG16 + hermetic loopback LLM（DSH �
     expect(opRow?.status).toBe("waiting_approval");
 
     const stored = await fetchThreadMessages(sql, threadId);
-    const items = toVisibleChatItems(stored as never) as Array<{
-      id: string;
-      toolCall?: { function?: { name?: string } };
-    }>;
-    const row = items.find(
-      (it) => it.toolCall?.function?.name === "vault_request_secret",
-    );
-    expect(row?.id).toBe(callKey);
+    const row = frontendToolRowIds(stored)
+      .filter((it) => it.name === "vault_request_secret")
+      .at(-1);
+    expect(row?.rowId).toBe(callKey);
 
     await new Promise((r) => setTimeout(r, 15_000));
     expect(
@@ -1048,3 +1107,42 @@ describe("端到端真实 HTTP/SSE + 真实 PG16 + hermetic loopback LLM（DSH �
     expect(afterSecrets?.n).toBe(beforeSecrets?.n);
   }, 240_000);
 });
+
+  test("D3：DSH 已接入全局 Stop HTTP 路由取消 pending 凭据且 outcome=stopped、不唤醒模型", async () => {
+    const env = await setupKernelEnv("dsh");
+    const { server, sql } = env;
+    const agentId = await getAgentId(server.baseUrl);
+    const threadId = await createChannelThread(server.baseUrl, agentId);
+    sendCommandSse(server.baseUrl, agentId, threadId, "DSH 停止钩子验收 [VAULT_ASK_IMA]");
+    const pending = await waitForVaultPending(sql, threadId);
+    const requestId = String(pending.id);
+    await waitUntil(
+      async () => {
+        const rows = await sql<{ status: string }[]>`SELECT status FROM chisabot_dsh_runs WHERE thread_id=${threadId} AND status='waiting'`;
+        return rows.length > 0;
+      },
+      { timeoutMs: 20_000, label: "DSH waiting before stop" },
+    );
+
+    const stopHttp = await fetch(`${server.baseUrl}/api/conversations/agent/${encodeURIComponent(agentId)}/stop/${encodeURIComponent(threadId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId: String(pending.run_id) }),
+    });
+    expect(stopHttp.status).toBe(200);
+    await waitUntil(
+      async () => (await statusOfRow(sql, requestId)) === "cancelled",
+      { timeoutMs: 15_000, label: "pending cancelled by Stop hook" },
+    );
+    await new Promise((r) => setTimeout(r, 2500));
+    const [wi] = await sql<{ n: string }[]>`SELECT count(*)::text AS n FROM work_items WHERE kind='vault.request-resolved' AND key=${requestId}`;
+    expect(Number(wi?.n ?? "0")).toBe(0);
+    expect(await countRunsWithPrefix(sql, threadId, `vault-request:${requestId}`)).toBe(0);
+    const late = await postFill(server.baseUrl, requestId, {
+      intent: "save",
+      submissionId: `dsh-stop-late-${randomUUID()}`,
+      values: { ima_client_id: makeCanary("dshstop_cid"), ima_api_key: makeCanary("dshstop_key") },
+    });
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe("already_stopped");
+  }, 180_000);

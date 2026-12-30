@@ -52,6 +52,7 @@ import {
   textOfMessage,
 } from "../thread-inbox";
 import { dropTombstoned, tombstones } from "../thread-truncate";
+import { cancelVaultForRun } from "../vault/service";
 import type { LocalConversationClient } from "./conversation-client";
 import type { ConversationStore, EventRow } from "./conversation-store";
 import { LocalConversationError } from "./message-preparation";
@@ -1765,6 +1766,7 @@ export class PostgresAgentRunner implements ConversationRunner {
       threadId,
       targetRunId,
     );
+    await cancelVaultForRun(this.store.database, threadId, targetRunId);
     const relay = this.frontend.get(threadId);
     const runStartedAt = targetRunId
       ? await this.store.database.$client
