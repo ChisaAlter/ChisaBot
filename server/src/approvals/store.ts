@@ -200,7 +200,10 @@ export function createApprovalStore(database: Database): ApprovalStore {
           .limit(1);
         if (!request) throw new ApprovalNotFoundError();
         if (request.status !== "pending")
-          throw new ApprovalRefusedError("This request was already decided.");
+          throw new ApprovalRefusedError(
+            "该审批已处理，请勿重复操作。",
+            "APPROVAL_ALREADY_DECIDED",
+          );
         const handOff = request.action.policy?.behaviour === "hand_off";
         if (handOff && decision !== "handled" && decision !== "deny")
           throw new ApprovalRefusedError(

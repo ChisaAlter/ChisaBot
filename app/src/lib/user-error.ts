@@ -95,6 +95,28 @@ function stripRawDecoration(raw: string): string {
     .trim();
 }
 
+const MACHINE_CODE_TOKEN_PATTERN =
+  /^(?:[a-z][a-z0-9_]{2,64}|[A-Za-z][A-Za-z0-9]*Error)$/;
+
+function knownCodeSummary(code: string | undefined): string | undefined {
+  switch (code) {
+    case "run_still_active":
+      return t("errors.runStillActive");
+    case "workspace_conflict":
+      return t("errors.workspaceConflict");
+    case "restore_window_expired":
+      return t("errors.restoreWindowExpired");
+    case "APPROVAL_ALREADY_DECIDED":
+      return t("errors.approvalAlreadyDecided");
+    case "QUESTION_ALREADY_ANSWERED":
+      return t("errors.questionAlreadyAnswered");
+    case "ApprovalRefusedError":
+      return t("errors.approvalRefused");
+    default:
+      return undefined;
+  }
+}
+
 function isClearUserMessage(cleaned: string, raw: string): boolean {
   if (!cleaned || cleaned.length > 160) return false;
   if (!CJK_PATTERN.test(cleaned)) return false;
@@ -153,6 +175,13 @@ export function presentUserError(
       ...(status !== undefined ? { status } : {}),
     };
   };
+
+  const mappedByCode =
+    knownCodeSummary(code) ??
+    (MACHINE_CODE_TOKEN_PATTERN.test(cleaned)
+      ? knownCodeSummary(cleaned)
+      : undefined);
+  if (mappedByCode) return finalize(mappedByCode);
 
   if (status !== undefined) {
     if (status === 401) {

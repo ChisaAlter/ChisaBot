@@ -1070,7 +1070,7 @@ async function executeSmartDispatch(params: {
             committedAction,
             confidence: decision.confidence,
             fallbackUsed: decision.fallbackUsed,
-            canDemoteCurrent: activeCtx.canDemoteCurrent || canStartWorker,
+            canDemoteCurrent: canStartWorker,
             hasDemoteSnapshot: snapshotSaved,
           });
     await inbox
@@ -1407,15 +1407,27 @@ export async function handleInboxPostRoute(
       new Date().toISOString(),
     );
 
-    // Stop wind-down: persist the message as held/queued before answering, so a reload while the
-    // turn is still stopping cannot lose a message the person already sent.
+    // Stop wind-down (CB-104 single semantics): queue-mode sends are durable QueueDock `held`
+    // items resumed explicitly via `resume_queue`; non-queue (smart/steer) sends are never parked
+    // as `paused(user_stop)` — they return `stopping:true` so the caller's single CB-104 poll loop
+    // re-posts the same id until wind-down ends, then gets `queued:false` and runs one fresh turn.
     if (runner.isStopping(threadId)) {
+      if (effectiveMode !== "queue") {
+        return Response.json({
+          queued: false,
+          stopping: true,
+          mode: "smart" as const,
+          messageId: id,
+          ...(fullMessage ? { message } : {}),
+        });
+      }
       try {
         await inbox.enqueue({
           threadId,
           ownerUserId: actorId,
           message,
-          deliveryMode: effectiveMode === "queue" ? "queue" : "steer",
+          deliveryMode: "queue",
+          initialStatus: "held",
           holdReason: "user_stop",
           beforeInsert: async (sql) => {
             await retainInboxAttachments(sql, { actorId, threadId }, message);
@@ -1433,7 +1445,8 @@ export async function handleInboxPostRoute(
         queued: true,
         stopping: true,
         status: saved?.status ?? "held",
-        mode: effectiveMode === "queue" ? "queue" : "smart",
+        held: true,
+        mode: "queue" as const,
         messageId: id,
         inboxItemId: id,
         holdReason: saved?.holdReason ?? "user_stop",
@@ -1718,103 +1731,129 @@ export async function handleInboxPatchRoute(
     }
 
     if (triageOverride === "restore_interrupted_to_background") {
-      const snapshot = context.demoteSnapshots.peek(threadId, id);
-      if (!snapshot) {
-        throw new LocalConversationError(
-          "恢复窗口已过期，原任务无法恢复到后台",
-          409,
+      // 单一交接锁串行化并发点击/双击；已转入后台的行直接幂等 200 返回同一 workerId。
+      return runner.withHandoffLock(threadId, async () => {
+        const item = await inbox.get(threadId, id);
+        if (item?.demotedWorkerId) {
+          return Response.json({
+            ok: true,
+            override: "restore_interrupted_to_background",
+            committedAction:
+              "demoted_current_to_background" as TriageCommittedAction,
+            overrideEligible: false,
+            messageId: id,
+            workerId: item.demotedWorkerId,
+            ...(item.workerTitle ? { workerTitle: item.workerTitle } : {}),
+            alreadyApplied: true,
+          });
+        }
+        const snapshot = context.demoteSnapshots.peek(threadId, id);
+        if (!snapshot) {
+          return Response.json(
+            {
+              error: "恢复窗口已过期，原任务无法恢复到后台",
+              code: "restore_window_expired",
+            },
+            { status: 409 },
+          );
+        }
+        // steer_cut 在同一 canonical runId 内继续（activeRunId === snapshot.runId），此时原任务
+        // 正是当前活跃 run 的方向前缀；restore 的语义是用快照起一个后台 worker 继续原任务，
+        // 不把「同 run 仍在跑」当成 409 错误，也不把同一 run 自己的 workspaceLockKey 当外部冲突。
+        // 只有当另一个不同 run 持有同一工作区写锁时才返回 workspace_conflict（保留 #13 §B5 硬冲突守卫）。
+        const activeCtx = runner.inspectActiveContext(threadId);
+        const activeRunId = activeCtx?.runId ?? runner.activeRunId(threadId);
+        const sameRunStillActive = activeRunId === snapshot.runId;
+        const lockConflicts = snapshot.workspaceLockKey
+          ? context.resourceLocks.checkConflicts(
+              [snapshot.workspaceLockKey],
+              sameRunStillActive
+                ? snapshot.runId
+                : `restore:${snapshot.runId}`,
+            )
+          : [];
+        const sameActiveWorkspace = Boolean(
+          !sameRunStillActive &&
+            snapshot.workspaceLockKey &&
+            activeCtx?.workspaceLockKey &&
+            snapshot.workspaceLockKey === activeCtx.workspaceLockKey,
         );
-      }
-      // Hard conflict guard (#13 §B5): refuse restore if active Run B touches same exclusive workspace/browser lock!
-      const activeCtx = runner.inspectActiveContext(threadId);
-      const activeRunId = activeCtx?.runId ?? runner.activeRunId(threadId);
-      if (activeRunId === snapshot.runId) {
-        return Response.json(
-          {
-            error: "run_still_active",
-            code: "run_still_active",
-            message: "原任务仍在运行，无需恢复到后台",
-          },
-          { status: 409 },
-        );
-      }
-      const lockConflicts = snapshot.workspaceLockKey
-        ? context.resourceLocks.checkConflicts(
-            [snapshot.workspaceLockKey],
-            `restore:${snapshot.runId}`,
+        if (lockConflicts.length > 0 || sameActiveWorkspace) {
+          return Response.json(
+            {
+              error:
+                "当前对话正在操作同一工作区/浏览器，暂不能同时恢复原任务到后台",
+              code: "workspace_conflict",
+            },
+            { status: 409 },
+          );
+        }
+        const workers = context.getWorkers();
+        if (!workers?.start) {
+          throw new LocalConversationError(
+            "后台任务服务暂不可用，请稍后再试",
+            503,
+          );
+        }
+        const consumed = context.demoteSnapshots.take(threadId, id);
+        if (!consumed) {
+          return Response.json(
+            {
+              error: "恢复窗口已过期，原任务无法恢复到后台",
+              code: "restore_window_expired",
+            },
+            { status: 409 },
+          );
+        }
+        const titleBase =
+          consumed.prompt.trim().split(/\r?\n/)[0]?.trim() ?? "";
+        const workerTitle =
+          titleBase.length > 40
+            ? `${titleBase.slice(0, 39)}…`
+            : titleBase || "恢复后台原任务";
+        const started = await (workers as StartedThreadRouteWorkers).start({
+          ownerUserId: actorId,
+          agentId: row.agent_id,
+          parentThreadId: threadId,
+          title: workerTitle,
+          task: buildRestoredWorkerTask(
+            consumed.prompt,
+            consumed.partialText,
+          ),
+          originMessageId: consumed.userMessageId,
+          originMessageExcerpt: consumed.prompt.slice(0, 120) || null,
+          dispatchKey: `demote:${threadId}:${consumed.runId}`,
+        });
+        await context.database.$client
+          .unsafe(
+            "UPDATE chisabot_thread_inbox SET demoted_worker_id = $3, override_eligible = false, override_action = NULL, override_expires_at = NULL WHERE thread_id = $1 AND id = $2",
+            [threadId, id, started.id],
           )
-        : [];
-      const sameActiveWorkspace = Boolean(
-        snapshot.workspaceLockKey &&
-          activeCtx?.workspaceLockKey &&
-          snapshot.workspaceLockKey === activeCtx.workspaceLockKey,
-      );
-      if (lockConflicts.length > 0 || sameActiveWorkspace) {
-        return Response.json(
-          {
-            error: "workspace_conflict",
-            code: "workspace_conflict",
-            message:
-              "当前对话正在操作同一工作区/浏览器，暂不能同时恢复原任务到后台",
-          },
-          { status: 409 },
-        );
-      }
-      const workers = context.getWorkers();
-      if (!workers?.start) {
-        throw new LocalConversationError("Workers service unavailable", 503);
-      }
-      const consumed = context.demoteSnapshots.take(threadId, id);
-      if (!consumed) {
-        throw new LocalConversationError(
-          "恢复窗口已过期，原任务无法恢复到后台",
-          409,
-        );
-      }
-      const titleBase = consumed.prompt.trim().split(/\r?\n/)[0]?.trim() ?? "";
-      const workerTitle =
-        titleBase.length > 40
-          ? `${titleBase.slice(0, 39)}…`
-          : titleBase || "恢复后台原任务";
-      const started = await (workers as StartedThreadRouteWorkers).start({
-        ownerUserId: actorId,
-        agentId: row.agent_id,
-        parentThreadId: threadId,
-        title: workerTitle,
-        task: buildRestoredWorkerTask(consumed.prompt, consumed.partialText),
-        originMessageId: consumed.userMessageId,
-        originMessageExcerpt: consumed.prompt.slice(0, 120) || null,
-        dispatchKey: `demote:${threadId}:${consumed.runId}`,
-      });
-      await context.database.$client
-        .unsafe(
-          "UPDATE chisabot_thread_inbox SET demoted_worker_id = $3 WHERE thread_id = $1 AND id = $2",
-          [threadId, id, started.id],
-        )
-        .catch(() => {});
-      runner.emitTurnHandoff(threadId, {
-        kind: "demoted_to_background",
-        threadId,
-        messageId: id,
-        fromRunId: consumed.runId,
-        fromMessageId: consumed.userMessageId,
-        toWorkerId: started.id,
-        workerId: started.id,
-        workerTitle: started.title,
-        demotionMode: "snapshot_handoff",
-        canRestoreToBackground: false,
-        overrideEligible: false,
-      });
-      await broadcastInboxUpdated(context, threadId, actorId);
-      return Response.json({
-        ok: true,
-        override: "restore_interrupted_to_background",
-        committedAction:
-          "demoted_current_to_background" as TriageCommittedAction,
-        overrideEligible: false,
-        messageId: id,
-        workerId: started.id,
-        workerTitle: started.title,
+          .catch(() => {});
+        runner.emitTurnHandoff(threadId, {
+          kind: "demoted_to_background",
+          threadId,
+          messageId: id,
+          fromRunId: consumed.runId,
+          fromMessageId: consumed.userMessageId,
+          toWorkerId: started.id,
+          workerId: started.id,
+          workerTitle: started.title,
+          demotionMode: "snapshot_handoff",
+          canRestoreToBackground: false,
+          overrideEligible: false,
+        });
+        await broadcastInboxUpdated(context, threadId, actorId);
+        return Response.json({
+          ok: true,
+          override: "restore_interrupted_to_background",
+          committedAction:
+            "demoted_current_to_background" as TriageCommittedAction,
+          overrideEligible: false,
+          messageId: id,
+          workerId: started.id,
+          workerTitle: started.title,
+        });
       });
     }
 

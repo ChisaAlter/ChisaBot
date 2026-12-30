@@ -614,6 +614,12 @@ export const zhCN = {
   "errors.http4xx": "请求参数有误，请检查后重试。",
   "errors.timeout": "请求超时，请检查网络后重试。",
   "errors.network": "无法连接到服务，请检查网络后重试。",
+  "errors.runStillActive": "原任务仍在运行中，请稍后再试。",
+  "errors.workspaceConflict": "当前对话正在操作同一工作区，暂不能同时恢复原任务到后台。",
+  "errors.restoreWindowExpired": "恢复窗口已过期，原任务无法恢复到后台。",
+  "errors.approvalAlreadyDecided": "该审批已处理，无需重复操作。",
+  "errors.questionAlreadyAnswered": "该问题已作答，无需重复提交。",
+  "errors.approvalRefused": "当前操作需要审批或已被拒绝，未执行。",
 
   // ── Time formatting ────────────────────────────────────
   "time.justNow": "刚刚",

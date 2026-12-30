@@ -661,6 +661,18 @@ export const en: MessageDictionary = {
   "errors.timeout": "The request timed out. Check your network and try again.",
   "errors.network":
     "Couldn't reach the service. Check your network and try again.",
+  "errors.runStillActive":
+    "The original task is still running. Please try again shortly.",
+  "errors.workspaceConflict":
+    "This conversation is using the same workspace, so the original task cannot resume in the background right now.",
+  "errors.restoreWindowExpired":
+    "The restore window has expired. The original task can no longer be moved to the background.",
+  "errors.approvalAlreadyDecided":
+    "This approval has already been handled and does not need another decision.",
+  "errors.questionAlreadyAnswered":
+    "This question has already been answered.",
+  "errors.approvalRefused":
+    "This action needs approval or was declined, so it was not run.",
 
   // ── Time formatting ────────────────────────────────────
   "time.justNow": "just now",

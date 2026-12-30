@@ -609,6 +609,7 @@ export function recordTurnHandoff(
     if (
       field === "canRestoreToBackground" &&
       value === false &&
+      record.kind === "interrupted" &&
       existing?.canRestoreToBackground === true &&
       (existing.overrideExpiresAt === undefined ||
         existing.overrideExpiresAt > Date.now())
@@ -907,16 +908,19 @@ export async function queueMessage(
     let body = await post();
     // CB-104: typed after Stop while the turn is still winding down. The user's intent is explicit,
     // so it is never parked: wait for the turn to end, then the caller sends it as a fresh turn.
+    let waitedForStopping = false;
     const waitUntil = Date.now() + STOPPING_WAIT_MS;
     const inactiveWaitUntil = Date.now() + (options.awaitActiveMs ?? 0);
     while (!options.signal?.aborted) {
       if (body.stopping) {
+        waitedForStopping = true;
         if (Date.now() >= waitUntil) break;
         await new Promise((resolve) => setTimeout(resolve, STOPPING_POLL_MS));
         if (options.signal?.aborted) break;
         body = await post();
         continue;
       }
+      if (waitedForStopping) break;
       if (
         !body.queued &&
         !inboxPausedFor(threadId) &&
@@ -952,7 +956,11 @@ export async function queueMessage(
         broadcastInboxSync(threadId);
         return "queued";
       }
-      if (options.parkWhenInactive && !inboxPausedFor(threadId)) {
+      if (
+        options.parkWhenInactive &&
+        !inboxPausedFor(threadId) &&
+        !(waitedForStopping && mode !== "queue")
+      ) {
         update("queued", { deliveryMode: mode });
         broadcastInboxSync(threadId);
         return "queued";
