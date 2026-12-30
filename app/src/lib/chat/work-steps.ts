@@ -1,48 +1,22 @@
-import { getLocale, type Locale, t } from "@/lib/i18n";
-import { describeWorkerStep } from "../../../../shared/work-step";
+import { getLocale, t } from "@/lib/i18n";
+import {
+  describeToolAction,
+  isGenericToolLabel,
+} from "../../../../shared/tool-action-label";
 import { toolResultFailed } from "../plugins/tool-result";
 
-const EN_PAST: Record<string, string> = {
-  Searching: "Searched",
-  Reading: "Read",
-  Opening: "Opened",
-  Looking: "Looked",
-  Clicking: "Clicked",
-  Typing: "Typed",
-  Pressing: "Pressed",
-  Scrolling: "Scrolled",
-  Writing: "Wrote",
-  Running: "Ran",
-  Asking: "Asked",
-  Building: "Built",
-  Saving: "Saved",
-  Updating: "Updated",
-  Deleting: "Deleted",
-  Checking: "Checked",
-  Starting: "Started",
-  Preparing: "Prepared",
-  Sending: "Sent",
-  Finding: "Found",
-  Creating: "Created",
-  Handing: "Handed",
-  Messaging: "Messaged",
-  Operating: "Operated",
-  Using: "Used",
-  Getting: "Got",
-  Working: "Worked",
-  Doing: "Did",
-  Switching: "Switched",
-  Closing: "Closed",
-  Adding: "Added",
-  Removing: "Removed",
-};
-
-function isGenericToolLine(line: string): boolean {
-  return line.startsWith("正在使用 ") || line.startsWith("Using ");
-}
-
-function stepDescription(name: string, args: Record<string, unknown>): string {
-  return describeWorkerStep(name, args, getLocale()) ?? "";
+function stepDescription(
+  name: string,
+  args: Record<string, unknown>,
+  running: boolean,
+): string {
+  return (
+    describeToolAction(name, {
+      args,
+      state: running ? "running" : "done",
+      locale: getLocale(),
+    }) ?? ""
+  );
 }
 
 /**
@@ -136,9 +110,13 @@ export function summarizeWork(calls: readonly WorkCall[]): WorkSummary | null {
   for (let i = calls.length - 1; i >= 0 && !current; i--) {
     const call = calls[i];
     if (!call || PREP.has(call.name)) continue;
-    const line = stepDescription(call.name, parseWorkArgs(call.arguments));
-    // 没有中文说法的工具（skill_load 等）不当「当前步骤」，往前找一个说得出来的；都没有就「正在处理」（§69.3 不给用户看工具名）。
-    current = isGenericToolLine(line) ? "" : line;
+    const line = stepDescription(
+      call.name,
+      parseWorkArgs(call.arguments),
+      true,
+    );
+    // 说不出来的工具或纯通用占位不当「当前步骤」，往前找一个具体说法；都没有就「正在处理」（§69.3 不给用户看工具名）。
+    current = line && !isGenericToolLabel(line) ? line : "";
   }
   const counted = calls.filter((call) => !PREP.has(call.name));
   return {
@@ -215,24 +193,20 @@ export function summarizeDoneWork(calls: readonly WorkCall[]): DoneWork | null {
 }
 
 /**
- * 一步的那一句：做完的去掉「正在」；失败的带「（失败）」；停掉时没返回的带「（已停止）」；还在跑的保留「正在…」
- * （审查模块 7：进行中就是进行中，不标失败）。
+ * 一步的那一句：时态由唯一映射函数的 state 参数给出，失败的带「（失败）」、停掉时没返回的带「（已停止）」。
  */
-function pastStep(line: string, locale: Locale): string {
-  if (locale === "zh-CN") return line.replace(/^正在/, "");
-  const [first, ...rest] = line.split(" ");
-  const past = EN_PAST[first ?? ""];
-  return past ? [past, ...rest].join(" ") : line;
-}
-
-function stepText(line: string, state: WorkCallState): string {
-  if (state === "running") return line;
-  const past = pastStep(line, getLocale());
+function stepText(
+  name: string,
+  args: Record<string, unknown>,
+  state: WorkCallState,
+): string {
+  const line = stepDescription(name, args, state === "running");
+  if (!line) return "";
   return state === "failed"
-    ? t("work.step.failed", { line: past })
+    ? t("work.step.failed", { line })
     : state === "stopped"
-      ? t("work.step.stopped", { line: past })
-      : past;
+      ? t("work.step.stopped", { line })
+      : line;
 }
 
 /**
@@ -259,10 +233,10 @@ export function workStepLines(
   let previousText: string | undefined;
   for (const call of calls) {
     if (NOT_WORK.has(call.name)) continue;
-    const line = stepDescription(call.name, parseWorkArgs(call.arguments));
-    if (!line || isGenericToolLine(line)) continue;
+    const args = parseWorkArgs(call.arguments);
     const state = workCallState(call, live);
-    const marked = stepText(line, state);
+    const marked = stepText(call.name, args, state);
+    if (!marked) continue;
     const parallelDuplicate = isParallelDuplicate(
       previousState,
       previousText,
@@ -344,10 +318,9 @@ export function workTimeline(
   calls.forEach((call, index) => {
     flush(index);
     if (NOT_WORK.has(call.name)) return;
-    const line = stepDescription(call.name, parseWorkArgs(call.arguments));
-    if (!line || isGenericToolLine(line)) return;
     const state = workCallState(call, live);
-    const marked = stepText(line, state);
+    const marked = stepText(call.name, parseWorkArgs(call.arguments), state);
+    if (!marked) return;
     // 并行的相同调用各占一行（按 callId 区分）；串行重复的相同步骤维持连续去重。
     const parallelDuplicate = isParallelDuplicate(
       lastStepState,
