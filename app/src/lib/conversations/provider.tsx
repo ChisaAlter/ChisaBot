@@ -54,8 +54,10 @@ const LazyPersonalSourcesTool = lazy(() =>
 const LazyGithubTool = lazy(() =>
   import("./github-tool").then((m) => ({ default: m.GithubTool })),
 );
-const LazyVaultTool = lazy(() =>
-  import("./vault-tool").then((m) => ({ default: m.VaultTool })),
+const LazyVaultRequestSecretTool = lazy(() =>
+  import("@/lib/generative-ui/vault-request-tool").then((m) => ({
+    default: m.VaultRequestSecretTool,
+  })),
 );
 const LazyPagesTool = lazy(() =>
   import("./pages-tool").then((m) => ({ default: m.PagesTool })),
@@ -85,7 +87,6 @@ type LazyToolGroupId =
   | "render-ui"
   | "personal-sources"
   | "github"
-  | "vault"
   | "pages"
   | "schedule"
   | "bot-factory"
@@ -145,7 +146,6 @@ export const LAZY_TOOL_STUBS: Record<
     { name: "github_create_pr" },
     { name: "github_connect" },
   ],
-  vault: [{ name: "vault_request_secret" }],
   pages: [
     { name: "page_create" },
     { name: "page_update" },
@@ -309,7 +309,6 @@ export const ConversationToolsProvider = memo(
               />
             ) : null}
             <LazyToolGroupStubs group="sign-in" onActivate={activateGroup} />
-            <LazyToolGroupStubs group="vault" onActivate={activateGroup} />
             <LazyToolGroupStubs group="github" onActivate={activateGroup} />
             <LazyToolGroupStubs
               group="personal-sources"
@@ -324,6 +323,7 @@ export const ConversationToolsProvider = memo(
             />
             <LazyToolGroupStubs group="escalation" onActivate={activateGroup} />
             <Suspense fallback={null}>
+              <LazyVaultRequestSecretTool />
               {activeGroups.has("computer") ? <LazyComputerTools /> : null}
               {activeGroups.has("worker") ? <LazyWorkerTool /> : null}
               {activeGroups.has("local-agent") ? <LazyLocalAgentTool /> : null}
@@ -333,7 +333,6 @@ export const ConversationToolsProvider = memo(
                 <LazyRenderUiTool />
               ) : null}
               {activeGroups.has("sign-in") ? <LazySignInTool /> : null}
-              {activeGroups.has("vault") ? <LazyVaultTool /> : null}
               {activeGroups.has("github") ? <LazyGithubTool /> : null}
               {activeGroups.has("personal-sources") ? (
                 <LazyPersonalSourcesTool />

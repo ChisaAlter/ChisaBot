@@ -22,10 +22,7 @@ import {
 } from "../../../../shared/message-timestamp";
 import type { ThreadActivity } from "./bot-thread";
 import { createJoinBackoff } from "./join-backoff";
-import {
-  restoreQueue,
-  subscribeInboxAccountSignal,
-} from "./thread-inbox";
+import { restoreQueue, subscribeInboxAccountSignal } from "./thread-inbox";
 import { readStoredRows } from "./thread-messages";
 import { workerKeys } from "./workers";
 
@@ -568,9 +565,6 @@ export function tailReplayPatch<T extends TailMsg>(
   return;
 }
 
-/** 这么久没问到变化戳，就当中间断过线：下一次不只记基线（见 onActivity）。 */
-const MISSED_ACTIVITY_MS = 15_000;
-
 /**
  * 全端同步（DESIGN.md §42）：同一段对话在别的设备上有了动静，把它拉到这台设备。
  *
@@ -669,7 +663,7 @@ export function useConversationSync(
        * 上一次问到变化戳的时间。前台每 2 秒问一次（被外壳收起的聊天 10 秒一次）；页面切到后台时完全不问，
        * 回到前台 / 网络恢复时才马上问。所以隔得太久，说明中间断过线或在后台待过。
        */
-      let lastActivityAt = 0;
+
       /**
        * 最近一次问到的序号，本机在跑时问到的也算。新的空对话第一轮从这台发：跑的时候问到的戳只让它等，
        * `last` 一直是空的；结束后紧接着断线，回来那一次也要能和它比、补齐（没有它就只能当基线吞掉）。
@@ -785,10 +779,7 @@ export function useConversationSync(
           if (connecting || agent.isRunning) {
             (
               agent as AbstractAgent & {
-                setPendingHandoffRun?: (
-                  runId: string,
-                  cmdId?: string,
-                ) => void;
+                setPendingHandoffRun?: (runId: string, cmdId?: string) => void;
               }
             ).setPendingHandoffRun?.(trimmed, commandId);
             return true;
@@ -883,10 +874,7 @@ export function useConversationSync(
               e.messages as readonly ComparableMsg[],
               snapshotContinuations,
             );
-            syncLiveMessagesFromSnapshot(
-              threadId,
-              next as readonly Message[],
-            );
+            syncLiveMessagesFromSnapshot(threadId, next as readonly Message[]);
             if (next === current || messagesStructurallyEqual(next, current)) {
               return { stopPropagation: true };
             }
@@ -964,8 +952,6 @@ export function useConversationSync(
       });
       const off = onActivity((activity) => {
         if (signal.aborted || activity.threadId !== threadId) return;
-        const quietFor = Date.now() - lastActivityAt;
-        lastActivityAt = Date.now();
         const seenBefore = seenSeq;
         seenSeq = activity.seq;
         if (
@@ -1028,17 +1014,26 @@ export function useConversationSync(
         if (rebase || !previous) {
           rebase = false;
           // 服务器在回答、这台却没在跟（刚回到前台、刚打开时那一轮还没开始）：接上。
-          // 本机刚跑完一轮（3 秒内）收到的在途 running=true 是本机那一轮的尾声，不重接回放（否则会清空刚流完的回答）。
-          if (activity.running && Date.now() - lastOwnFinishAt > 3000)
+          // 本机刚跑完一轮（3 秒内）收到的在途 running=true 是本机那一轮的尾声，不重接实时流（否则会清空刚流完的回答）。
+          if (activity.running && Date.now() - lastOwnFinishAt > 3000) {
             join("merge", true);
-          // 断线 / 很久没问到之后的第一次：这段时间别处写进来的不能当基线吞掉，序号变了就合并式接上补齐。
-          // 没有基线（空对话的第一轮在这台跑完）时拿跑的时候问到的序号比；打开后第一次问（什么都没见过）照旧只记基线。
-          else if (
-            quietFor > MISSED_ACTIVITY_MS &&
-            (previous?.seq ?? seenBefore) !== null &&
-            activity.seq !== (previous?.seq ?? seenBefore)
-          )
-            join();
+          } else if (!activity.running) {
+            // 只记基线不能吞掉服务器已落库的增量：审批/凭据等后台续跑可能在两次 /sync 间隔内开始并结束
+            //（running=false，而 local_events seq 已推进，且恰好落在本机 rebase 窗口或跑中轮询窗口）。
+            // merge 接入按消息/工具调用 id 去重（不重复已有正文/结果、不清空已有快照），
+            // 因此已知基线序号与服务器不一致即做一次 merge 合并，不再依赖「恰好轮询到 running」。
+            const baselineSeq = previous?.seq ?? seenBefore;
+            const baselineUpdatedAt = previous?.updatedAt;
+            const hasBaseline =
+              baselineSeq !== null || baselineUpdatedAt != null;
+            if (
+              hasBaseline &&
+              ((baselineSeq !== null && baselineSeq !== activity.seq) ||
+                (activity.updatedAt != null &&
+                  baselineUpdatedAt !== activity.updatedAt))
+            )
+              join("merge", false);
+          }
           return;
         }
         if (activity.workers !== previous.workers) {
@@ -1050,7 +1045,13 @@ export function useConversationSync(
           });
         }
         if (activity.inbox !== previous.inbox) void restoreQueue(threadId);
-        if (activity.seq !== previous.seq || activity.running)
+        if (
+          activity.seq !== previous.seq ||
+          (activity.updatedAt != null &&
+            previous.updatedAt != null &&
+            activity.updatedAt !== previous.updatedAt) ||
+          activity.running
+        )
           join("merge", activity.running);
       });
       const offWorkerSignal = subscribeWorkerStatusSignal((signalThreadId) => {
@@ -1063,10 +1064,7 @@ export function useConversationSync(
         });
       });
       const offInboxSignal = subscribeInboxAccountSignal((signalThreadId) => {
-        if (
-          signal.aborted ||
-          (signalThreadId && signalThreadId !== threadId)
-        ) {
+        if (signal.aborted || (signalThreadId && signalThreadId !== threadId)) {
           return;
         }
         void restoreQueue(threadId);

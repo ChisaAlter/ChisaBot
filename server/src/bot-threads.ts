@@ -18,8 +18,8 @@ import { toIsoString as iso } from "./lib/runtime-helpers";
  * - `GET  /api/bot-threads/:agentId/history` → 这个人和这个机器人的对话列表（「历史对话」，最近 30 条：
  *   标题 = 对话名或第一条用户消息、消息数、最后更新时间）。共用一条当前对话后，一台设备原来的对话就看不到了，
  *   从这里切回去（切换 = PUT 当前对话）。不含后台任务的隐藏对话（worker-*）和空对话。
- * - `GET  /api/bot-threads/:agentId/sync?threadId=` → 当前对话 + 这条对话的变化戳（事件序号、是否在回答、
- *   后台任务和收件箱最后更新时间、截断版本 revision §67）。打开的设备每 2 秒问一次（页面隐藏时不问，回到前台马上问），变了才去拉。
+ * - `GET  /api/bot-threads/:agentId/sync?threadId=` → 当前对话 + 这条对话的变化戳（事件序号、消息快照更新时间、是否在回答、
+ *   后台任务和收件箱最后更新时间、截断版本 revision §67）。打开的设备前台每 2 秒问一次（隐藏时降为 10 秒慢问，回到前台马上问），变了才去拉。
  *
  * 一个人一行（owner_user_id + agent_id），只存 id；对话从不因为这里被删（换「新对话」后旧对话还在库里）。
  * 只认属于自己的对话：库里已有这条对话但不是自己的（或不是这个机器人的）→ 404。还没发过消息的新对话
@@ -34,6 +34,8 @@ export type BotThreadActivity = {
   threadId: string;
   /** 这条对话最后一个已存事件的序号（字符串，bigint）。"0" = 还没有事件。 */
   seq: string;
+  /** 权威消息快照列 chisabot_local_threads.updated_at（ISO）：任何内核提交新消息快照都会推进，补 seq 未动窗口。 */
+  updatedAt?: string | null;
   running: boolean;
   /** 后台任务卡片最后一次变化（ISO），没有任务为 null。 */
   workers: string | null;
@@ -457,6 +459,7 @@ export async function createBotThreads(
             owner: string | null;
             locked: boolean | null;
             seq: string | null;
+            updated_at: Date | string | null;
             inbox: Date | null;
             workers: Date | null;
             revision: string | null;
@@ -467,6 +470,7 @@ export async function createBotThreads(
              (t.run_id IS NOT NULL AND t.lock_expires_at > now()) AS locked,
              CASE WHEN t.owner_user_id IS NOT NULL AND t.owner_user_id <> $2 THEN NULL
                   ELSE (SELECT max(sequence)::text FROM chisabot_local_events WHERE thread_id = $1) END AS seq,
+                  t.updated_at AS updated_at,
              CASE WHEN t.owner_user_id IS NOT NULL AND t.owner_user_id <> $2 THEN NULL
                   ELSE (SELECT max(updated_at) FROM chisabot_thread_inbox WHERE thread_id = $1) END AS inbox,
              ${
@@ -489,6 +493,7 @@ export async function createBotThreads(
         return {
           threadId,
           seq: row?.seq ?? "0",
+          updatedAt: iso(row?.updated_at),
           running: Boolean(control?.isActive(threadId)) || Boolean(row?.locked),
           workers: iso(row?.workers),
           inbox: iso(row?.inbox),
@@ -510,6 +515,7 @@ export async function createBotThreads(
           owner: string | null;
           locked: boolean | null;
           seq: string | null;
+          updated_at: Date | string | null;
           inbox: Date | null;
         }[]
       >(
@@ -517,6 +523,7 @@ export async function createBotThreads(
            t.owner_user_id AS owner,
            (t.run_id IS NOT NULL AND t.lock_expires_at > now()) AS locked,
            (SELECT max(sequence)::text FROM chisabot_local_events WHERE thread_id = $1) AS seq,
+           t.updated_at AS updated_at,
            (SELECT max(updated_at) FROM chisabot_thread_inbox WHERE thread_id = $1) AS inbox
          FROM (VALUES ($1::text)) AS q(id)
          LEFT JOIN chisabot_local_threads t ON t.id = q.id`,
@@ -592,6 +599,7 @@ export async function createBotThreads(
     return {
       threadId,
       seq: core.row?.seq ?? "0",
+      updatedAt: iso(core.row?.updated_at),
       running:
         Boolean(control?.isActive(threadId)) || Boolean(core.row?.locked),
       workers,

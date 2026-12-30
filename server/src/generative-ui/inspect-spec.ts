@@ -1,44 +1,28 @@
-import { z } from "zod";
 import {
   inspectRenderUiSpec,
   parseRenderUiSpec,
   type RenderUiValidation,
 } from "../../../shared/json-render/catalog";
-import { NOTIFICATION_SOUNDS } from "../../../shared/notifications";
+import {
+  SETTING_DEFINITIONS,
+  SETTING_KEYS,
+  type SettingKey,
+} from "../../../shared/json-render/setting-keys";
 import { looksLikePlaintextSecret } from "../lib/redact";
 
-const MODEL_KEY_PATTERN = /^\S{1,256}$/;
+export type { SettingKey };
 
-/**
- * `update_setting` 12 项白名单精确值 schema（冻结契约 updateSettingWhitelist）。
- * 永久禁入：approvalEnabled / approvalAutoReview / 权限模式 / 沙箱 / 账户鉴权 / 服务器地址 / 密钥 token password 类 key。
- */
-export const SETTING_VALUE_SCHEMAS = {
-  busySendMode: z.enum(["smart", "queue"]),
-  notificationFrequency: z.enum(["every-reply", "task-complete", "muted"]),
-  notificationSound: z.enum(NOTIFICATION_SOUNDS),
-  messageListEmphasis: z.enum(["thread", "agent"]),
-  continueUnfinishedWork: z.boolean(),
-  mainBotId: z.string().min(1).max(200).nullable(),
-  primaryAgentId: z.string().min(1).max(200),
-  agentModel: z
-    .string()
-    .regex(MODEL_KEY_PATTERN)
-    .refine((v) => !/\s/.test(v)),
-  visionScenarioModel: z
-    .string()
-    .regex(MODEL_KEY_PATTERN)
-    .refine((v) => !/\s/.test(v)),
-  composerEnabled: z.boolean(),
-  desktopNotificationsEnabled: z.boolean(),
-  notificationExcerptEnabled: z.boolean(),
-} as const;
+/** 单一事实源在 shared/json-render/setting-keys.ts，此处仅按原导出名投影，保持后端调用兼容。 */
+export const SETTING_VALUE_SCHEMAS = Object.fromEntries(
+  Object.entries(SETTING_DEFINITIONS).map(([key, def]) => [
+    key,
+    def.valueSchema,
+  ]),
+) as {
+  [K in SettingKey]: (typeof SETTING_DEFINITIONS)[K]["valueSchema"];
+};
 
-export type SettingKey = keyof typeof SETTING_VALUE_SCHEMAS;
-export const SETTING_WHITELIST = Object.keys(SETTING_VALUE_SCHEMAS) as [
-  SettingKey,
-  ...SettingKey[],
-];
+export const SETTING_WHITELIST = SETTING_KEYS;
 
 const DYNAMIC_KEYS = new Set(["$state", "$bindState", "$template"]);
 

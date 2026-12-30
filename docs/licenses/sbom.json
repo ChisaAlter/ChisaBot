@@ -3,11 +3,11 @@
   "specVersion": "1.5",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-23T19:02:33.267Z",
+    "timestamp": "2026-12-30T16:34:53.899Z",
     "component": {
       "type": "application",
       "name": "chisabot",
-      "version": "0.1.225"
+      "version": "0.1.226"
     }
   },
   "components": [
@@ -586,7 +586,7 @@
     {
       "type": "library",
       "name": "@json-render/core",
-      "version": "0.21.3",
+      "version": "0.24.0",
       "licenses": [
         {
           "license": {
@@ -608,7 +608,7 @@
     {
       "type": "library",
       "name": "@json-render/react",
-      "version": "0.21.3",
+      "version": "0.24.0",
       "licenses": [
         {
           "license": {

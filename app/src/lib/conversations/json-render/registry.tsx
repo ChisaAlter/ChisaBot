@@ -11,8 +11,10 @@ import {
 import {
   Component,
   type CSSProperties,
+  createContext,
   type ReactNode,
   useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -33,6 +35,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useImageLoadState, useResizeObserver, useTimeout } from "@/hooks";
+import { SecretFieldRegistryContext } from "@/lib/generative-ui/secret-field-registry";
 import { cn } from "@/lib/utils";
 import {
   jsonRenderCatalog,
@@ -565,6 +568,113 @@ function ListMark({
   );
 }
 
+function BoundInputField({
+  props,
+  bindings,
+}: {
+  props: {
+    label: string;
+    value?: string | number | null;
+    placeholder?: string | null;
+    type?:
+      | "text"
+      | "number"
+      | "email"
+      | "date"
+      | "time"
+      | "url"
+      | "password"
+      | null;
+    multiline?: boolean | null;
+    helper?: string | null;
+  };
+  bindings?: Record<string, string>;
+}) {
+  const id = useId();
+  const [value, setValue] = useBoundProp<string | number | null | undefined>(
+    props.value,
+    bindings?.value,
+  );
+  const shown = value === null || value === undefined ? "" : String(value);
+  return (
+    <div className="jr-field jr-el">
+      <label className="jr-label" htmlFor={id}>
+        {props.label}
+      </label>
+      {props.multiline ? (
+        <Textarea
+          className="jr-control"
+          id={id}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={props.placeholder ?? undefined}
+          value={shown}
+        />
+      ) : (
+        <Input
+          className="jr-control"
+          id={id}
+          onChange={(event) =>
+            setValue(
+              props.type === "number" && event.target.value !== ""
+                ? Number(event.target.value)
+                : event.target.value,
+            )
+          }
+          placeholder={props.placeholder ?? undefined}
+          type={props.type ?? "text"}
+          value={shown}
+        />
+      )}
+      {props.helper ? <div className="jr-helper">{props.helper}</div> : null}
+    </div>
+  );
+}
+
+function SecretPasswordField({
+  props,
+}: {
+  props: {
+    label: string;
+    fieldId?: string | null;
+    placeholder?: string | null;
+    helper?: string | null;
+  };
+}) {
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const registry = useContext(SecretFieldRegistryContext);
+  const fieldKey = props.fieldId || id;
+  useLayoutEffect(() => {
+    if (!registry) return;
+    return registry.register(fieldKey, {
+      get: () => inputRef.current?.value ?? "",
+      clear: () => {
+        if (inputRef.current) inputRef.current.value = "";
+      },
+    });
+  }, [registry, fieldKey]);
+  return (
+    <div className="jr-field jr-el">
+      <label className="jr-label" htmlFor={id}>
+        {props.label}
+      </label>
+      <Input
+        autoComplete="off"
+        className="jr-control"
+        data-1p-ignore
+        id={id}
+        placeholder={props.placeholder ?? undefined}
+        ref={inputRef}
+        spellCheck={false}
+        type="password"
+      />
+      {props.helper ? <div className="jr-helper">{props.helper}</div> : null}
+    </div>
+  );
+}
+
+const ButtonControlledPressContext = createContext(false);
+
 export const { registry: jsonRenderRegistry } = defineRegistry(
   jsonRenderCatalog,
   {
@@ -592,8 +702,16 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
                 </span>
               ) : null}
               <div className="min-w-0 flex-1">
-                {props.title ? <h3>{props.title}</h3> : null}
-                {props.description ? <p>{props.description}</p> : null}
+                {props.title ? (
+                  <h3 className="break-words [overflow-wrap:anywhere]">
+                    {props.title}
+                  </h3>
+                ) : null}
+                {props.description ? (
+                  <p className="break-words [overflow-wrap:anywhere]">
+                    {props.description}
+                  </p>
+                ) : null}
               </div>
             </header>
           ) : null}
@@ -839,11 +957,19 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
         const actions = useRichActions();
         const scope = useChoiceScope();
         const [copied, setCopied] = useState(false);
+        const [actionBusy, setActionBusy] = useState(false);
+        const busyRef = useRef(false);
         useTimeout(() => setCopied(false), copied ? 1500 : null);
         const href = safeHttp(props.href);
-        // 互斥选项（CB-090）：只在对话里、带 ask 的 choice 按钮上生效；右栏面板和普通按钮照旧。
+        const controlledPress = useContext(ButtonControlledPressContext);
+        // 互斥选项（CB-090）：只在对话里、带 ask 的 choice 按钮上生效；受控动作按钮绝不走 ask。
         const asChoice = Boolean(
-          scope && props.choice === true && props.ask && actions.ask && !href,
+          !controlledPress &&
+            scope &&
+            props.choice === true &&
+            props.ask &&
+            actions.ask &&
+            !href,
         );
         const choice =
           asChoice && scope
@@ -867,15 +993,38 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
                     : "open"
                 : undefined
             }
-            disabled={(props.disabled ?? false) || choice.locked}
+            disabled={
+              (props.disabled ?? false) ||
+              choice.locked ||
+              (controlledPress && actionBusy)
+            }
+            feedback={props.feedback ?? undefined}
             onClick={async () => {
+              if (controlledPress) {
+                if (busyRef.current) return;
+                busyRef.current = true;
+                setActionBusy(true);
+                try {
+                  await Promise.resolve(emit("press"));
+                } catch {
+                  // 动作链 onError 已原地展示中文错误；这里只防止未处理 rejection。
+                } finally {
+                  busyRef.current = false;
+                  setActionBusy(false);
+                }
+                return;
+              }
               if (asChoice && scope) {
                 if (!props.ask || !scope.pick(props.ask)) return;
               } else if (href) actions.openLink(href);
               else if (props.ask && actions.ask) actions.ask(props.ask);
               else if (props.copy && (await actions.copy(props.copy)))
                 setCopied(true);
-              emit("press");
+              try {
+                await Promise.resolve(emit("press"));
+              } catch {
+                // 运行时安全拒绝（如疑似密钥文本）已由卡片状态或中文提示承载。
+              }
             }}
             onKeyDown={(event) => {
               if (!asChoice) return;
@@ -901,6 +1050,9 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
               peers[nextIdx]?.focus();
             }}
             size="sm"
+            state={
+              controlledPress ? (actionBusy ? "pending" : "idle") : undefined
+            }
             title={href ?? undefined}
             type="button"
             variant={BUTTON_VARIANT[props.variant ?? "primary"]}
@@ -918,46 +1070,10 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
         );
       },
       Input: ({ props, bindings }) => {
-        const id = useId();
-        const [value, setValue] = useBoundProp<
-          string | number | null | undefined
-        >(props.value, bindings?.value);
-        const shown =
-          value === null || value === undefined ? "" : String(value);
-        return (
-          <div className="jr-field jr-el">
-            <label className="jr-label" htmlFor={id}>
-              {props.label}
-            </label>
-            {props.multiline ? (
-              <Textarea
-                className="jr-control"
-                id={id}
-                onChange={(event) => setValue(event.target.value)}
-                placeholder={props.placeholder ?? undefined}
-                value={shown}
-              />
-            ) : (
-              <Input
-                className="jr-control"
-                id={id}
-                onChange={(event) =>
-                  setValue(
-                    props.type === "number" && event.target.value !== ""
-                      ? Number(event.target.value)
-                      : event.target.value,
-                  )
-                }
-                placeholder={props.placeholder ?? undefined}
-                type={props.type ?? "text"}
-                value={shown}
-              />
-            )}
-            {props.helper ? (
-              <div className="jr-helper">{props.helper}</div>
-            ) : null}
-          </div>
-        );
+        if (props.secret === true || props.type === "password") {
+          return <SecretPasswordField props={props} />;
+        }
+        return <BoundInputField bindings={bindings} props={props} />;
       },
       Select: ({ props, bindings }) => {
         const id = useId();
@@ -1236,6 +1352,8 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
      */
     actions: {
       send_message: async () => undefined,
+      update_setting: async () => undefined,
+      save_secret: async () => undefined,
       open_link: async () => undefined,
       copy_text: async () => undefined,
       refresh_panel: async () => undefined,
@@ -1247,12 +1365,42 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
  * 原地给每个渲染器套上 NodeBoundary。原地改（而不是返回新对象），因为 json-render 用这个对象本身
  * 作为 WeakMap 的键记录目录元数据。
  */
-for (const [type, Render] of Object.entries(jsonRenderRegistry)) {
-  jsonRenderRegistry[type] = (props) => (
-    <NodeBoundary type={type}>
-      <Render {...props} />
-    </NodeBoundary>
+function isControlledPressOn(element: unknown): boolean {
+  if (!element || typeof element !== "object" || !("on" in element))
+    return false;
+  const on: unknown = element.on;
+  if (!on || typeof on !== "object" || !("press" in on)) return false;
+  const press: unknown = on.press;
+  const list = Array.isArray(press) ? press : press ? [press] : [];
+  return list.some(
+    (binding) =>
+      Boolean(binding) &&
+      typeof binding === "object" &&
+      "action" in binding &&
+      (binding.action === "update_setting" || binding.action === "save_secret"),
   );
+}
+
+for (const [type, Render] of Object.entries(jsonRenderRegistry)) {
+  jsonRenderRegistry[type] = (props) => {
+    if (type === "Button") {
+      const element = (props as { element?: unknown }).element;
+      return (
+        <ButtonControlledPressContext.Provider
+          value={isControlledPressOn(element)}
+        >
+          <NodeBoundary type={type}>
+            <Render {...props} />
+          </NodeBoundary>
+        </ButtonControlledPressContext.Provider>
+      );
+    }
+    return (
+      <NodeBoundary type={type}>
+        <Render {...props} />
+      </NodeBoundary>
+    );
+  };
 }
 
 jsonRenderRegistry.__mediaDeck = ({ element }) => {
