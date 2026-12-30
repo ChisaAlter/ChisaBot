@@ -6,8 +6,8 @@
  * the reader's problem, and putting it on screen tells them how the thing is built rather than what
  * their Bot just did.
  *
- * Anything that is not a prefixed MCP name is left exactly as it is: a component the app registered
- * already has a name somebody chose.
+ * Non-MCP built-in tools map to the unified human action label in the reader's current locale
+ * (`shared/tool-action-label.ts`); raw wire identifiers never reach the screen.
  */
 export type ToolName = {
   /** What was done, for the line itself. */
@@ -16,9 +16,15 @@ export type ToolName = {
   detail?: string;
 };
 
+import { getLocale } from "@/lib/i18n";
+import { getToolActionLabel } from "../../../../shared/tool-action-label";
+
 export function readToolName(name: string): ToolName {
   const parts = name.split("__");
-  if (parts.length < 3 || parts[0] !== "mcp") return { label: name };
+  if (parts.length < 3 || parts[0] !== "mcp")
+    return {
+      label: getToolActionLabel(name, { state: "done", locale: getLocale() }),
+    };
 
   const [, server, ...rest] = parts;
   const tool = rest.join("__");

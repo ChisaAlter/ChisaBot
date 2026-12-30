@@ -31,13 +31,16 @@ import {
   isComputerTool,
   requestActivityJump,
 } from "@/lib/computers/activity-jump";
-import {
-  isPreviewableFile,
-  openFilePreview,
-} from "@/lib/file-preview-store";
+import { isPreviewableFile, openFilePreview } from "@/lib/file-preview-store";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { setPanelSheetOpen } from "@/lib/panels/rail-open";
-import { describeWorkerStep } from "../../../../shared/work-step";
+import {
+  type ActivityItemGroup,
+  formatCommandGroupLabel,
+  getToolActionLabel,
+  groupActivityItems,
+  toolActionDetailText,
+} from "../../../../shared/tool-action-label";
 import { ActivityTargetContext } from "./activity-outlet";
 
 const states = {
@@ -73,6 +76,112 @@ function actionIcon(tool: string) {
         ? IconBrowser
         : IconCheck;
   }
+}
+
+function CommandGroupRow({
+  group,
+  statusOf,
+}: {
+  group: Extract<
+    ActivityItemGroup<ActivityTurn["calls"][number]>,
+    { type: "commands" }
+  >;
+  statusOf: (item: ActivityTurn["calls"][number]) => keyof typeof states;
+}) {
+  const itemStates = group.items.map((item) => statusOf(item));
+  const status: keyof typeof states = itemStates.includes("running")
+    ? "running"
+    : itemStates.includes("waiting")
+      ? "waiting"
+      : itemStates.every((s) => s === "done")
+        ? "done"
+        : itemStates.some((s) => s === "failed")
+          ? "failed"
+          : itemStates.some((s) => s === "stopped")
+            ? "stopped"
+            : "done";
+  const { label, icon: StatusIcon } = states[status];
+  const Icon = status === "done" ? actionIcon(group.toolName) : StatusIcon;
+  const first = group.items[0];
+  const firstArgs = first ? parseWorkArgs(first.arguments ?? "") : {};
+  const firstSummary = toolActionDetailText(group.toolName, firstArgs);
+  const groupLabel = formatCommandGroupLabel(group.count, status === "running");
+  const summaryText = firstSummary
+    ? `${groupLabel} · ${firstSummary}`
+    : groupLabel;
+  const lastCreatedAt = group.items.at(-1)?.createdAt;
+  const formattedTime = (() => {
+    if (!lastCreatedAt) return null;
+    const date = new Date(lastCreatedAt);
+    return Number.isNaN(date.getTime()) ? null : time.format(date);
+  })();
+  return (
+    <li className="rail-action" data-status={status}>
+      <details>
+        <summary>
+          <span className="rail-action-mark">
+            <Icon aria-hidden className="size-3.5" />
+          </span>
+          <span className="rail-action-copy">
+            <span
+              className="rail-action-label block truncate"
+              data-private=""
+              dir="auto"
+              title={summaryText}
+            >
+              {summaryText}
+            </span>
+            <span className="rail-action-meta">
+              {label}
+              {formattedTime && lastCreatedAt ? (
+                <time dateTime={lastCreatedAt}>{formattedTime}</time>
+              ) : null}
+            </span>
+          </span>
+          <IconChevronRight
+            aria-hidden
+            className="rail-action-chevron size-3.5"
+          />
+        </summary>
+        <div className="rail-action-detail">
+          {group.items.map((item, index) => {
+            const itemState = itemStates[index] ?? "done";
+            const command =
+              toolActionDetailText(
+                item.name,
+                parseWorkArgs(item.arguments ?? ""),
+              ) || getToolActionLabel(item.name, { state: "done" });
+            return (
+              <div className="flex w-full flex-col gap-1" key={item.id}>
+                <code
+                  className="block w-full whitespace-pre-wrap break-words"
+                  data-private=""
+                  dir="auto"
+                >
+                  {command}
+                </code>
+                <span className="w-full break-words">
+                  {states[itemState].label}
+                </span>
+                {isComputerTool(item.name) ? (
+                  <button
+                    onClick={() => requestActivityJump(item.id)}
+                    type="button"
+                  >
+                    {"查看操作记录"}
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+          <span className="w-full break-words">
+            {getToolActionLabel(group.toolName, { state: "done" })}（
+            {group.toolName}）
+          </span>
+        </div>
+      </details>
+    </li>
+  );
 }
 
 type ActivityProps = {
@@ -127,9 +236,15 @@ const ActionRow = memo(function ActionRow({
     name: workspaceFile.fileName,
     canonicalPath: workspaceFile.workspacePath,
   };
+  const labelState =
+    status === "running" || status === "failed" || status === "stopped"
+      ? status
+      : "done";
+  const actionLabel = getToolActionLabel(name, { state: labelState });
   const description = workspaceFile
     ? `${name === "computer_read_file" ? "读文件" : "写文件"} ${workspaceFile.fileName}`
-    : describeWorkerStep(tool, values)?.replace(/^正在/, "") || "更新计划";
+    : actionLabel;
+  const detailText = toolActionDetailText(name, values);
   const formattedTime = (() => {
     if (!createdAt) return null;
     const date = new Date(createdAt);
@@ -143,7 +258,12 @@ const ActionRow = memo(function ActionRow({
             <Icon aria-hidden className="size-3.5" />
           </span>
           <span className="rail-action-copy">
-            <span className="rail-action-label" data-private="" dir="auto">
+            <span
+              className="rail-action-label block truncate"
+              data-private=""
+              dir="auto"
+              title={description}
+            >
               {description}
             </span>
             <span className="rail-action-meta">
@@ -159,7 +279,18 @@ const ActionRow = memo(function ActionRow({
           />
         </summary>
         <div className="rail-action-detail">
-          <code>{name}</code>
+          <span className="w-full break-words">
+            {actionLabel}（{name}）
+          </span>
+          {detailText && detailText !== workspaceFile?.workspacePath ? (
+            <code
+              className="block w-full whitespace-pre-wrap break-words"
+              data-private=""
+              dir="auto"
+            >
+              {detailText}
+            </code>
+          ) : null}
           {workspaceFile ? (
             <span data-private="" dir="auto">
               {workspaceFile.workspacePath}
@@ -283,23 +414,35 @@ function TurnActions({
       </div>
       {calls.length ? (
         <ol className="rail-action-list" ref={list}>
-          {visibleCalls.map((call) => (
-            <ActionRow
-              args={call.arguments}
-              botId={activity.botId}
-              channelId={activity.channelId}
-              createdAt={call.createdAt}
-              drawer={drawer}
-              id={call.id}
-              key={call.id}
-              name={call.name}
-              status={
-                activity.waitingCalls.has(call.id)
-                  ? "waiting"
-                  : workCallState(call, turn.live)
-              }
-            />
-          ))}
+          {groupActivityItems(visibleCalls).map((group) =>
+            group.type === "single" ? (
+              <ActionRow
+                args={group.item.arguments}
+                botId={activity.botId}
+                channelId={activity.channelId}
+                createdAt={group.item.createdAt}
+                drawer={drawer}
+                id={group.item.id}
+                key={group.key}
+                name={group.item.name}
+                status={
+                  activity.waitingCalls.has(group.item.id)
+                    ? "waiting"
+                    : workCallState(group.item, turn.live)
+                }
+              />
+            ) : (
+              <CommandGroupRow
+                group={group}
+                key={group.key}
+                statusOf={(item) =>
+                  activity.waitingCalls.has(item.id)
+                    ? "waiting"
+                    : workCallState(item, turn.live)
+                }
+              />
+            ),
+          )}
         </ol>
       ) : (
         <p className="rail-activity-note">
