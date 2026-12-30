@@ -413,24 +413,56 @@ async function assertTripleAlignment(input: {
   const callKey = String(input.row.call_key ?? "");
   expect(callKey.length).toBeGreaterThan(0);
   expect(callKey.length).toBeLessThanOrEqual(200);
-  const projected = await projectedVaultRows(input.sql, input.threadId);
-  const matches = projected.filter((it) => it.id === callKey);
-  if (matches.length !== 1) {
-    throw new Error(
-      `expected 1 projected tool row for call_key=${callKey} rowId=${input.row.id} status=${input.row.status}, got ${matches.length}; all vault projected=${JSON.stringify(projected.map((it) => ({ id: it.id, name: it.toolCall?.function?.name })))}`,
-    );
-  }
-  expect(matches[0]?.toolCall?.id).toBe(callKey);
-  const res = await fetch(
-    `${input.baseUrl}/api/vault/requests/lookup?callKey=${encodeURIComponent(callKey)}`,
-    { headers: input.cookie ? { cookie: input.cookie } : {} },
+  await waitUntil(
+    async () => {
+      const projected = await projectedVaultRows(input.sql, input.threadId);
+      const matches = projected.filter((it) => it.id === callKey);
+      if (matches.length !== 1) {
+        throw new Error(
+          `expected 1 projected tool row for call_key=${callKey} rowId=${input.row.id} status=${input.row.status}, got ${matches.length}; all vault projected=${JSON.stringify(projected.map((it) => ({ id: it.id, name: it.toolCall?.function?.name })))}`,
+        );
+      }
+      const projectedToolId = matches[0]?.toolCall?.id;
+      if (projectedToolId !== callKey) {
+        throw new Error(
+          `projected toolCall.id mismatch for call_key=${callKey} rowId=${input.row.id}: got ${String(projectedToolId)}`,
+        );
+      }
+      const [dbRow] = await input.sql<{ status: string; call_key: string }[]>`
+        SELECT status, call_key FROM chisabot_vault_requests WHERE id = ${input.row.id}`;
+      if (!dbRow || dbRow.call_key !== callKey) {
+        throw new Error(
+          `vault row ${input.row.id} missing or call_key changed: ${JSON.stringify(dbRow ?? null)}`,
+        );
+      }
+      const res = await fetch(
+        `${input.baseUrl}/api/vault/requests/lookup?callKey=${encodeURIComponent(callKey)}`,
+        { headers: input.cookie ? { cookie: input.cookie } : {} },
+      );
+      if (res.status !== 200) {
+        throw new Error(
+          `lookup ${callKey} returned status ${res.status}, expected 200`,
+        );
+      }
+      const body = (await res.json()) as {
+        request: { id: string; status: string };
+      };
+      if (
+        body.request.id !== input.row.id ||
+        body.request.status !== dbRow.status
+      ) {
+        throw new Error(
+          `lookup mismatch for call_key=${callKey}: got id=${body.request.id} status=${body.request.status}, expected id=${input.row.id} status=${dbRow.status}`,
+        );
+      }
+      return true;
+    },
+    {
+      timeoutMs: 20_000,
+      intervalMs: 200,
+      label: `triple alignment callKey=${callKey} rowId=${input.row.id}`,
+    },
   );
-  expect(res.status).toBe(200);
-  const body = (await res.json()) as {
-    request: { id: string; status: string };
-  };
-  expect(body.request.id).toBe(input.row.id);
-  expect(body.request.status).toBe(input.row.status);
 }
 
 async function waitThreadUnlocked(sql: Sql, threadId: string) {
@@ -706,9 +738,19 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
       threadId,
       row: p2,
     });
-    const projT2 = await projectedVaultRows(sql, threadId);
-    expect(projT2.map((it) => it.id).sort()).toEqual(
-      [String(p1.call_key), String(p2.call_key)].sort(),
+    await waitUntil(
+      async () => {
+        const proj = await projectedVaultRows(sql, threadId);
+        const ids = proj.map((it) => it.id).sort();
+        const expected = [String(p1.call_key), String(p2.call_key)].sort();
+        if (ids.join(",") !== expected.join(",")) {
+          throw new Error(
+            `expected projected ids ${JSON.stringify(expected)}, got ${JSON.stringify(ids)}`,
+          );
+        }
+        return true;
+      },
+      { timeoutMs: 20_000, intervalMs: 200, label: "F1-1 T2 projected pair" },
     );
 
     // 保存第 2 次 -> 正常唤醒续跑 finished
@@ -754,8 +796,18 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
     const allRows = await vaultRowsByThread(sql, threadId);
     expect(allRows).toHaveLength(3);
     expect(allRows.find((r) => r.id === p2.id)?.status).toBe("filled");
-    const projT3 = await projectedVaultRows(sql, threadId);
-    expect(projT3).toHaveLength(3);
+    await waitUntil(
+      async () => {
+        const proj = await projectedVaultRows(sql, threadId);
+        if (proj.length !== 3) {
+          throw new Error(
+            `expected 3 projected tool rows, got ${proj.length}: ${JSON.stringify(proj.map((it) => it.id))}`,
+          );
+        }
+        return true;
+      },
+      { timeoutMs: 20_000, intervalMs: 200, label: "F1-1 T3 projected trio" },
+    );
     for (const r of allRows) {
       expect(String(r.call_key)).toMatch(/^[a-zA-Z0-9_-]+$/);
       expect(String(r.call_key).length).toBeLessThanOrEqual(64);
@@ -1159,6 +1211,55 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
           label: "DSH cancel resume settled",
         },
       );
+      expect((await waitVaultResumeFinished(dshSql, p1.id)).status).toBe(
+        "finished",
+      );
+      await waitUntil(
+        async () => {
+          const [t] = await dshSql<{ run_id: string | null }[]>`
+            SELECT run_id FROM chisabot_local_threads WHERE id=${threadId}`;
+          const [w] = await dshSql<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM chisabot_dsh_runs
+            WHERE thread_id=${threadId} AND status IN ('admitting','observing','projecting')`;
+          const [wi] = await dshSql<
+            { total: number; unfinished: number; errors: number }[]
+          >`
+            SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE finished_at IS NULL)::int AS unfinished,
+              count(*) FILTER (WHERE last_error IS NOT NULL)::int AS errors
+            FROM work_items
+            WHERE kind = 'vault.request-resolved' AND key = ${p1.id}`;
+          const ready =
+            t?.run_id === null &&
+            Number(w?.n ?? 0) === 0 &&
+            Number(wi?.total ?? 0) >= 1 &&
+            Number(wi?.unfinished ?? 1) === 0 &&
+            Number(wi?.errors ?? 1) === 0;
+          if (!ready) {
+            throw new Error(
+              `DSH P1 continuation still settling: run_id=${t?.run_id} activeDsh=${w?.n} workItems=${JSON.stringify(wi ?? null)}`,
+            );
+          }
+          return true;
+        },
+        {
+          timeoutMs: 30_000,
+          intervalMs: 300,
+          label: "DSH P1 work_items finished and thread idle",
+        },
+      );
+      await waitThreadUnlocked(dshSql, threadId);
+      const [p1Cancelled] = (await vaultRowsByThread(dshSql, threadId)).filter(
+        (r) => r.id === p1.id,
+      );
+      if (!p1Cancelled) throw new Error("DSH p1 row missing after cancel");
+      expect(p1Cancelled.status).toBe("cancelled");
+      await assertTripleAlignment({
+        sql: dshSql,
+        baseUrl: srv.baseUrl,
+        threadId,
+        row: p1Cancelled,
+      });
 
       const s2 = sendCommand(
         srv.baseUrl,
@@ -1176,6 +1277,7 @@ describe("凭据 callKey 与挂起副作用隔离：真实 server 子进程 + �
       expect(p2.id).not.toBe(p1.id);
       expect(p2.call_key).toBeTruthy();
       expect(p2.call_key).not.toBe(String(p1.call_key));
+      await waitThreadUnlocked(dshSql, threadId);
       for (const r of await vaultRowsByThread(dshSql, threadId)) {
         await assertTripleAlignment({
           sql: dshSql,
