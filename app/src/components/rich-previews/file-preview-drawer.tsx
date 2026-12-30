@@ -16,27 +16,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { CopyButton } from "@/components/ui/copy-button";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import {
   type FileCopyTargets,
-  parseWorkspaceDownloadUrl,
   resolveFileCopyTargets,
-  workspaceLinks,
 } from "@/lib/chat/workspace-links";
-import { tryClient } from "@/lib/client";
-import {
-  HIGHLIGHT_MAX_CHARS,
-  type HighlightKind,
-  type HighlightToken,
-  type HighlightTokenKind,
-  highlightKindOfFile,
-  tokenizePreviewText,
-} from "@/lib/computers/text-highlight";
-import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import {
   FILE_PREVIEW_TEXT_MAX_BYTES,
   type FilePreviewStore,
@@ -45,18 +32,15 @@ import {
 } from "@/lib/file-preview-store";
 import { markKeyboardFocus } from "@/lib/focus-modality";
 import { useT } from "@/lib/i18n";
-import { markdownComponents } from "@/lib/markdown";
 import { formatBytes } from "@/lib/rich-previews/extract";
 import { remoteFileSizeQueryOptions } from "@/lib/rich-previews/files";
+import { fetchBoundedPreviewText } from "@/lib/rich-previews/preview-text";
 import { cn } from "@/lib/utils";
+import { CodePreviewBody } from "./code-preview-body";
 import { Lightbox } from "./lightbox";
 import { previewClient } from "./link-preview-query";
 import { PdfPreviewFrame } from "./pdf-preview";
-import {
-  FilePathContextMenu,
-  fileIcon,
-  withWorkspaceLinkChips,
-} from "./rich-previews";
+import { FilePathContextMenu, fileIcon } from "./rich-previews";
 
 const LazyDocxPreviewBody = lazyPart(() =>
   import("./docx-preview").then((m) => m.DocxPreviewBody),
@@ -77,203 +61,6 @@ const MODE_TAB_ITEMS: readonly GlassTabItem<PreviewDisplayMode>[] = [
   },
 ];
 
-export type BoundedPreviewTextResult = {
-  text: string;
-  truncated: boolean;
-  totalBytes: number | null;
-};
-
-/**
- * 若字节切片停在多字节 UTF-8 字符中间，退回至最后一个完整码点边界，避免截断末尾出现乱码字符。
- */
-function trimIncompleteUtf8Tail(bytes: Uint8Array): Uint8Array {
-  const len = bytes.byteLength;
-  if (len === 0) return bytes;
-  let back = 0;
-  while (back < 4 && back < len) {
-    const byte = bytes[len - 1 - back] ?? 0;
-    if ((byte & 0x80) === 0) {
-      return bytes;
-    }
-    if ((byte & 0xc0) === 0xc0) {
-      const expectedLen =
-        (byte & 0xf8) === 0xf0
-          ? 4
-          : (byte & 0xf0) === 0xe0
-            ? 3
-            : (byte & 0xe0) === 0xc0
-              ? 2
-              : 1;
-      const actualLen = back + 1;
-      return actualLen < expectedLen
-        ? bytes.subarray(0, len - actualLen)
-        : bytes;
-    }
-    back += 1;
-  }
-  return bytes;
-}
-
-/**
- * 流式读取最多 `maxBytes`（默认 384 KiB）的文本内容：
- * 超出上限时立即中止后续响应流并返回 `truncated: true`，既可预览前段文本又不会撑爆主线程。
- */
-export async function fetchBoundedPreviewText(
-  url: string,
-  maxBytes = FILE_PREVIEW_TEXT_MAX_BYTES,
-  signal?: AbortSignal,
-): Promise<BoundedPreviewTextResult> {
-  const response = await tryClient(url, { signal, timeoutMs: 0 });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error(String(response.status));
-  }
-
-  const rawContentLength = response.headers.get("content-length");
-  const parsedLen =
-    rawContentLength !== null && rawContentLength.trim() !== ""
-      ? Number(rawContentLength)
-      : Number.NaN;
-  const declaredBytes =
-    Number.isFinite(parsedLen) && parsedLen >= 0 ? parsedLen : null;
-
-  const body = response.body;
-  if (!body || typeof body.getReader !== "function") {
-    const fullBytes = new Uint8Array(await response.arrayBuffer());
-    const truncated =
-      fullBytes.byteLength > maxBytes ||
-      (declaredBytes !== null && declaredBytes > maxBytes);
-    const slice =
-      fullBytes.byteLength > maxBytes
-        ? trimIncompleteUtf8Tail(fullBytes.subarray(0, maxBytes))
-        : fullBytes;
-    const text = new TextDecoder("utf-8").decode(slice);
-    return {
-      text,
-      truncated,
-      totalBytes: declaredBytes ?? fullBytes.byteLength,
-    };
-  }
-
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalRead = 0;
-  let exceededStream = false;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      const remaining = maxBytes - totalRead;
-      if (value.byteLength > remaining) {
-        if (remaining > 0) {
-          chunks.push(value.subarray(0, remaining));
-          totalRead += remaining;
-        }
-        exceededStream = true;
-        await reader.cancel().catch(() => {});
-        break;
-      }
-      chunks.push(value);
-      totalRead += value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const merged = new Uint8Array(totalRead);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  const truncated =
-    exceededStream || (declaredBytes !== null && declaredBytes > maxBytes);
-  const cleanBytes = truncated ? trimIncompleteUtf8Tail(merged) : merged;
-  return {
-    text: new TextDecoder("utf-8").decode(cleanBytes),
-    truncated,
-    totalBytes: declaredBytes ?? (exceededStream ? null : totalRead),
-  };
-}
-
-type CodeLineSegment = {
-  kind: HighlightTokenKind;
-  text: string;
-  key: string;
-};
-
-type HighlightedCodeLine = {
-  lineNumber: number;
-  segments: CodeLineSegment[];
-};
-
-function tokenizeUpToPreviewLimit(
-  text: string,
-  kind: HighlightKind,
-): readonly HighlightToken[] {
-  if (!text || kind === "plain") {
-    return [{ kind: "plain", text, offset: 0 }];
-  }
-  if (text.length <= HIGHLIGHT_MAX_CHARS) {
-    return tokenizePreviewText(text, kind);
-  }
-  if (text.length > FILE_PREVIEW_TEXT_MAX_BYTES) {
-    return [{ kind: "plain", text, offset: 0 }];
-  }
-  const splitNewline = text.lastIndexOf("\n", HIGHLIGHT_MAX_CHARS);
-  const boundary = splitNewline > 0 ? splitNewline + 1 : HIGHLIGHT_MAX_CHARS;
-  const firstPart = text.slice(0, boundary);
-  const secondPart = text.slice(boundary);
-  const firstTokens = tokenizePreviewText(firstPart, kind);
-  const secondTokens = tokenizePreviewText(secondPart, kind).map((tok) => ({
-    ...tok,
-    offset: tok.offset + boundary,
-  }));
-  return [...firstTokens, ...secondTokens];
-}
-
-export function buildHighlightedLines(
-  rawText: string,
-  kind: HighlightKind,
-): HighlightedCodeLine[] {
-  const normalized = rawText.replace(/\r\n?/g, "\n");
-  const trimmedEof =
-    normalized.length > 0 && normalized.endsWith("\n")
-      ? normalized.slice(0, -1)
-      : normalized;
-
-  if (trimmedEof.length === 0) {
-    return [{ lineNumber: 1, segments: [] }];
-  }
-
-  const tokens = tokenizeUpToPreviewLimit(trimmedEof, kind);
-  const lines: HighlightedCodeLine[] = [{ lineNumber: 1, segments: [] }];
-
-  for (const token of tokens) {
-    const parts = token.text.split("\n");
-    let partOffset = token.offset;
-    for (let i = 0; i < parts.length; i += 1) {
-      const part = parts[i] ?? "";
-      if (i > 0) {
-        lines.push({ lineNumber: lines.length + 1, segments: [] });
-      }
-      const currentLine = lines[lines.length - 1];
-      if (currentLine && part.length > 0) {
-        currentLine.segments.push({
-          kind: token.kind,
-          text: part,
-          key: `${partOffset}:${token.kind}`,
-        });
-      }
-      partOffset += part.length + 1;
-    }
-  }
-
-  return lines;
-}
-
 function buildSafeHtmlPreviewDoc(rawHtml: string): string {
   const csp =
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">';
@@ -281,61 +68,6 @@ function buildSafeHtmlPreviewDoc(rawHtml: string): string {
     return rawHtml.replace(/<head([\s>])/i, `<head$1${csp}`);
   }
   return `<!doctype html><html><head><meta charset="utf-8">${csp}<style>body{margin:16px;font:14px/1.6 system-ui,sans-serif;color:#111827;background:#ffffff;overflow-wrap:anywhere}</style></head><body>${rawHtml}</body></html>`;
-}
-
-function CodeWithLineNumbers({
-  code,
-  highlightKind,
-}: {
-  code: string;
-  highlightKind: HighlightKind;
-}) {
-  const lines = useMemo(
-    () => buildHighlightedLines(code, highlightKind),
-    [code, highlightKind],
-  );
-
-  return (
-    <div
-      className="min-h-full overflow-x-auto py-2.5 font-mono text-[12.5px] leading-[1.65]"
-      data-highlight-kind={highlightKind}
-      data-testid="file-preview-code-view"
-    >
-      <table className="w-full border-collapse">
-        <tbody>
-          {lines.map((line) => (
-            <tr className="hover:bg-muted/30" key={line.lineNumber}>
-              <td
-                aria-hidden="true"
-                className="w-11 shrink-0 pr-3 pl-3 text-right align-top text-muted-foreground/70 tabular-nums select-none"
-                data-line-number={line.lineNumber}
-              >
-                {line.lineNumber}
-              </td>
-              <td className="pr-4 whitespace-pre text-foreground">
-                {line.segments.length > 0 ? (
-                  line.segments.map((seg) =>
-                    seg.kind === "plain" ? (
-                      seg.text
-                    ) : (
-                      <span
-                        className={`cf-tok cf-tok-${seg.kind}`}
-                        key={seg.key}
-                      >
-                        {seg.text}
-                      </span>
-                    ),
-                  )
-                ) : (
-                  <br />
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 function ImagePreviewBody({ tab }: { tab: FilePreviewTab }) {
@@ -402,7 +134,6 @@ export function FilePreviewDrawer({
 }) {
   const t = useT();
   const baseId = useId();
-  const declaredBotId = useDeclaredBotId();
   const { state, selectTab, closeTab, closeAll } = useFilePreviewState(
     scopeKey,
     store,
@@ -482,12 +213,7 @@ export function FilePreviewDrawer({
     [activeTab?.id, closeTab, tabs],
   );
 
-  const isTextLike =
-    activeTab !== null &&
-    (activeTab.kind === "code" ||
-      activeTab.kind === "text" ||
-      activeTab.kind === "markdown" ||
-      activeTab.kind === "html");
+  const isHtmlTab = activeTab !== null && activeTab.kind === "html";
 
   const sizeQuery = useQuery(
     {
@@ -511,7 +237,7 @@ export function FilePreviewDrawer({
       ],
       staleTime: 5 * 60_000,
       retry: false,
-      enabled: isTextLike && Boolean(activeTab?.url),
+      enabled: isHtmlTab && Boolean(activeTab?.url),
       queryFn: ({ signal }) =>
         fetchBoundedPreviewText(
           activeTab ? activeTab.url : "",
@@ -520,11 +246,6 @@ export function FilePreviewDrawer({
         ),
     },
     previewClient,
-  );
-
-  const drawerMarkdownComponents = useMemo(
-    () => withWorkspaceLinkChips(markdownComponents),
-    [],
   );
 
   if (!activeTab) return null;
@@ -542,32 +263,12 @@ export function FilePreviewDrawer({
     .filter(Boolean)
     .join(" · ");
 
-  const supportsPreviewToggle =
-    activeTab.kind === "markdown" || activeTab.kind === "html";
-
-  const resolvedHighlightKind: HighlightKind =
-    activeTab.kind === "markdown"
-      ? "markdown"
-      : activeTab.kind === "code" ||
-          activeTab.kind === "html" ||
-          highlightKindOfFile(activeTab.name) === "code"
-        ? "code"
-        : "plain";
+  const supportsPreviewToggle = activeTab.kind === "html";
 
   const isTruncated =
     Boolean(textQuery.data?.truncated) ||
     (typeof resolvedBytes === "number" &&
       resolvedBytes > FILE_PREVIEW_TEXT_MAX_BYTES);
-
-  const activeWs = parseWorkspaceDownloadUrl(activeTab.url);
-  const effectiveBotId = declaredBotId ?? activeWs?.botId;
-  const origin =
-    typeof window !== "undefined" ? (window.location?.origin ?? "") : "";
-  const markdownSource = textQuery.data?.text ?? "";
-  const preparedMarkdown =
-    !declaredBotId && effectiveBotId
-      ? workspaceLinks(markdownSource, effectiveBotId, origin)
-      : markdownSource;
 
   const activeIndex = Math.max(
     0,
@@ -755,7 +456,7 @@ export function FilePreviewDrawer({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {isTextLike && typeof textQuery.data?.text === "string" ? (
+          {isHtmlTab && typeof textQuery.data?.text === "string" ? (
             <CopyButton
               className="h-7 px-2 text-xs"
               size="sm"
@@ -799,7 +500,12 @@ export function FilePreviewDrawer({
       {/* 主体预览面板 */}
       <div
         aria-labelledby={activeTabDomId}
-        className="min-h-0 flex-1 overflow-auto"
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          activeTab.kind === "html" && activeMode === "source"
+            ? "overflow-hidden"
+            : "overflow-y-auto",
+        )}
         id={panelId}
         ref={scrollBodyRef}
         role="tabpanel"
@@ -819,7 +525,7 @@ export function FilePreviewDrawer({
           />
         ) : activeTab.kind === "image" ? (
           <ImagePreviewBody key={activeTab.url} tab={activeTab} />
-        ) : textQuery.isPending ? (
+        ) : activeTab.kind === "html" && textQuery.isPending ? (
           <div
             aria-busy="true"
             className="p-6 text-sm text-muted-foreground"
@@ -827,7 +533,7 @@ export function FilePreviewDrawer({
           >
             {"正在加载文件内容…"}
           </div>
-        ) : textQuery.isError ? (
+        ) : activeTab.kind === "html" && textQuery.isError ? (
           <div
             className="flex flex-col items-start gap-2 p-6 text-sm text-muted-foreground"
             role="alert"
@@ -842,8 +548,8 @@ export function FilePreviewDrawer({
               <span>{"下载文件"}</span>
             </a>
           </div>
-        ) : (
-          <div className="flex min-h-full flex-col">
+        ) : activeTab.kind === "html" ? (
+          <div className="flex min-h-0 flex-1 flex-col">
             {isTruncated ? (
               <div
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--stage-border)] px-4 py-2 text-xs text-muted-foreground"
@@ -871,19 +577,7 @@ export function FilePreviewDrawer({
               </div>
             ) : null}
 
-            {activeTab.kind === "markdown" && activeMode === "preview" ? (
-              <div
-                className="chat-doc-inner px-4 py-3 [overflow-wrap:anywhere]"
-                data-testid="file-preview-md-rendered"
-              >
-                <SmoothStreamdown
-                  components={drawerMarkdownComponents as never}
-                  streaming={false}
-                >
-                  {preparedMarkdown}
-                </SmoothStreamdown>
-              </div>
-            ) : activeTab.kind === "html" && activeMode === "preview" ? (
+            {activeMode === "preview" ? (
               <iframe
                 className="min-h-[380px] w-full flex-1 border-0 bg-white"
                 data-testid="file-preview-html-frame"
@@ -893,13 +587,13 @@ export function FilePreviewDrawer({
                 title={activeTab.name}
               />
             ) : (
-              <CodeWithLineNumbers
+              <CodePreviewBody
                 code={textQuery.data?.text ?? ""}
-                highlightKind={resolvedHighlightKind}
+                highlightKind="code"
               />
             )}
           </div>
-        )}
+        ) : null}
       </div>
 
       {tabMenuState.targets ? (

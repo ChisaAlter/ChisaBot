@@ -18,6 +18,7 @@ import { useState } from "react";
 import { ChannelPage } from "@/components/channels/channel-page";
 import { DetailPanel } from "@/components/layout/detail-panel";
 import { FilePreviewDrawer } from "@/components/rich-previews/file-preview-drawer";
+import { FileReaderDialogHost } from "@/components/rich-previews/file-reader-host";
 import { previewClient } from "@/components/rich-previews/link-preview-query";
 import {
   FileCard,
@@ -37,9 +38,9 @@ import {
   workspaceDownloadUrl,
 } from "@/lib/chat/workspace-links";
 import {
-  FILE_PREVIEW_TEXT_MAX_BYTES,
   FilePreviewHost,
   filePreviewStore,
+  openFilePreview,
   resetFilePreviewStoreForTest,
   useFilePreviewState,
 } from "@/lib/file-preview-store";
@@ -101,83 +102,57 @@ function SidePreviewStageFixture({
       >
         <div data-testid="chat-main-column">
           <FileCard
-            mimeType="text/typescript"
-            name="index.ts"
+            mimeType="text/html"
+            name="alpha.html"
             probeSize={false}
             size={64}
-            url="/api/computers/bot-alpha/files/download?path=src%2Findex.ts"
+            url="/api/chat-files/alpha-html"
           />
           <FileCard
-            mimeType="text/markdown"
-            name="README.md"
+            mimeType="text/html"
+            name="beta.html"
             probeSize={false}
             size={128}
-            url="/api/computers/bot-alpha/files/download?path=docs%2FREADME.md"
+            url="/api/chat-files/beta-html"
           />
           <FileCard
-            mimeType="text/typescript"
-            name="index.ts"
+            mimeType="text/html"
+            name="alpha.html"
             probeSize={false}
             size={64}
-            url="http://localhost/api/computers/bot-alpha/files/download?path=%2Fworkspace%2Fsrc%2Findex.ts"
+            url="/api/chat-files/alpha-html?download=1"
           />
           <WorkspaceFileChip
-            href={workspaceDownloadUrl("bot-alpha", "src/helper.py")}
+            href={workspaceDownloadUrl("bot-alpha", "docs/gamma.html")}
           >
-            {"src/helper.py"}
+            {"docs/gamma.html"}
           </WorkspaceFileChip>
         </div>
       </DetailPanel>
+      <FileReaderDialogHost />
       <Toaster />
     </FilePreviewHost>
   );
 }
 
-describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => {
-  test("1. opens multiple files into side DetailPanel multi-tab stack, deduplicates same canonical path/URL, and supports keyboard & button tab switching/closing", async () => {
-    globalThis.fetch = (async (input: string | URL | Request) => {
-      const url =
-        typeof input === "string"
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      if (url.includes("index.ts")) {
-        return new Response("export const count = 1;\n", {
-          status: 200,
-          headers: { "content-type": "text/plain; charset=utf-8" },
-        });
-      }
-      if (url.includes("README.md")) {
-        return new Response("# 项目说明\n\n正文段落\n", {
-          status: 200,
-          headers: { "content-type": "text/markdown; charset=utf-8" },
-        });
-      }
-      if (url.includes("helper.py")) {
-        return new Response("def compute():\n    return 42\n", {
-          status: 200,
-          headers: { "content-type": "text/plain; charset=utf-8" },
-        });
-      }
-      return new Response("not found", { status: 404 });
-    }) as unknown as typeof fetch;
+describe("Wave 2 unified file preview entry & side rich-format drawer", () => {
+  test("1. rich formats open into side DetailPanel multi-tab stack with canonical dedup and keyboard/button tab switching; text/code/md never enter drawer", async () => {
+    globalThis.fetch = (async () =>
+      new Response("<h1>html</h1>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })) as unknown as typeof fetch;
 
     const view = render(<SidePreviewStageFixture />);
-
-    // Initially no drawer is mounted
     expect(view.queryByTestId("file-preview-drawer")).toBeNull();
 
-    // Click first file (index.ts)
     const previewBtns = view.getAllByTestId("file-preview");
     fireEvent.click(previewBtns[0]);
-
     await waitFor(() => {
       expect(view.getByTestId("file-preview-drawer")).toBeTruthy();
     });
     expect(filePreviewStore.get("channel-preview-1").tabs.length).toBe(1);
 
-    // Click second file (README.md) -> adds second tab and activates it
     fireEvent.click(previewBtns[1]);
     await waitFor(() => {
       const tabs = view.getAllByTestId("file-preview-tab");
@@ -185,8 +160,6 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
     });
 
-    // Click third FileCard pointing to the same canonical workspace file (/workspace/src/index.ts via full origin URL)
-    // Must deduplicate without adding a 3rd tab, and switch active focus back to index.ts!
     fireEvent.click(previewBtns[2]);
     await waitFor(() => {
       const tabs = view.getAllByTestId("file-preview-tab");
@@ -195,7 +168,6 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(tabs[1]?.getAttribute("aria-selected")).toBe("false");
     });
 
-    // Click inline WorkspaceFileChip (src/helper.py) -> opens 3rd tab
     fireEvent.click(view.getByTestId("workspace-file-chip"));
     await waitFor(() => {
       const tabs = view.getAllByTestId("file-preview-tab");
@@ -203,9 +175,7 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(tabs[2]?.getAttribute("aria-selected")).toBe("true");
     });
 
-    // Keyboard ArrowLeft / ArrowRight / Delete navigation on tablist
-    const tabsBeforeKey = view.getAllByTestId("file-preview-tab");
-    const thirdTab = tabsBeforeKey[2] as HTMLButtonElement;
+    const thirdTab = view.getAllByTestId("file-preview-tab")[2] as HTMLButtonElement;
     act(() => {
       thirdTab.focus();
       fireEvent.keyDown(thirdTab, { key: "ArrowLeft" });
@@ -216,9 +186,7 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(document.activeElement).toBe(updated[1]);
     });
 
-    const secondTab = view.getAllByTestId(
-      "file-preview-tab",
-    )[1] as HTMLButtonElement;
+    const secondTab = view.getAllByTestId("file-preview-tab")[1] as HTMLButtonElement;
     act(() => {
       fireEvent.keyDown(secondTab, { key: "ArrowRight" });
     });
@@ -227,10 +195,7 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(updated[2]?.getAttribute("aria-selected")).toBe("true");
     });
 
-    // Press Delete on 3rd tab -> closes helper.py tab, leaving 2 tabs with README.md active
-    const activeThird = view.getAllByTestId(
-      "file-preview-tab",
-    )[2] as HTMLButtonElement;
+    const activeThird = view.getAllByTestId("file-preview-tab")[2] as HTMLButtonElement;
     act(() => {
       fireEvent.keyDown(activeThird, { key: "Delete" });
     });
@@ -240,21 +205,18 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(updated[1]?.getAttribute("aria-selected")).toBe("true");
     });
 
-    // Close single tab via close button
-    const closeFirstBtn = view.getByRole("button", { name: "关闭 index.ts" });
-    fireEvent.click(closeFirstBtn);
+    fireEvent.click(view.getByRole("button", { name: "关闭 alpha.html" }));
     await waitFor(() => {
       const updated = view.getAllByTestId("file-preview-tab");
       expect(updated.length).toBe(1);
-      expect(updated[0]?.textContent).toContain("README.md");
+      expect(updated[0]?.textContent).toContain("beta.html");
     });
 
-    // Close the last remaining tab -> closes drawer completely
-    fireEvent.click(view.getByRole("button", { name: "关闭 README.md" }));
+    fireEvent.click(view.getByRole("button", { name: "关闭 beta.html" }));
     expect(filePreviewStore.get("channel-preview-1").tabs.length).toBe(0);
   });
 
-  test("2. renders code with clear line numbers & syntax coloring, toggles Markdown between rendered preview and source via GlassTabs, and truncates >384 KiB text safely", async () => {
+  test("2. code, markdown, and plain text cards route to the unified reader dialog (line-numbered code with wrap toggle, md preview/source, 384 KiB truncation, followup quote)", async () => {
     const sampleCode = [
       "import { createStore } from './store';",
       "export function sum(a: number, b: number) {",
@@ -262,14 +224,8 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       "  return a + b + 10;",
       "}",
     ].join("\n");
-
-    const sampleMarkdown = [
-      "# 架构设计总览",
-      "",
-      "使用 `DetailPanel` 承载多标签预览。",
-    ].join("\n");
-
-    const hugeContent = `const head = "start";\n${"x".repeat(FILE_PREVIEW_TEXT_MAX_BYTES + 4096)}`;
+    const sampleMarkdown = "# 架构设计总览\n\n使用统一阅读器正文排版。\n";
+    const hugeContent = `plain head\n${"x".repeat(384 * 1024 + 4096)}`;
 
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url =
@@ -335,69 +291,68 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
             />
             <FilePreviewDrawer scopeKey="scope-code-md" />
           </div>
+          <FileReaderDialogHost />
         </FilePreviewHost>,
       );
 
       const previewButtons = view.getAllByTestId("file-preview");
 
-      // A. Open TypeScript code file -> verify line numbers 1..5 and syntax highlight tokens
       fireEvent.click(previewButtons[0]);
       await waitFor(() => {
         expect(view.getByTestId("file-preview-code-view")).toBeTruthy();
       });
+      expect(view.getByTestId("text-reader-dialog").getAttribute("data-reader-body-mode")).toBe("code");
+      expect(view.queryByTestId("file-preview-drawer")).toBeNull();
       const codeView = view.getByTestId("file-preview-code-view");
       expect(codeView.getAttribute("data-highlight-kind")).toBe("code");
       const lineCells = codeView.querySelectorAll("[data-line-number]");
       expect(lineCells.length).toBe(5);
-      expect(lineCells[0]?.getAttribute("data-line-number")).toBe("1");
-      expect(lineCells[4]?.getAttribute("data-line-number")).toBe("5");
-      expect(codeView.querySelector(".cf-tok-keyword")?.textContent).toBe(
-        "import",
-      );
-      expect(codeView.querySelector(".cf-tok-comment")?.textContent).toContain(
-        "// 计算总和",
-      );
+      expect(codeView.querySelector(".cf-tok-keyword")?.textContent).toBe("import");
 
-      // Verify "在对话中追问" dispatches composer quote event
-      fireEvent.click(view.getByTestId("drawer-followup-btn"));
+      const wrapToggle = view.getByTestId("code-wrap-toggle");
+      expect(wrapToggle.getAttribute("aria-pressed")).toBe("false");
+      expect(codeView.getAttribute("data-wrap")).toBeNull();
+      fireEvent.click(wrapToggle);
+      expect(wrapToggle.getAttribute("aria-pressed")).toBe("true");
+      expect(codeView.getAttribute("data-wrap")).toBe("");
+
+      fireEvent.click(view.getByTestId("text-reader-followup-btn"));
       expect(quotes.length).toBe(1);
       expect(quotes[0]?.source).toBe("文件 · math.ts");
+      await waitFor(() => {
+        expect(view.queryByTestId("text-reader-dialog")).toBeNull();
+      });
 
-      // B. Open Markdown file -> rendered preview by default, GlassTabs switches to line-numbered source and back
       fireEvent.click(previewButtons[1]);
       await waitFor(() => {
         expect(view.getByTestId("file-preview-md-rendered")).toBeTruthy();
       });
-      expect(view.getByTestId("file-preview-mode-tabs")).toBeTruthy();
       expect(
-        view.getByTestId("file-preview-md-rendered").querySelector("h1")
-          ?.textContent,
+        view.getByTestId("file-preview-md-rendered").querySelector("h1")?.textContent,
       ).toContain("架构设计总览");
+      expect(view.getByTestId("text-reader-dialog").querySelectorAll("[data-line-number]").length).toBe(0);
 
-      // Switch GlassTabs to "源码"
       fireEvent.click(view.getByTestId("file-preview-mode-source"));
       await waitFor(() => {
         expect(view.queryByTestId("file-preview-md-rendered")).toBeNull();
-        expect(view.getByTestId("file-preview-code-view")).toBeTruthy();
       });
-      const mdSourceView = view.getByTestId("file-preview-code-view");
-      expect(mdSourceView.getAttribute("data-highlight-kind")).toBe("markdown");
-      expect(
-        mdSourceView.querySelectorAll("[data-line-number]").length,
-      ).toBe(3);
-      expect(mdSourceView.textContent).toContain("# 架构设计总览");
+      expect(view.getByTestId("text-reader-md-source").textContent).toContain("# 架构设计总览");
+      expect(view.getByTestId("text-reader-dialog").querySelectorAll("[data-line-number]").length).toBe(0);
 
-      // Switch GlassTabs back to "渲染预览"
       fireEvent.click(view.getByTestId("file-preview-mode-preview"));
       await waitFor(() => {
         expect(view.getByTestId("file-preview-md-rendered")).toBeTruthy();
       });
+      fireEvent.click(view.getByTestId("text-reader-close"));
+      await waitFor(() => {
+        expect(view.queryByTestId("text-reader-dialog")).toBeNull();
+      });
 
-      // C. Open >384 KiB file -> displays truncation notice and full-file download link
       fireEvent.click(previewButtons[2]);
       await waitFor(() => {
         expect(view.getByTestId("file-preview-truncated-banner")).toBeTruthy();
       });
+      expect(view.getByTestId("text-reader-body").textContent?.length).toBeLessThanOrEqual(384 * 1024);
       const banner = view.getByTestId("file-preview-truncated-banner");
       expect(banner.textContent).toContain("384 KB");
       const fullDownloadLink = banner.querySelector("a[download]");
@@ -405,42 +360,43 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       expect(fullDownloadLink?.getAttribute("href")).toBe(
         "/api/chat-files/huge-oversized-log?download=1",
       );
+      expect(filePreviewStore.get("scope-code-md").tabs.length).toBe(0);
     } finally {
       window.removeEventListener(CHISABOT_QUOTE_EVENT, onQuote);
     }
   });
 
-  test("3. falls back smoothly to modal Dialog preview when no side preview host is mounted (e.g. bot profile page) or inside an independent modal", async () => {
+  test("3. opens unified text reader without a side host or under a hidden host, and keeps PDF modal fallback when no side host is mounted", async () => {
     globalThis.fetch = (async () =>
-      new Response(" fallback modal content ", {
+      new Response(" fallback reader content ", {
         status: 200,
         headers: { "content-type": "text/plain; charset=utf-8" },
       })) as unknown as typeof fetch;
 
-    // Case A: No FilePreviewHost mounted at all
     const standalone = render(
-      <FileCard
-        name="notes.txt"
-        probeSize={false}
-        size={24}
-        url="/api/chat-files/standalone-notes"
-      />,
+      <div>
+        <FileCard
+          name="notes.txt"
+          probeSize={false}
+          size={24}
+          url="/api/chat-files/standalone-notes"
+        />
+        <FileReaderDialogHost />
+      </div>,
     );
 
     expect(filePreviewStore.hasHost()).toBe(false);
     fireEvent.click(standalone.getByTestId("file-preview"));
-
     await waitFor(() => {
-      const dialog = document.querySelector(".chat-doc-dialog");
-      expect(dialog !== null).toBe(true);
-      expect(dialog?.textContent).toContain("fallback modal content");
+      expect(viewText(document.body, "text-reader-dialog")).toContain(
+        "fallback reader content",
+      );
     });
     await act(async () => {
       standalone.unmount();
     });
     cleanup();
 
-    // Case B: KeepAlive host exists with active=false (hidden while visiting /bots/$agentId)
     const hiddenHost = render(
       <FilePreviewHost active={false} scopeKey="hidden-channel">
         <FileCard
@@ -449,19 +405,48 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
           size={24}
           url="/api/chat-files/profile-doc"
         />
+        <FileReaderDialogHost />
       </FilePreviewHost>,
     );
-
     expect(filePreviewStore.hasHost()).toBe(false);
     fireEvent.click(hiddenHost.getByTestId("file-preview"));
-
     await waitFor(() => {
-      const dialog = document.querySelector(".chat-doc-dialog");
-      expect(dialog !== null).toBe(true);
-      expect(dialog?.textContent).toContain("profile-doc.txt");
+      expect(viewText(document.body, "text-reader-dialog")).toContain("profile-doc.txt");
     });
     expect(filePreviewStore.get("hidden-channel").tabs.length).toBe(0);
+
+    await act(async () => {
+      filePreviewStore.closeReader();
+    });
+    await act(async () => {
+      hiddenHost.unmount();
+    });
+    cleanup();
+
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      })) as unknown as typeof fetch;
+    const pdfOnly = render(
+      <FileCard
+        mimeType="application/pdf"
+        name="manual.pdf"
+        probeSize={false}
+        size={64}
+        url="/api/chat-files/manual-pdf"
+      />,
+    );
+    fireEvent.click(pdfOnly.getByTestId("file-preview"));
+    await waitFor(() => {
+      expect(document.querySelector(".rp-pdf-dialog")).toBeTruthy();
+    });
   });
+
+
+function viewText(root: HTMLElement, testId: string): string {
+  return root.querySelector(`[data-testid="${testId}"]`)?.textContent ?? "";
+}
 
   test("4. copies file path, relative path, file name, and link via right-click contextmenu and Shift+F10 keyboard shortcut with toast.success feedback", async () => {
     expect(
@@ -563,7 +548,7 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
     });
   });
 
-  test("5. coordinates mutually exclusive single DetailPanel between FilePreviewDrawer and Bot Settings in ChannelPage", async () => {
+  test("5. coordinates mutually exclusive side DetailPanel between drawer formats and Bot Settings, while text never steals DetailPanel", async () => {
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url =
         typeof input === "string"
@@ -571,10 +556,10 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
           : input instanceof URL
             ? input.toString()
             : input.url;
-      if (url.includes("preview.ts")) {
-        return new Response("export const ok = true;\n", {
+      if (url.includes("widget.html")) {
+        return new Response("<p>ok</p>", {
           status: 200,
-          headers: { "content-type": "text/plain; charset=utf-8" },
+          headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
       return new Response(JSON.stringify({}), {
@@ -629,12 +614,15 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
         const [settingsOpen, setSettingsOpen] = useState(true);
         setSettingsState = setSettingsOpen;
         return (
-          <ChannelPage
-            channelId="ch-mutex"
-            epoch={1}
-            settings={settingsOpen}
-            visible
-          />
+          <>
+            <ChannelPage
+              channelId="ch-mutex"
+              epoch={1}
+              settings={settingsOpen}
+              visible
+            />
+            <FileReaderDialogHost />
+          </>
         );
       },
     });
@@ -653,42 +641,50 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
     );
 
     try {
-      // 1. Initially ?settings=true -> Bot profile is shown in DetailPanel, zero FilePreviewDrawer
       await waitFor(() => {
         expect(document.body.textContent).toContain("千咲助手");
       });
-      expect(
-        document.querySelector('[data-testid="file-preview-drawer"]'),
-      ).toBeNull();
+      expect(document.querySelector('[data-testid="file-preview-drawer"]')).toBeNull();
 
-      // 2. Open a file preview on ch-mutex -> switches the single DetailPanel to FilePreviewDrawer
+      act(() => {
+        openFilePreview(
+          { url: "/api/chat-files/reader-notes.txt", name: "reader-notes.txt" },
+          { preferredScopeKey: "ch-mutex" },
+        );
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-testid="text-reader-dialog"]')).toBeTruthy();
+      });
+      expect(document.querySelector('[data-testid="file-preview-drawer"]')).toBeNull();
+      expect(filePreviewStore.get("ch-mutex").tabs.length).toBe(0);
+
+      act(() => {
+        filePreviewStore.closeReader();
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-testid="text-reader-dialog"]')).toBeNull();
+      });
+
       act(() => {
         filePreviewStore.open("ch-mutex", {
-          url: "/api/chat-files/preview.ts",
-          name: "preview.ts",
-          mimeType: "text/typescript",
+          url: "/api/chat-files/preview-widget.html",
+          name: "preview-widget.html",
+          mimeType: "text/html",
         });
       });
-
       await waitFor(() => {
-        expect(
-          document.querySelector('[data-testid="file-preview-drawer"]'),
-        ).toBeTruthy();
+        expect(document.querySelector('[data-testid="file-preview-drawer"]')).toBeTruthy();
       });
 
-      // 3. User clicks Bot Settings again (settings transitions false -> true) -> closes file preview and shows Bot Settings
       act(() => {
         setSettingsState?.(false);
       });
       act(() => {
         setSettingsState?.(true);
       });
-
       await waitFor(() => {
         expect(filePreviewStore.get("ch-mutex").tabs.length).toBe(0);
-        expect(
-          document.querySelector('[data-testid="file-preview-drawer"]'),
-        ).toBeNull();
+        expect(document.querySelector('[data-testid="file-preview-drawer"]')).toBeNull();
         expect(document.body.textContent).toContain("千咲助手");
       });
     } finally {
@@ -696,7 +692,7 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
     }
   });
 
-  test("6. preserves PDF, .docx, image, and sandboxed HTML previews inside FilePreviewDrawer and falls back to Dialog when clicked inside an unrelated modal", async () => {
+  test("6. preserves PDF, .docx, image, and sandboxed HTML previews in drawer, and opens reader dialog above an unrelated modal for .txt", async () => {
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url =
         typeof input === "string"
@@ -762,10 +758,10 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
           </div>
           <FilePreviewDrawer scopeKey="scope-rich-formats" />
         </div>
+        <FileReaderDialogHost />
       </FilePreviewHost>,
     );
 
-    // 1. HTML file renders sandbox="" iframe in preview mode and switches to line-numbered HTML source via GlassTabs
     fireEvent.click(view.getByRole("button", { name: "预览 widget.html" }));
     const iframe = (await waitFor(() =>
       view.getByTestId("file-preview-html-frame"),
@@ -780,18 +776,14 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       );
     });
 
-    // 2. Image file opens in side drawer (not full-screen Lightbox until zoom clicked)
     fireEvent.click(view.getByRole("button", { name: "查看 diagram.png" }));
     await waitFor(() => {
       expect(view.getByTestId("file-preview-image-view")).toBeTruthy();
     });
 
-    // 3. PDF & .docx tabs reuse PdfPreviewFrame and DocxPreviewBody inside the drawer
     fireEvent.click(view.getByRole("button", { name: "预览 spec.pdf" }));
     await waitFor(() => {
-      expect(view.getByTestId("file-preview-drawer").textContent).toContain(
-        "25 MB",
-      );
+      expect(view.getByTestId("file-preview-drawer").textContent).toContain("25 MB");
     });
 
     fireEvent.click(view.getByRole("button", { name: "预览 proposal.docx" }));
@@ -801,12 +793,9 @@ describe("Wave 2 multi-tab side file preview drawer & path copy actions", () => 
       ).toBeTruthy();
     });
 
-    // 4. Clicking a FileCard inside an unrelated [role="dialog"] falls back to modal Dialog instead of opening hidden behind the modal
-    fireEvent.click(
-      view.getByRole("button", { name: "预览 modal-inner.txt" }),
-    );
+    fireEvent.click(view.getByRole("button", { name: "预览 modal-inner.txt" }));
     await waitFor(() => {
-      expect(document.querySelector(".chat-doc-dialog")?.textContent).toContain(
+      expect(view.getByTestId("text-reader-dialog").textContent).toContain(
         "模态框内部文件预览",
       );
     });

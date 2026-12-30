@@ -25,7 +25,7 @@ import { botCoreQueryOptions } from "@/lib/agent-core/queries";
 import { botChatFilesQueryOptions } from "@/lib/chat-files";
 import {
   isPreviewableFile,
-  tryOpenInFilePreviewHost,
+  openFilePreview,
 } from "@/lib/file-preview-store";
 import { newId } from "@/lib/new-id";
 import type {
@@ -79,7 +79,7 @@ function Files({
         )
           return;
         if (
-          tryOpenInFilePreviewHost(file, {
+          openFilePreview(file, {
             sourceElement: event.currentTarget,
             preferredScopeKey: channelId,
           })

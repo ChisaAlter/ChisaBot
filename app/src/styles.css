@@ -5751,11 +5751,24 @@ html.dark .rp-file {
 .rp-file-dl:hover { background: var(--hover-wash); color: var(--ink-1); }
 .chat-doc-dialog-actions .rp-file-dl { color: var(--ink-2); }
 .chat-doc-dialog-actions .rp-file-dl:hover { background: var(--hover-wash); color: var(--ink-1); }
-.rp-doc-pre {
-  margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--inset-soft); border: 1px solid var(--inset-border);
-  font-family: var(--font-code); font-size: 13px; line-height: 1.6; color: var(--ink-1);
-  white-space: pre-wrap; overflow-wrap: anywhere;
+/* 独立文本阅读器（排版结构移植自 DS-Bot file-preview / .dsb-pv-md 与 .dsb-pv-code，映射 tokens.css） */
+.text-reader-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--sp-4); }
+.text-reader-plain {
+  max-width: 78ch; margin-inline: auto; font-family: var(--font); font-size: var(--chat-reading-size);
+  line-height: var(--chat-reading-lh); color: var(--text-body);
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
 }
+.text-reader-markdown-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--sp-4) calc(var(--sp-4) * 2); }
+.text-reader-markdown {
+  max-width: 78ch; margin-inline: auto; font-family: var(--font); font-size: var(--chat-reading-size);
+  line-height: var(--chat-reading-lh); color: var(--text-body); overflow-wrap: anywhere;
+}
+.text-reader-code-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--sp-2) 0; }
+.text-reader-code { width: max-content; min-width: 100%; border-collapse: collapse; font-family: var(--font-code); font-size: var(--chat-code-size); line-height: 1.65; }
+.text-reader-ln { width: 48px; padding: 0 var(--sp-3) 0 var(--sp-2); text-align: right; user-select: none; color: var(--text-caption); vertical-align: top; font-variant-numeric: tabular-nums; }
+.text-reader-line { padding: 0 var(--sp-4) 0 var(--sp-1); white-space: pre; color: var(--text-body); }
+.text-reader-code-wrap[data-wrap] .text-reader-code { width: 100%; table-layout: fixed; }
+.text-reader-code-wrap[data-wrap] .text-reader-line { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 
 /* 看大图（全屏灯箱） */
 .rp-lightbox {

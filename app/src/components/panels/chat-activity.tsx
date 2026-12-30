@@ -33,7 +33,7 @@ import {
 } from "@/lib/computers/activity-jump";
 import {
   isPreviewableFile,
-  tryOpenInFilePreviewHost,
+  openFilePreview,
 } from "@/lib/file-preview-store";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { setPanelSheetOpen } from "@/lib/panels/rail-open";
@@ -177,7 +177,7 @@ const ActionRow = memo(function ActionRow({
                 )
                   return;
                 if (
-                  tryOpenInFilePreviewHost(preview, {
+                  openFilePreview(preview, {
                     sourceElement: event.currentTarget,
                     preferredScopeKey: channelId,
                   })

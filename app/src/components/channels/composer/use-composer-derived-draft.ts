@@ -128,6 +128,7 @@ export function useComposerDerivedDraft(params: UseComposerDerivedDraftParams) {
           mimeType: attachment.source.mimeType ?? attachment.type,
           loading: attachment.status === "uploading",
           preview: pastedTexts.current.get(uploadIdentity.keyOf(attachment)),
+          url: attachment.source.type === "url" ? attachment.source.value : undefined,
           progressKey: uploadIdentity.keyOf(attachment),
           /*
            * Warned, never refused. The server accepts the whole file and the

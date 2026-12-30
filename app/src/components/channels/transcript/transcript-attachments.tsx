@@ -549,7 +549,15 @@ export function SentAttachmentTile({
 
   if (modality === "document") {
     // 文件卡：图标 + 文件名 + 类型 · 大小 + 下载（DESIGN.md §31）。
-    return <FileCard name={filename} probeSize={false} size={size} url={url} />;
+    return (
+      <FileCard
+        mimeType={attachment.mimeType}
+        name={filename}
+        probeSize={false}
+        size={size}
+        url={url}
+      />
+    );
   }
 
   return (

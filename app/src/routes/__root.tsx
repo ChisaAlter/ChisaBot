@@ -27,6 +27,11 @@ import type { RouterContext } from "../router-context";
 const ConfirmHost = lazyPart(() =>
   import("@/components/ui/confirm").then((m) => m.ConfirmHost),
 );
+const LazyFileReaderDialogHost = lazyPart(() =>
+  import("@/components/rich-previews/file-reader-host").then(
+    (m) => m.FileReaderDialogHost,
+  ),
+);
 const UpdateBanner = lazyPart(() =>
   import("@/components/update-banner").then((m) => m.UpdateBanner),
 );
@@ -151,6 +156,7 @@ function RootComponent() {
         <div className="relative z-10"><Outlet /></div>
         <LiveAnnouncer />
         <PageLoaderHost />
+        <LazyFileReaderDialogHost />
         <Toaster pathname={pathname} />
         <AfterIdle>
           <ConfirmHost />
