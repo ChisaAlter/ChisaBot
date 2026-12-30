@@ -109,8 +109,14 @@ function registerIpc(ctx) {
   registerClipboardIpc({
     ipcMain,
     clipboard,
-    isTrustedSender: (event) =>
-      fromLocalUi(event) || fromServerPage(event) || fromSettingsPage(event),
+    isTrustedSender: (event) => {
+      if (fromLocalUi(event)) return true;
+      if (!isTopFrame(event) || !ctx.serverOrigin()) return false;
+      return (
+        ctx.isServerUrl(event.senderFrame?.url || "") &&
+        Boolean(BrowserWindow.fromWebContents(event.sender))
+      );
+    },
   });
 
   // ---------- 本机页面（登录 / VPS 向导 / 审批 / 本机确认 / 离线页 / 更新窗） ----------
