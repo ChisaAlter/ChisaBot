@@ -16,9 +16,12 @@ export type ToolName = {
   detail?: string;
 };
 
+import { getToolActionLabel } from "../../../../shared/tool-action-label";
+
 export function readToolName(name: string): ToolName {
   const parts = name.split("__");
-  if (parts.length < 3 || parts[0] !== "mcp") return { label: name };
+  if (parts.length < 3 || parts[0] !== "mcp")
+    return { label: getToolActionLabel(name, { state: "done" }) };
 
   const [, server, ...rest] = parts;
   const tool = rest.join("__");

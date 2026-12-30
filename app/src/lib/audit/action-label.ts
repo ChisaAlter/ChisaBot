@@ -6,31 +6,7 @@
  * 文风对齐「接管电脑 / 交还电脑」与 stopped-turn 的步骤名。
  */
 
-/** computer_* 去掉前缀后的动词 → 中文；也接受带前缀的完整名。 */
-const COMPUTER_ACTION_LABELS: Record<string, string> = {
-  navigate: "打开网页",
-  read: "读取页面",
-  snapshot: "查看页面",
-  screenshot: "截图",
-  click: "点击",
-  type: "填写",
-  key: "按键",
-  scroll: "滚动",
-  tabs: "标签页",
-  bookmarks: "收藏夹",
-  run_command: "运行命令",
-  read_file: "读取文件",
-  write_file: "写入文件",
-  list_files: "列出文件",
-  download_file: "下载文件",
-  upload_file: "上传文件",
-  wait: "等待",
-  drag: "拖拽",
-  hover: "悬停",
-  select: "选择",
-  fill: "填写",
-  press: "按键",
-};
+import { getToolActionLabel } from "../../../../shared/tool-action-label";
 
 /** 审计里常见的英文失败 / 阻拦句 → 中文（认不全就原样）。 */
 const FAILURE_PHRASES: Array<{ test: RegExp; zh: string }> = [
@@ -64,12 +40,12 @@ const FAILURE_PHRASES: Array<{ test: RegExp; zh: string }> = [
   },
 ];
 
-/** payload.action（常为 computer_navigate）→ 中文操作名；不认得则剥前缀后原样。 */
+/** payload.action（常为 computer_navigate，也接受剥前缀动词）→ 唯一映射函数的中文操作名。 */
 export function computerActionLabel(action: string): string {
   const raw = action.trim();
   if (!raw) return raw;
-  const stripped = raw.startsWith("computer_") ? raw.slice("computer_".length) : raw;
-  return COMPUTER_ACTION_LABELS[stripped] ?? COMPUTER_ACTION_LABELS[raw] ?? stripped;
+  const full = raw.startsWith("computer_") ? raw : `computer_${raw}`;
+  return getToolActionLabel(full, { state: "done" });
 }
 
 /** 结果列里的英文拒因 / 失败句 → 中文；不认得则原样（便于排查）。 */

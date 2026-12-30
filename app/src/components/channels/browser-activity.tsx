@@ -24,6 +24,7 @@ import {
   isBrowserCompanionOperation,
   isBrowserCompanionState,
 } from "../../../../shared/browser-companion";
+import { friendlySiteName } from "../../../../shared/tool-action-label";
 import type { VisibleChatItem } from "./chat-messages";
 
 type BrowserStep = Extract<VisibleChatItem, { kind: "tool" }>;
@@ -160,7 +161,6 @@ function inferStepActionText(
   result: Record<string, unknown>,
   pending: boolean,
   href?: string,
-  title?: string,
 ): string {
   const explicit =
     nonEmptyString(result.stepLabel) ??
@@ -177,7 +177,8 @@ function inferStepActionText(
   const elementName = nonEmptyString(elementObj?.name);
 
   if (name === "computer_navigate" || name === "browser_navigate") {
-    const target = safePageTitle(title) || host || t("browser.page");
+    const target =
+      (href ? friendlySiteName(href) : undefined) ?? t("browser.page");
     return pending
       ? t("browser.step.openPending", { target })
       : t("browser.step.openDone", { target });
@@ -337,7 +338,6 @@ export function browserStepDetails(step: BrowserStep) {
     result,
     pending,
     navigation ? url?.href : safeHref,
-    rawTitle,
   );
   return {
     label,
