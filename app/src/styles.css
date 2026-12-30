@@ -13417,7 +13417,7 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
   border-top: 0;
 }
 
-/* 右栏外框壳体去边去重底（内部分段、空态卡与计算机预览视觉统一由 composer-rail-v93.css 承接） */
+/* 右栏外框壳体去边去重底（内部分段、空态卡与计算机预览视觉统一由 styles/shell-rail.css 等模块样式表承接） */
 .a-monolith .glass-rail.a-rail.is-collapsed {
   border-left-width: 0;
 }
