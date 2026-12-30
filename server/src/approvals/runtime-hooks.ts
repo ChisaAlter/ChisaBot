@@ -50,6 +50,7 @@ import type {
   TurnRunnerFn,
 } from "../runtime/service-types";
 import { createTurnRunner } from "../turns/run-turn";
+import { resumeVaultRequest, VAULT_REQUEST_WORK_KIND } from "../vault/service";
 import { createWorkQueue, DEFAULT_MAX_ATTEMPTS } from "../work/queue";
 import type { WorkerService } from "../workers/types";
 import { createApprovedActionExecutor } from "./execute";
@@ -777,6 +778,34 @@ export function createApprovalRuntimeLoops(deps: {
     },
   });
 
+  const vaultRequestSweep = createResumeWorker({
+    database,
+    queue: approvalQueue,
+    everyMs: 1000,
+    admissionClosed: conversationAdmissionClosedAsync,
+    handler: {
+      kind: VAULT_REQUEST_WORK_KIND,
+      owner: workOwner("vault-request"),
+      leaseMs: 15 * 60_000,
+      retryDelayMs: 5_000,
+      continuation: true,
+      logType: "vault-request-resume-error",
+      run: async (item, onAdmitted) => {
+        await resumeVaultRequest(
+          database,
+          item.key,
+          approvalContinuationRunner,
+          onAdmitted,
+        );
+      },
+    },
+  });
+  const stopInteractionSweep = interactionSweep.stop.bind(interactionSweep);
+  interactionSweep.stop = () => {
+    vaultRequestSweep.stop();
+    stopInteractionSweep();
+  };
+
   const approvalSweep = createResumeWorker({
     database,
     queue: approvalQueue,
@@ -826,6 +855,7 @@ export function createApprovalRuntimeLoops(deps: {
     approvalContinuationRunner,
     confirmationSweep,
     interactionSweep,
+    vaultRequestSweep,
     approvalSweep,
   };
 }

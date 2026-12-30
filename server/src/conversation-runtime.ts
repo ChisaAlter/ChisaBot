@@ -81,6 +81,7 @@ import { markRunStage } from "./agents/run-timing";
 import { thinkTagLanguageModel } from "./agents/think-tags";
 import { withToolFailureRecovery } from "./agents/tool-failure-recovery";
 import {
+  currentNativeSuspensionSignal,
   executeNativeApprovalTool,
   nativeApprovalRun,
 } from "./approvals/native-context";
@@ -709,7 +710,16 @@ export function builtInAgentConfiguration(
               execution?: { toolCallId?: string; abortSignal?: AbortSignal },
             ) => {
               // FIX-04：用户已按停止 → 立刻拒绝，不再开新工具；并把 signal 传给 web_search 等长操作。
-              const signal = execution?.abortSignal ?? currentToolAbort();
+              const suspensionSignal = currentNativeSuspensionSignal();
+              const toolSignals = [
+                execution?.abortSignal,
+                currentToolAbort(),
+                suspensionSignal,
+              ].filter((s): s is AbortSignal => Boolean(s));
+              const signal =
+                toolSignals.length > 1
+                  ? AbortSignal.any(toolSignals)
+                  : toolSignals[0];
               if (signal?.aborted || currentConfirmTurn()?.stopped()) {
                 return withStepBudgetNote(
                   `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`,
@@ -727,6 +737,9 @@ export function builtInAgentConfiguration(
                     modelTools.find((granted) => granted.name === tool.name)
                       ?.initiator,
                     () => tool.execute(args, signal ? { signal } : undefined),
+                    tool.effect === "read"
+                      ? { effect: "read" }
+                      : { effect: "write" },
                   ),
               );
               // 失败结果先补上这一步的原因和下一步，再按步数预算提醒收尾（§101）。
