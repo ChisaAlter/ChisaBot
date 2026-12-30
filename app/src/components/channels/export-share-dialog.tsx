@@ -38,7 +38,7 @@ import {
   revokeChannelShare,
   triggerTextFileDownload,
 } from "@/lib/channels/export-api";
-import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
+import { writeClipboard } from "@/lib/clipboard";
 import { type MessageKey, type TranslateParams, useT } from "@/lib/i18n";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
@@ -105,7 +105,6 @@ function buildShareUrl(path: string): string {
 }
 
 async function copyText(text: string): Promise<boolean> {
-  if (!canWriteClipboard()) return false;
   try {
     await writeClipboard(text);
     return true;

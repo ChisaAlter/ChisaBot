@@ -3,6 +3,7 @@ import {
   type ComponentType,
   type CSSProperties,
   createContext,
+  isValidElement,
   memo,
   type ReactNode,
   useCallback,
@@ -17,12 +18,14 @@ import { harden } from "rehype-harden";
 import {
   Block,
   type BlockProps,
+  CodeBlock,
   defaultRehypePlugins,
   defaultRemarkPlugins,
   type PluginConfig,
   parseMarkdownIntoBlocks,
   Streamdown,
 } from "streamdown";
+import { CopyButton } from "@/components/ui/copy-button";
 import { useExternalConnection } from "@/hooks";
 import { cjkFriendlyEmphasis } from "@/lib/chat/cjk-emphasis";
 import { escapeUnknownTags } from "@/lib/chat/escape-unknown-tags";
@@ -1010,6 +1013,51 @@ function InlineParagraph({
   return <>{children}</>;
 }
 
+/**
+ * Unified code-block copy via `@/lib/clipboard` (desktop bridge → Web API → DOM fallback),
+ * replacing Streamdown's vendor `navigator.clipboard.writeText` button without changing layout slot.
+ */
+function MarkdownCodeWithBridge({
+  className,
+  children,
+  "data-block": dataBlock,
+}: ComponentProps<"code"> & {
+  node?: unknown;
+  "data-block"?: boolean;
+}) {
+  if (!dataBlock) {
+    return (
+      <code
+        className={`rounded bg-muted px-1.5 py-0.5 font-mono text-sm${className ? ` ${className}` : ""}`}
+        data-streamdown="inline-code"
+      >
+        {children}
+      </code>
+    );
+  }
+  const match = className?.match(/language-([^\s]+)/);
+  const language = match?.[1] ?? "";
+  const code =
+    isValidElement<{ children?: unknown }>(children) &&
+    typeof children.props.children === "string"
+      ? children.props.children
+      : typeof children === "string"
+        ? children
+        : "";
+  return (
+    <CodeBlock className={className} code={code} language={language}>
+      <CopyButton
+        aria-label={STREAMDOWN_ZH.copyCode}
+        data-streamdown="code-block-copy-button"
+        size="xs"
+        title={STREAMDOWN_ZH.copyCode}
+        value={code}
+        variant="ghost"
+      />
+    </CodeBlock>
+  );
+}
+
 function inlineComponentsFor(
   components: BlockProps["components"],
 ): NonNullable<BlockProps["components"]> {
@@ -1329,6 +1377,7 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
     };
     return {
       ...components,
+      code: components?.code ?? MarkdownCodeWithBridge,
       span: spanRenderer,
     } as ComponentProps<typeof Streamdown>["components"];
   }, [components]);
