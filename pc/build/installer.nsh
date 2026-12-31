@@ -7,15 +7,32 @@
 ; resources\icons\chisabot-<哈希>.ico（build/icons/，pc/scripts/win-icon.mjs 生成）——新路径缓存里没有，一定按新文件读。
 ; 每次安装（全新安装、更新、重新安装）结束时这里都会：
 ;   1. 把还存在的桌面、开始菜单快捷方式重写一遍，图标 = 上面的 .ico（找不到就用 exe）；用户删掉的不会再建；
-;   2. 通知资源管理器这几个文件变了（SHCNE_UPDATEITEM）和图标关联变了（SHCNE_ASSOCCHANGED + SHCNF_FLUSH）；
-;   3. 运行 ie4uinit.exe -show（Windows 10/11 重建图标缓存；旧系统用 -ClearIconCache），失败就算了。
+;   2. 通知资源管理器这几个文件变了（SHCNE_UPDATEITEM）和图标关联变了（SHCNE_ASSOCCHANGED + SHCNF_FLUSHNOWAIT，
+;      非阻塞；DS-Bot #3581 同款写法，常量值见 MinGW shlobj.h：SHCNF_FLUSHNOWAIT = 0x3000）；
+;   3. 异步启动 ie4uinit.exe -show（Windows 10/11 重建图标缓存；GUI 子系统不弹控制台，Exec 不等待）。
 ; 任务栏固定的快捷方式由客户端启动时更新（src/shell-refresh.js），安装程序不碰它。
+;
+; 进度条（pc/scripts/nsis-build-hook.cjs 注入 InstFiles 页 SHOW 回调）：
+;   Nsis7z 与 NSIS 原生指令计数都会写同一个进度条控件 1004（electron-builder #10469），两套刻度互相覆盖
+;   会把进度条拉回。这里在 InstFiles 页显示时创建一个同位置同风格的替代进度条（ID 1005），进入安装段第一
+; 条指令时把 NSIS 捕获的原控件改 ID 并隐藏、把替代控件改为 1004：之后只有 Nsis7z 的解压进度写它
+;  （0..30000 映射到 90% 刻度），NSIS 指令计数只写隐藏控件，进度条单调不回跳。customInstall 收尾时把刻度
+; 改回 0..30000 并置满。
+;
+; 安装模式（chisabotResolveInstallMode）：默认「仅为我安装」（HKCU /currentuser），向导里仍保留
+; 「为所有用户安装」选项（HKLM /allusers）；静默运行（--updated /S、fullInstall /S --force-run）钉死
+; 已有安装形态，永不跨模式，也不因残留的 HKLM 键触发 UAC。显式 All→Current 切换由 customPageAfterChangeDir
+; 的无内容确认页先提权卸载旧的全用户安装（NSIS 内置 ExecShellWait runas，DS-Bot dsbCheckInstDir 同款
+; 「create 回调里 Abort 跳过页面」模式）。
+!include "LogicLib.nsh"
+!include "WinMessages.nsh"
 
 !ifndef BUILD_UNINSTALLER
 !include "getProcessInfo.nsh"
 Var pid
 Var chisabotIcon
 Var chisabotDidPrune
+Var chisabotProgressBar
 !endif
 
 ; 使用 Windows 扩展长路径前缀（\\?\）调用 cmd rd /s /q，绕过默认关闭 LongPathsEnabled 时的
@@ -217,11 +234,91 @@ Var chisabotDidPrune
 !macroend
 !endif
 
-; 改名迁移（ChisaBot PC → ChisaBot，0.1.129）：productName 换了以后默认安装目录变成 Programs\ChisaBot，
-; 不把旧安装卸掉，更新会并排装出第二个程序。这里在安装前先找到旧版的卸载入口静默卸掉——
-; 旧进程此时已退出（自动更新走 quitAndInstall），文件能删干净；旧卸载程序只删自己的安装目录和
-; 快捷方式，userData 在别处不受影响。入口两处都查：注册表卸载串（自定义目录装法）+ 默认安装目录。
+; 安装模式归一化（唯一决策点，仅在 customInit 里调用一次，紧跟 initMultiUser 之后）：
+;   A. 提权内部子进程：固定 All Users（只服务用户主动选择的全用户安装）；
+;   B. 命令行显式 /allusers 或 /currentuser：按标志；
+;   C. 静默运行：HKCU 有安装 → per-user（并清零 $hasPerMachineInstallation，避免触发 UAC_RunElevated）；
+;      HKCU 无、HKLM 有 → per-machine；都没有 → per-user；
+;   D. 交互式向导：一律先按 per-user（首屏默认勾选「仅为我安装」，即使 HKLM 有残留键）。
+; 四个分支互斥，同一时刻只走一支。
+!macro chisabotResolveInstallMode
+  !ifndef INSTALL_MODE_PER_ALL_USERS
+    ${if} ${UAC_IsInnerInstance}
+    ${andIf} ${UAC_IsAdmin}
+      !insertmacro setInstallModePerAllUsers
+      StrCpy $hasPerMachineInstallation "1"
+      StrCpy $hasPerUserInstallation "0"
+      Goto chisabotResolveModeDone
+    ${endIf}
+
+    ${GetParameters} $R0
+    StrCpy $R2 ""
+    ${GetOptions} $R0 "/allusers" $R1
+    ${ifNot} ${Errors}
+      StrCpy $R2 "allusers"
+    ${endIf}
+    ${GetOptions} $R0 "/currentuser" $R1
+    ${ifNot} ${Errors}
+      ${if} $R2 == "allusers"
+        StrCpy $R2 "both"
+      ${else}
+        StrCpy $R2 "currentuser"
+      ${endIf}
+    ${endIf}
+
+    ${if} $R2 == "allusers"
+      !insertmacro setInstallModePerAllUsers
+      StrCpy $hasPerMachineInstallation "1"
+      StrCpy $hasPerUserInstallation "0"
+      Goto chisabotResolveModeDone
+    ${endIf}
+    ${if} $R2 == "currentuser"
+      !insertmacro setInstallModePerUser
+      StrCpy $hasPerMachineInstallation "0"
+      StrCpy $hasPerUserInstallation "1"
+      Goto chisabotResolveModeDone
+    ${endIf}
+    ${if} $R2 == "both"
+      DetailPrint "Both /allusers and /currentuser were given; installing for the current user only."
+      !insertmacro setInstallModePerUser
+      StrCpy $hasPerMachineInstallation "0"
+      StrCpy $hasPerUserInstallation "1"
+      Goto chisabotResolveModeDone
+    ${endIf}
+
+    ${if} ${Silent}
+      ReadRegStr $R1 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+      ${if} $R1 != ""
+        !insertmacro setInstallModePerUser
+        StrCpy $hasPerMachineInstallation "0"
+        StrCpy $hasPerUserInstallation "1"
+        Goto chisabotResolveModeDone
+      ${endIf}
+      ReadRegStr $R1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+      ${if} $R1 != ""
+        !insertmacro setInstallModePerAllUsers
+        StrCpy $hasPerMachineInstallation "1"
+        StrCpy $hasPerUserInstallation "0"
+        Goto chisabotResolveModeDone
+      ${endIf}
+      !insertmacro setInstallModePerUser
+      StrCpy $hasPerMachineInstallation "0"
+      StrCpy $hasPerUserInstallation "1"
+      Goto chisabotResolveModeDone
+    ${endIf}
+
+    !insertmacro setInstallModePerUser
+    StrCpy $hasPerMachineInstallation "0"
+    StrCpy $hasPerUserInstallation "1"
+    chisabotResolveModeDone:
+  !endif
+!macroend
+
+; 改名迁移（ChisaBot PC → ChisaBot，0.1.129）+ 安装模式归一化。
+; 顺序：先卸旧名 → chisabotResolveInstallMode 确定最终 $INSTDIR / SHELL_CONTEXT → 再做依赖
+; $installMode/$INSTDIR 的历史 devtools 裁剪。
 !macro customInit
+  StrCpy $chisabotProgressBar 0
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\cn.ayase.chisabot.pc" "UninstallString"
   ${if} $0 == ""
     ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChisaBot PC" "UninstallString"
@@ -234,9 +331,10 @@ Var chisabotDidPrune
   ${if} $0 != ""
     ExecWait '$0 /S'
   ${endIf}
-  ; UAC 提权后的全用户安装子进程会跳过 installSection.nsh 中的 CHECK_APP_RUNNING，
-  ; 在此处提前清理历史遗留的无用 devtools 超长目录（仅在 exe 与 app.asar 均未占用时执行）。
   !ifndef BUILD_UNINSTALLER
+    !insertmacro chisabotResolveInstallMode
+    ; UAC 提权后的全用户安装子进程会跳过 installSection.nsh 中的 CHECK_APP_RUNNING，
+    ; 在此处提前清理历史遗留的无用 devtools 超长目录（仅在 exe 与 app.asar 均未占用时执行）。
     ${if} ${UAC_IsInnerInstance}
     ${andIf} ${UAC_IsAdmin}
       !insertmacro chisabotPruneAllInstalledLegacyDevtools
@@ -264,24 +362,190 @@ Var chisabotDidPrune
     CreateShortCut "${LINK}" "$appExe" "" "$chisabotIcon" 0 "" "" "${APP_DESCRIPTION}"
     ClearErrors
     WinShell::SetLnkAUMI "${LINK}" "${APP_ID}"
-    ; SHCNE_UPDATEITEM = 0x2000, SHCNF_PATHW = 0x0005
-    System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x0005, w "${LINK}", i 0)'
+    ; SHCNE_UPDATEITEM = 0x2000, SHCNF_PATHW | SHCNF_FLUSHNOWAIT = 0x0005 | 0x3000
+    System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x3005, w "${LINK}", i 0)'
   ${endIf}
+!macroend
+
+; 进度条/阶段文案平台胶水（NSIS 原生控件，不改样式与布局）：
+;   - chisabotInstFilesShow：InstFiles 页 SHOW 时按原进度条几何与样式创建替代控件（ID 1005），
+;     刻度 0..33333 让 Nsis7z 的 0..30000 落在 90%；
+;   - chisabotPrepareProgress：进入安装段第一条指令时，把 NSIS 已捕获的原控件改为 1010 并隐藏，
+;     替代控件改为 1004（此后 Nsis7z 与外部读取的 1004 都是可见的替代控件）；
+;   - chisabotSetStageText：更新进度条上方状态文本（ID 1006）。
+!macro chisabotDefineProgressGlue
+  !ifndef BUILD_UNINSTALLER
+    Function chisabotInstFilesShow
+      Push $0
+      Push $1
+      Push $2
+      Push $3
+      Push $4
+      Push $5
+      Push $R0
+      StrCpy $chisabotProgressBar 0
+      StrCmp $HWNDPARENT "" chisabotInstFilesShowDone
+      StrCmp $HWNDPARENT "0" chisabotInstFilesShowDone
+      FindWindow $R0 "#32770" "" $HWNDPARENT
+      StrCmp $R0 "" chisabotInstFilesShowDone
+      GetDlgItem $0 $R0 1004
+      StrCmp $0 "" chisabotInstFilesShowDone
+      System::Alloc 16
+      Pop $1
+      System::Call 'user32::GetWindowRect(p $0, p $1) i .r2'
+      System::Call 'user32::MapWindowPoints(p 0, p $R0, p $1, i 2) i .r2'
+      System::Call '*$1(i .r2, i .r3, i .r4, i .r5)'
+      System::Free $1
+      IntOp $4 $4 - $2
+      IntOp $5 $5 - $3
+      System::Call 'user32::GetWindowLongW(p $0, i -16) i .r1'
+      System::Call 'user32::CreateWindowExW(i 0, w "msctls_progress32", w "", i $1, i $2, i $3, i $4, i $5, p $R0, p 1005, p 0, p 0) p .r0'
+      StrCpy $chisabotProgressBar $R0
+      StrCmp $chisabotProgressBar "0" chisabotInstFilesShowDone
+      StrCmp $chisabotProgressBar "" chisabotInstFilesShowDone
+      SendMessage $chisabotProgressBar ${PBM_SETRANGE32} 0 33333
+      chisabotInstFilesShowDone:
+      Pop $R0
+      Pop $5
+      Pop $4
+      Pop $3
+      Pop $2
+      Pop $1
+      Pop $0
+    FunctionEnd
+  !endif
+!macroend
+
+!macro chisabotPrepareProgress
+  ${If} $chisabotProgressBar != 0
+  ${AndIf} $HWNDPARENT != 0
+    Push $0
+    Push $1
+    FindWindow $0 "#32770" "" $HWNDPARENT
+    ${If} $0 != 0
+      GetDlgItem $1 $0 1004
+      ${If} $1 != 0
+        System::Call 'user32::SetWindowLongW(p $1, i -12, i 1010)'
+        ShowWindow $1 0
+        System::Call 'user32::SetWindowLongW(p $chisabotProgressBar, i -12, i 1004)'
+      ${EndIf}
+    ${EndIf}
+    Pop $1
+    Pop $0
+  ${EndIf}
+!macroend
+
+!macro chisabotSetStageText TEXT
+  ${If} $HWNDPARENT != 0
+    Push $0
+    Push $1
+    FindWindow $0 "#32770" "" $HWNDPARENT
+    ${If} $0 != 0
+      GetDlgItem $1 $0 1006
+      ${If} $1 != 0
+        SendMessage $1 ${WM_SETTEXT} 0 "STR:${TEXT}"
+      ${EndIf}
+    ${EndIf}
+    Pop $1
+    Pop $0
+  ${EndIf}
+!macroend
+
+; Nsis7z 插件不回传错误码：解压后校验关键产物，缺失即报错退出（不再有 7z-out / CopyFiles 重试循环）。
+!macro chisabotVerifyExtracted
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${OrIfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+    DetailPrint "Extraction failed: $INSTDIR"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(chisabotExtractFailed)" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+!macroend
+
+; 显式 All Users → 仅为我安装：无内容确认页（create 回调里 Abort = 跳过本页）。
+!macro chisabotDefineCrossModeCleanup
+  !ifndef BUILD_UNINSTALLER
+    Function chisabotCrossModeCleanupPage
+      ${If} ${isUpdated}
+      ${OrIf} ${Silent}
+      ${OrIf} $installMode != "CurrentUser"
+        Abort
+      ${EndIf}
+      ReadRegStr $R0 HKLM "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
+      ${If} $R0 == ""
+        Abort
+      ${EndIf}
+      ReadRegStr $R1 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+      ${If} $R1 == ""
+        Abort
+      ${EndIf}
+      ${IfNot} ${FileExists} "$R1\${UNINSTALL_FILENAME}"
+        Abort
+      ${EndIf}
+      MessageBox MB_YESNO|MB_ICONQUESTION "$(chisabotCrossModeConfirm)" /SD IDNO IDNO chisabotCrossModeDeclined
+      ClearErrors
+      ExecShellWait "runas" "$R1\${UNINSTALL_FILENAME}" '/S /allusers _?="$R1"' SW_HIDE
+      ${If} ${Errors}
+        Goto chisabotCrossModeFailed
+      ${EndIf}
+      ReadRegStr $R0 HKLM "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
+      ${If} $R0 != ""
+        Goto chisabotCrossModeFailed
+      ${EndIf}
+      Abort
+
+      chisabotCrossModeDeclined:
+        SendMessage $HWNDPARENT 0x408 -1 0
+        Abort
+
+      chisabotCrossModeFailed:
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(chisabotCrossModeFailed)"
+        SendMessage $HWNDPARENT 0x408 -1 0
+        Abort
+    FunctionEnd
+  !endif
+!macroend
+
+!macro customPageAfterChangeDir
+  !ifndef BUILD_UNINSTALLER
+    Page custom chisabotCrossModeCleanupPage
+  !endif
+!macroend
+
+!macro customHeader
+  !ifdef LANG_SIMPCHINESE
+    LangString chisabotStageExtract ${LANG_SIMPCHINESE} "正在写入程序文件…"
+    LangString chisabotStageConfigure ${LANG_SIMPCHINESE} "正在配置应用与快捷方式…"
+    LangString chisabotStageFinish ${LANG_SIMPCHINESE} "正在完成安装…"
+    LangString chisabotExtractFailed ${LANG_SIMPCHINESE} "写入程序文件失败，请检查磁盘空间后重试。"
+    LangString chisabotCrossModeConfirm ${LANG_SIMPCHINESE} "检测到本机已为所有用户安装过 ChisaBot。$\r$\n改为仅为我安装需要先移除全用户安装（不会删除你的个人数据），是否继续？"
+    LangString chisabotCrossModeFailed ${LANG_SIMPCHINESE} "移除全用户安装失败或已取消，请重试或先手动卸载「为所有用户安装」的 ChisaBot。"
+  !endif
+  !ifdef LANG_ENGLISH
+    LangString chisabotStageExtract ${LANG_ENGLISH} "Extracting program files…"
+    LangString chisabotStageConfigure ${LANG_ENGLISH} "Configuring app and shortcuts…"
+    LangString chisabotStageFinish ${LANG_ENGLISH} "Finishing installation…"
+    LangString chisabotExtractFailed ${LANG_ENGLISH} "Failed to write program files. Check free disk space and try again."
+    LangString chisabotCrossModeConfirm ${LANG_ENGLISH} "ChisaBot was previously installed for all users.$\r$\nInstalling for me only requires removing the all-users installation first (your personal data is kept). Continue?"
+    LangString chisabotCrossModeFailed ${LANG_ENGLISH} "Could not remove the all-users installation (cancelled or failed). Try again, or uninstall the all-users ChisaBot manually first."
+  !endif
+  !insertmacro chisabotDefineProgressGlue
+  !insertmacro chisabotDefineCrossModeCleanup
 !macroend
 
 !macro customInstall
   !insertmacro chisabotFindIcon
   !insertmacro chisabotRefreshLink "$newDesktopLink"
   !insertmacro chisabotRefreshLink "$newStartMenuLink"
-  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x0005, w "$appExe", i 0)'
-  ; SHCNE_ASSOCCHANGED = 0x08000000, SHCNF_FLUSH = 0x1000
-  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x1000, i 0, i 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x3005, w "$appExe", i 0)'
+  ; SHCNE_ASSOCCHANGED = 0x08000000, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT = 0x3000
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x3000, i 0, i 0)'
   ${if} ${FileExists} "$SYSDIR\ie4uinit.exe"
-    nsExec::Exec '"$SYSDIR\ie4uinit.exe" -show'
-    Pop $0
-    ${if} $0 != 0
-      nsExec::Exec '"$SYSDIR\ie4uinit.exe" -ClearIconCache'
-      Pop $0
-    ${endIf}
+    Exec '"$SYSDIR\ie4uinit.exe" -show'
   ${endIf}
+  !insertmacro chisabotSetStageText "$(chisabotStageFinish)"
+  ${If} $chisabotProgressBar != 0
+    SendMessage $chisabotProgressBar ${PBM_SETRANGE32} 0 30000
+    SendMessage $chisabotProgressBar ${PBM_SETPOS} 30000 0
+  ${EndIf}
 !macroend

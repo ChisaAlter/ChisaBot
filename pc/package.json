@@ -37,6 +37,7 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "beforeBuild": "./scripts/nsis-build-hook.cjs",
     "files": [
       "src/**/*",
       "assets/**/*",
@@ -96,7 +97,8 @@
       ],
       "unicode": true,
       "include": "build/installer.nsh",
-      "artifactName": "ChisaBot-${version}-${arch}-setup.${ext}"
+      "artifactName": "ChisaBot-${version}-${arch}-setup.${ext}",
+      "selectPerMachineByDefault": false
     },
     "mac": {
       "target": [
