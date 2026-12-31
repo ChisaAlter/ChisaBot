@@ -1809,7 +1809,34 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
     assert.equal(installerNsh.includes("ShellExecuteExW"), false);
     assert.match(
       installerNsh,
-      /ExecShellWait "runas" "\$R1\\\$\{UNINSTALL_FILENAME\}" '\/S \/allusers _\?="\$R1"' SW_HIDE/,
+      /ExecShellWait "runas" "\$R1\\\$\{UNINSTALL_FILENAME\}" '\/S \/allusers _\?=\$R1' SW_HIDE/,
+    );
+    // High IL（已提权）直接 ExecWait 静默卸载，不调用 runas；仅 Medium 交互走 runas 提权。
+    assert.match(
+      installerNsh,
+      /\$\{If\} \$\{UAC_IsAdmin\}\s+ClearErrors\s+ExecWait '"\$R1\\\$\{UNINSTALL_FILENAME\}" \/S \/allusers _\?=\$R1' \$0[\s\S]*?\$\{If\} \$\{Errors\}[\s\S]*?\$\{If\} \$0 != "0"[\s\S]*?\$\{Else\}\s+ClearErrors\s+ExecShellWait "runas"/,
+    );
+    // 旧卸载器非 0 退出码 / 启动失败 / HKLM 键残留都走失败提示并记录日志，不卡页。
+    assert.match(
+      installerNsh,
+      /DetailPrint "ChisaBot cross-mode cleanup: old uninstaller exit code=\$0"/,
+    );
+    assert.match(
+      installerNsh,
+      /ReadRegStr \$R2 HKLM "\$\{UNINSTALL_REGISTRY_KEY\}" "UninstallString"\s+\$\{If\} \$R2 != ""[\s\S]*?ReadRegStr \$R2 HKLM "\$\{INSTALL_REGISTRY_KEY\}" "InstallLocation"/,
+    );
+    assert.match(
+      installerNsh,
+      /DetailPrint "ChisaBot cross-mode cleanup: old per-machine installation removed"\s+Abort/,
+    );
+    // 所有 MessageBox 必须有 /SD（/S 静默下绝不永久阻塞）；失败提示包含原因/退出码。
+    for (const line of installerNsh.split("\n")) {
+      if (!line.includes("MessageBox ")) continue;
+      assert.match(line, /\/SD (IDOK|IDNO)/, `MessageBox missing /SD: ${line.trim()}`);
+    }
+    assert.match(
+      installerNsh,
+      /MessageBox MB_OK\|MB_ICONEXCLAMATION "\$\(chisabotCrossModeFailed\)\$\\r\$\\n\$R2" \/SD IDOK/,
     );
     for (const lang of ["LANG_SIMPCHINESE", "LANG_ENGLISH"]) {
       for (const key of [
@@ -1819,6 +1846,9 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
         "chisabotExtractFailed",
         "chisabotCrossModeConfirm",
         "chisabotCrossModeFailed",
+        "chisabotCrossModeFailedLaunch",
+        "chisabotCrossModeFailedExitCode",
+        "chisabotCrossModeFailedKey",
       ]) {
         assert.match(
           installerNsh,

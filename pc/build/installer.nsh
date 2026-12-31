@@ -22,7 +22,8 @@
 ; 安装模式（chisabotResolveInstallMode）：默认「仅为我安装」（HKCU /currentuser），向导里仍保留
 ; 「为所有用户安装」选项（HKLM /allusers）；静默运行（--updated /S、fullInstall /S --force-run）钉死
 ; 已有安装形态，永不跨模式，也不因残留的 HKLM 键触发 UAC。显式 All→Current 切换由 customPageAfterChangeDir
-; 的无内容确认页先提权卸载旧的全用户安装（NSIS 内置 ExecShellWait runas，DS-Bot dsbCheckInstDir 同款
+; 的无内容确认页卸载旧的全用户安装：已提权（High IL）直接 ExecWait，未提权（Medium）才 ExecShellWait runas
+; 提权一次；成功后 Abort 跳过本页进入 InstFiles，失败/取消提示后回到目录页（DS-Bot dsbCheckInstDir 同款
 ; 「create 回调里 Abort 跳过页面」模式）。
 !include "LogicLib.nsh"
 !include "WinMessages.nsh"
@@ -174,7 +175,7 @@ Var chisabotProgressValue
   ${endIf}
 
   ${if} $R0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
     DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`
     SetErrorLevel 2
     Quit
@@ -508,7 +509,9 @@ Var chisabotProgressValue
   ${EndIf}
 !macroend
 
-; 显式 All Users → 仅为我安装：无内容确认页（create 回调里 Abort = 跳过本页）。
+; 显式 All Users → 仅为我安装：无内容确认页（create 回调里 Abort = 跳过本页；成功后直接进入 InstFiles）。
+; 已提权（High IL / UAC 管理员）直接用 ExecWait 静默卸载旧全用户安装；仅未提权（Medium 交互）才用
+; ExecShellWait "runas" 弹一次 UAC。旧卸载器失败/取消时保持旧安装完好，提示后回到目录页，不卡死。
 !macro chisabotDefineCrossModeCleanup
   !ifndef BUILD_UNINSTALLER
     Function chisabotCrossModeCleanupPage
@@ -528,24 +531,53 @@ Var chisabotProgressValue
       ${IfNot} ${FileExists} "$R1\${UNINSTALL_FILENAME}"
         Abort
       ${EndIf}
+      DetailPrint "ChisaBot cross-mode cleanup: found per-machine installation at $R1"
       MessageBox MB_YESNO|MB_ICONQUESTION "$(chisabotCrossModeConfirm)" /SD IDNO IDNO chisabotCrossModeDeclined
-      ClearErrors
-      ExecShellWait "runas" "$R1\${UNINSTALL_FILENAME}" '/S /allusers _?="$R1"' SW_HIDE
-      ${If} ${Errors}
+      DetailPrint "ChisaBot cross-mode cleanup: user confirmed; removing per-machine installation"
+      ${If} ${UAC_IsAdmin}
+        ClearErrors
+        ExecWait '"$R1\${UNINSTALL_FILENAME}" /S /allusers _?=$R1' $0
+        ${If} ${Errors}
+          StrCpy $R2 "$(chisabotCrossModeFailedLaunch)"
+          Goto chisabotCrossModeFailed
+        ${EndIf}
+        DetailPrint "ChisaBot cross-mode cleanup: old uninstaller exit code=$0"
+        ${If} $0 != "0"
+          StrCpy $R2 "$(chisabotCrossModeFailedExitCode)$0"
+          Goto chisabotCrossModeFailed
+        ${EndIf}
+      ${Else}
+        ClearErrors
+        ExecShellWait "runas" "$R1\${UNINSTALL_FILENAME}" '/S /allusers _?=$R1' SW_HIDE
+        ${If} ${Errors}
+          StrCpy $R2 "$(chisabotCrossModeFailedLaunch)"
+          Goto chisabotCrossModeFailed
+        ${EndIf}
+        DetailPrint "ChisaBot cross-mode cleanup: elevated uninstaller finished"
+      ${EndIf}
+      ReadRegStr $R2 HKLM "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
+      ${If} $R2 != ""
+        DetailPrint "ChisaBot cross-mode cleanup: HKLM UninstallString still present"
+        StrCpy $R2 "$(chisabotCrossModeFailedKey)"
         Goto chisabotCrossModeFailed
       ${EndIf}
-      ReadRegStr $R0 HKLM "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
-      ${If} $R0 != ""
+      ReadRegStr $R2 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+      ${If} $R2 != ""
+        DetailPrint "ChisaBot cross-mode cleanup: HKLM InstallLocation still present"
+        StrCpy $R2 "$(chisabotCrossModeFailedKey)"
         Goto chisabotCrossModeFailed
       ${EndIf}
+      DetailPrint "ChisaBot cross-mode cleanup: old per-machine installation removed"
       Abort
 
       chisabotCrossModeDeclined:
+        DetailPrint "ChisaBot cross-mode cleanup: user declined"
         SendMessage $HWNDPARENT 0x408 -1 0
         Abort
 
       chisabotCrossModeFailed:
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(chisabotCrossModeFailed)"
+        DetailPrint "ChisaBot cross-mode cleanup failed: $R2"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(chisabotCrossModeFailed)$\r$\n$R2" /SD IDOK
         SendMessage $HWNDPARENT 0x408 -1 0
         Abort
     FunctionEnd
@@ -566,6 +598,9 @@ Var chisabotProgressValue
     LangString chisabotExtractFailed ${LANG_SIMPCHINESE} "写入程序文件失败，请检查磁盘空间后重试。"
     LangString chisabotCrossModeConfirm ${LANG_SIMPCHINESE} "检测到本机已为所有用户安装过 ChisaBot。$\r$\n改为仅为我安装需要先移除全用户安装（不会删除你的个人数据），是否继续？"
     LangString chisabotCrossModeFailed ${LANG_SIMPCHINESE} "移除全用户安装失败或已取消，请重试或先手动卸载「为所有用户安装」的 ChisaBot。"
+    LangString chisabotCrossModeFailedLaunch ${LANG_SIMPCHINESE} "无法启动旧卸载程序（可能取消了提权）。"
+    LangString chisabotCrossModeFailedExitCode ${LANG_SIMPCHINESE} "旧卸载程序退出码："
+    LangString chisabotCrossModeFailedKey ${LANG_SIMPCHINESE} "旧全用户安装的注册表信息仍然存在。"
   !endif
   !ifdef LANG_ENGLISH
     LangString chisabotStageExtract ${LANG_ENGLISH} "Extracting program files…"
@@ -574,6 +609,9 @@ Var chisabotProgressValue
     LangString chisabotExtractFailed ${LANG_ENGLISH} "Failed to write program files. Check free disk space and try again."
     LangString chisabotCrossModeConfirm ${LANG_ENGLISH} "ChisaBot was previously installed for all users.$\r$\nInstalling for me only requires removing the all-users installation first (your personal data is kept). Continue?"
     LangString chisabotCrossModeFailed ${LANG_ENGLISH} "Could not remove the all-users installation (cancelled or failed). Try again, or uninstall the all-users ChisaBot manually first."
+    LangString chisabotCrossModeFailedLaunch ${LANG_ENGLISH} "Could not start the old uninstaller (elevation may have been cancelled)."
+    LangString chisabotCrossModeFailedExitCode ${LANG_ENGLISH} "Old uninstaller exit code: "
+    LangString chisabotCrossModeFailedKey ${LANG_ENGLISH} "The old all-users installation registry entries are still present."
   !endif
   !insertmacro chisabotDefineProgressGlue
   !insertmacro chisabotDefineCrossModeCleanup
