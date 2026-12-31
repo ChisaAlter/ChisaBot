@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildDesktopLocalConfig } from "../src/config";
 import {
   buildDshNodeProbeInvocation,
   createManagedDshRuntimes,
@@ -148,6 +149,50 @@ test("CHISABOT_DSH_NODE pointing at process.execPath is served from the passive 
       parseNodeVersion(process.versions.node)?.version ?? null,
     );
     expect(passive.nodeSupported).toBe(true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("desktop-local sanitized config preserves CHISABOT_DSH_NODE for managed DSH", async () => {
+  const home = mkdtempSync(join(tmpdir(), "dsh-config-chain-"));
+  try {
+    const config = buildDesktopLocalConfig(
+      {
+        keyEncryptionKey: Buffer.alloc(32, 0x37).toString("base64"),
+        localSessionToken: "e".repeat(64),
+        databaseUrl: "pglite://memory",
+      },
+      {
+        PATH: process.env.PATH,
+        CHISABOT_DSH_NODE: process.execPath,
+        CHISABOT_DSH_HOME: "/cloud/dsh-home",
+        CHISABOT_DSH_ROOT: "/cloud/dsh-root",
+      },
+    );
+    expect(config.environment.CHISABOT_DSH_NODE).toBe(process.execPath);
+    expect(config.environment.CHISABOT_DSH_HOME).toBeUndefined();
+    expect(config.environment.CHISABOT_DSH_ROOT).toBeUndefined();
+    const probes: string[] = [];
+    const runtime = createManagedDshRuntimes({
+      root: home,
+      gatewayUrl: "http://127.0.0.1",
+      environment: config.environment,
+      probeNode: async (command) => {
+        probes.push(command);
+        return { version: "v24.24.0" };
+      },
+    });
+    const passive = await runtime.inspectPassive();
+    expect(probes).toEqual([]);
+    expect(passive.nodeVersion).toBe(
+      parseNodeVersion(process.versions.node)?.version ?? null,
+    );
+    expect(passive.nodeSupported).toBe(true);
+    const active = await runtime.checkNodeVersion({ refresh: true });
+    expect(probes).toEqual([process.execPath]);
+    expect(active.binary).toBe(process.execPath);
+    expect(active.supported).toBe(true);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
