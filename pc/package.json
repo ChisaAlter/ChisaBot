@@ -44,7 +44,16 @@
       "package.json",
       "node_modules/**/*"
     ],
-    "asar": true,
+    "asar": {
+      "smartUnpack": false
+    },
+    "asarUnpack": [
+      "**/*.node",
+      "**/*.dll",
+      "**/*.exe",
+      "**/node_modules/@vscode/ripgrep-*/bin/rg",
+      "**/spawn-helper"
+    ],
     "win": {
       "target": [
         "nsis",
@@ -61,6 +70,32 @@
         ],
         "rfc3161TimeStampServer": "http://timestamp.digicert.com"
       },
+      "files": [
+        {
+          "from": "build-stage/local-server/core",
+          "to": "local-server",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "build-stage/local-server/server-deps",
+          "to": "local-server/node_modules",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "build-stage/local-server/dsh-deps",
+          "to": "local-server/runtime/dsh/node_modules",
+          "filter": [
+            "**/*",
+            "!@deepseek-ai/libreoffice-kit-win32-*/**",
+            "!@deepseek-ai/libreoffice-kit-darwin-*/**",
+            "!@deepseek-ai/libreoffice-kit-linux-*/**"
+          ]
+        }
+      ],
       "extraResources": [
         {
           "from": "build/icons",
@@ -70,22 +105,15 @@
           ]
         },
         {
-          "from": "build-stage/local-server/core",
-          "to": "local-server"
-        },
-        {
-          "from": "build-stage/local-server/server-deps",
-          "to": "local-server/node_modules"
-        },
-        {
-          "from": "build-stage/local-server/dsh-deps",
-          "to": "local-server/runtime/dsh/node_modules"
+          "from": "build-stage/local-server/dsh-deps/@deepseek-ai/libreoffice-kit-win32-x64",
+          "to": "node_modules/@deepseek-ai/libreoffice-kit-win32-x64"
         }
       ]
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
+      "selectPerMachineByDefault": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
@@ -97,8 +125,7 @@
       ],
       "unicode": true,
       "include": "build/installer.nsh",
-      "artifactName": "ChisaBot-${version}-${arch}-setup.${ext}",
-      "selectPerMachineByDefault": false
+      "artifactName": "ChisaBot-${version}-${arch}-setup.${ext}"
     },
     "mac": {
       "target": [
@@ -121,6 +148,32 @@
         "NSScreenCaptureUsageDescription": "ChisaBot 需要截取窗口画面来展示桌面状态并执行你授权的桌面操作。",
         "NSCameraUsageDescription": "ChisaBot 仅在网页语音/视频功能请求时使用摄像头。"
       },
+      "files": [
+        {
+          "from": "build-stage/${arch}/local-server/core",
+          "to": "local-server",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "build-stage/${arch}/local-server/server-deps",
+          "to": "local-server/node_modules",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "build-stage/${arch}/local-server/dsh-deps",
+          "to": "local-server/runtime/dsh/node_modules",
+          "filter": [
+            "**/*",
+            "!@deepseek-ai/libreoffice-kit-win32-*/**",
+            "!@deepseek-ai/libreoffice-kit-darwin-*/**",
+            "!@deepseek-ai/libreoffice-kit-linux-*/**"
+          ]
+        }
+      ],
       "extraResources": [
         {
           "from": "build/icons",
@@ -130,16 +183,8 @@
           ]
         },
         {
-          "from": "build-stage/${arch}/local-server/core",
-          "to": "local-server"
-        },
-        {
-          "from": "build-stage/${arch}/local-server/server-deps",
-          "to": "local-server/node_modules"
-        },
-        {
-          "from": "build-stage/${arch}/local-server/dsh-deps",
-          "to": "local-server/runtime/dsh/node_modules"
+          "from": "build-stage/${arch}/local-server/dsh-deps/@deepseek-ai/libreoffice-kit-darwin-${arch}",
+          "to": "node_modules/@deepseek-ai/libreoffice-kit-darwin-${arch}"
         }
       ]
     },

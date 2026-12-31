@@ -94,7 +94,8 @@ export function resolveDshNodeBinary(
   return "node";
 }
 
-// Finder 启动时 PATH 往往只包含系统目录。DSH 原生模块需要独立 Node，不能用 Electron 代替。
+// Finder 启动时 PATH 往往只包含系统目录。桌面端由 local-server 管理器显式注入 CHISABOT_DSH_NODE
+// （Electron 二进制的 Node 模式），该值优先于这里的兜底独立 Node 路径。
 function desktopNodeFallbacks(
   env: Record<string, string | undefined>,
 ): string[] {
@@ -147,14 +148,40 @@ async function withAbortTimeout<T>(
   }
 }
 
+export type DshNodeProbeInvocation = {
+  command: string;
+  args: string[];
+  env: Record<string, string | undefined>;
+};
+
+/**
+ * DSH Host 与其 Node 版本探测统一走 Electron 内置 Node 模式（`ELECTRON_RUN_AS_NODE=1`）：
+ * 对 Electron 二进制（`ChisaBot.exe`）执行 `-v` 才返回内置 Node 版本而非拉起壳；普通 `node` 忽略该变量。
+ */
+export function buildDshNodeProbeInvocation(
+  nodeBin: string,
+  baseEnv: Record<string, string | undefined> = process.env,
+): DshNodeProbeInvocation {
+  return {
+    command: nodeBin,
+    args: ["-v"],
+    env: { ...baseEnv, ELECTRON_RUN_AS_NODE: "1" },
+  };
+}
+
 function defaultExecNodeVersion(
   nodeBin: string,
 ): Promise<{ version: string | null; error?: string }> {
+  const invocation = buildDshNodeProbeInvocation(nodeBin);
   return new Promise((resolveProbe) => {
     execFile(
-      nodeBin,
-      ["-v"],
-      { timeout: 5000, windowsHide: true },
+      invocation.command,
+      invocation.args,
+      {
+        timeout: 5000,
+        windowsHide: true,
+        env: invocation.env,
+      },
       (err, stdout) => {
         if (err) {
           resolveProbe({
@@ -422,11 +449,11 @@ export function createManagedDshRuntimes(options: {
         "LANG",
         "LC_ALL",
       ],
-      { CHISABOT_DSH_HOME: home },
+      { CHISABOT_DSH_HOME: home, ELECTRON_RUN_AS_NODE: "1" },
     );
     // Runtime lifetime outlives a web-server observer. The private home/token is the reconnect path.
     const log = await open(join(home, "host.log"), "a", 0o600);
-    const child = spawn(nodeProbe.binary, [source], {
+    const child = spawn(nodeProbe.binary, ["--expose-internals", source], {
       cwd: home,
       env: environment,
       detached: true,
