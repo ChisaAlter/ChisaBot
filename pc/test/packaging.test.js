@@ -954,6 +954,29 @@ describe("node-pty native pruning (target platform/arch prebuilds, no .pdb)", ()
 
 describe("verifyPackagedLocalServer (app.asar + app.asar.unpacked + external native engine)", () => {
   const asar = require("@electron/asar");
+  const dshPatches = require("../../runtime/dsh/scripts/apply-dsh-patches.cjs");
+
+  function writePatchedDshAppBoot(core, { patched = true, version = dshPatches.DSH_APP_BOOT_VERSION } = {}) {
+    const bootDir = path.join(
+      core,
+      "runtime",
+      "dsh",
+      "node_modules",
+      "@deepseek-ai",
+      "dsh-app-boot",
+    );
+    writeFile(
+      path.join(bootDir, "package.json"),
+      JSON.stringify({ name: dshPatches.DSH_APP_BOOT_PACKAGE, version }),
+    );
+    for (const rel of dshPatches.DSH_APP_BOOT_PATCH_FILES) {
+      writeFile(
+        path.join(bootDir, ...rel.split("/")),
+        `// fixture ${rel}\n${patched ? dshPatches.DSH_APP_BOOT_REPLACEMENT : dshPatches.DSH_APP_BOOT_ANCHOR}\n`,
+      );
+    }
+    return bootDir;
+  }
 
   function populateAsarSource(asarSrc, { mutate } = {}) {
     const core = path.join(asarSrc, "local-server");
@@ -1008,6 +1031,7 @@ describe("verifyPackagedLocalServer (app.asar + app.asar.unpacked + external nat
       ),
       JSON.stringify({ name: "@deepseek-ai/dsh", version: "1.0.0" }),
     );
+    writePatchedDshAppBoot(core);
     writeFile(
       path.join(
         core,
@@ -1340,6 +1364,50 @@ describe("verifyPackagedLocalServer (app.asar + app.asar.unpacked + external nat
     );
   });
 
+  test("rejects an unpatched or version-mismatched dsh-app-boot inside app.asar", async () => {
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-boot-unpatched-"), {
+            mutate: (core) => writePatchedDshAppBoot(core, { patched: false }),
+          }),
+        ),
+      /app\.asar 内 @deepseek-ai\/dsh-app-boot\/lib\/index\.js 未应用或损坏 ChisaBot Electron Node 模式补丁（marker=0）/,
+    );
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-boot-version-"), {
+            mutate: (core) => writePatchedDshAppBoot(core, { version: "0.2.3" }),
+          }),
+        ),
+      /app\.asar 内 @deepseek-ai\/dsh-app-boot 版本不匹配：期望 0\.2\.2-rc\.1，实际 0\.2\.3/,
+    );
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-boot-worker-"), {
+            mutate: (core) => {
+              fs.rmSync(
+                path.join(
+                  core,
+                  "runtime",
+                  "dsh",
+                  "node_modules",
+                  "@deepseek-ai",
+                  "dsh-app-boot",
+                  "lib",
+                  "worker",
+                  "profile-resolution-bootstrap.js",
+                ),
+              );
+            },
+          }),
+        ),
+      /app\.asar 缺少 local-server\/runtime\/dsh\/node_modules\/@deepseek-ai\/dsh-app-boot\/lib\/worker\/profile-resolution-bootstrap\.js/,
+    );
+  });
+
   test("rejects a resources directory without a valid app.asar", () => {
     const resources = makeTempDir("chisabot-pkg-noasar-");
     assert.throws(() => verify(resources), /缺少有效的 app\.asar/);
@@ -1458,6 +1526,9 @@ describe("verifyPackagedLocalServer (app.asar + app.asar.unpacked + external nat
       "local-server\\extension\\manifest.json",
       "local-server\\extension\\chisabot-chrome-extension.zip",
       "local-server\\runtime\\dsh\\package.json",
+      "local-server\\runtime\\dsh\\node_modules\\@deepseek-ai\\dsh-app-boot\\package.json",
+      "local-server\\runtime\\dsh\\node_modules\\@deepseek-ai\\dsh-app-boot\\lib\\index.js",
+      "local-server\\runtime\\dsh\\node_modules\\@deepseek-ai\\dsh-app-boot\\lib\\worker\\profile-resolution-bootstrap.js",
     ]);
     for (const rel of seen) {
       assert.equal(rel.includes("/"), false, `expected native separators: ${rel}`);
@@ -1715,6 +1786,40 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
       installerNsh.match(/!insertmacro chisabotResolveInstallMode/g).length,
       1,
     );
+
+    // 纯净环境（HKCU/HKLM 都无安装）首屏文案必须是「全新安装」：交互式默认分支不得硬写
+    // $hasPerUserInstallation/$hasPerMachineInstallation=1，必须保留按真实注册表检测出的值。
+    assert.match(installerNsh, /!macro chisabotDetectExistingInstalls/);
+    assert.match(
+      installerNsh,
+      /!macro chisabotDetectExistingInstalls[\s\S]*?StrCpy \$hasPerMachineInstallation "0"[\s\S]*?StrCpy \$hasPerUserInstallation "0"[\s\S]*?ReadRegStr \$R1 HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation[\s\S]*?ReadRegStr \$R1 HKLM "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/,
+    );
+    assert.match(
+      installerNsh,
+      /!insertmacro setInstallModePerUser\s+chisabotResolveModeDone:/,
+    );
+    assert.equal(
+      installerNsh.match(/StrCpy \$hasPerUserInstallation "1"/g).length,
+      2,
+      "只有真实检测到 HKCU 安装（检测宏 + 静默 HKCU 分支）才置 hasPerUserInstallation=1",
+    );
+    assert.equal(
+      installerNsh.match(/StrCpy \$hasPerMachineInstallation "1"/g).length,
+      3,
+      "只有真实检测到 HKLM 安装（检测宏 + 静默分支）或静默 /allusers 强制提权才置 hasPerMachineInstallation=1",
+    );
+    assert.match(
+      installerNsh,
+      /!insertmacro setInstallModePerAllUsers\s+!insertmacro chisabotDetectExistingInstalls\s+\$\{if\} \$\{Silent\}\s+StrCpy \$hasPerMachineInstallation "1"\s+\$\{endIf\}\s+Goto chisabotResolveModeDone/,
+    );
+    assert.match(
+      installerNsh,
+      /!insertmacro setInstallModePerUser\s+!insertmacro chisabotDetectExistingInstalls\s+StrCpy \$hasPerMachineInstallation "0"\s+Goto chisabotResolveModeDone/,
+    );
+    assert.match(
+      installerNsh,
+      /!insertmacro setInstallModePerUser\s+StrCpy \$hasPerMachineInstallation "0"\s+StrCpy \$hasPerUserInstallation "0"\s+Goto chisabotResolveModeDone/,
+    );
   });
 
   test("CI verifies packaged resources for win/mac and smokes both installer modes", () => {
@@ -1766,5 +1871,153 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
     assert.match(smoke, /Unexpected install registry key in \$otherHive/);
     assert.match(smoke, /UninstallString missing \/\$Mode/);
     assert.match(smoke, /Install registry key still present after uninstall/);
+  });
+});
+
+describe("DSH install patches during staging (dsh-app-boot Electron Node mode)", () => {
+  const dshPatches = require("../../runtime/dsh/scripts/apply-dsh-patches.cjs");
+
+  function buildDshPatchRepo() {
+    const repo = makeTempDir("chisabot-dsh-patch-repo-");
+    const dshRoot = path.join(repo, "runtime", "dsh");
+    writeFile(path.join(dshRoot, "src", "start.mjs"), "console.log('dsh');\n");
+    writeFile(
+      path.join(dshRoot, "package.json"),
+      JSON.stringify({
+        name: "@chisabot/dsh-runtime",
+        version: "0.1.0",
+        dependencies: { "@deepseek-ai/dsh": "0.2.2-rc.1" },
+      }),
+    );
+    writeFile(
+      path.join(dshRoot, "node_modules", "@deepseek-ai", "dsh", "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.1" }),
+    );
+    const bootDir = path.join(
+      dshRoot,
+      "node_modules",
+      "@deepseek-ai",
+      "dsh-app-boot",
+    );
+    writeFile(
+      path.join(bootDir, "package.json"),
+      JSON.stringify({
+        name: dshPatches.DSH_APP_BOOT_PACKAGE,
+        version: dshPatches.DSH_APP_BOOT_VERSION,
+      }),
+    );
+    for (const rel of dshPatches.DSH_APP_BOOT_PATCH_FILES) {
+      writeFile(
+        path.join(bootDir, ...rel.split("/")),
+        `// source ${rel}\n${dshPatches.DSH_APP_BOOT_ANCHOR}\n\treturn {};\n}\n`,
+      );
+    }
+    return repo;
+  }
+
+  test("staging applies the patch to the staged copy and verifyLocalServerDir fails closed when it is missing", () => {
+    const repo = buildDshPatchRepo();
+    const stageRoot = path.join(makeTempDir("chisabot-dsh-patch-stage-"), "local-server");
+    populateLocalServerFixture(stageRoot, { layout: "staged-flat" });
+
+    stageLocalServer.stageDshRuntimeOnly({
+      repoRoot: repo,
+      targetDir: stageRoot,
+      targetPlatform: "win32",
+      targetArch: "x64",
+    });
+    const stagedBoot = path.join(
+      stageRoot,
+      "dsh-deps",
+      "@deepseek-ai",
+      "dsh-app-boot",
+    );
+    for (const rel of dshPatches.DSH_APP_BOOT_PATCH_FILES) {
+      const source = fs.readFileSync(
+        path.join(stagedBoot, ...rel.split("/")),
+        "utf8",
+      );
+      assert.equal(
+        source.split(dshPatches.DSH_APP_BOOT_PATCH_MARKER).length - 1,
+        1,
+      );
+      assert.equal(source.includes(dshPatches.DSH_APP_BOOT_ANCHOR), false);
+      assert.match(source, /loadBuiltin\("internal\/modules\/esm\/loader"\)/);
+    }
+    assert.equal(
+      stageLocalServer.verifyLocalServerDir(stageRoot, {
+        requireDshRuntime: true,
+        targetPlatform: "win32",
+        targetArch: "x64",
+      }).hasDshRuntime,
+      true,
+    );
+    // 幂等：再次应用不改变内容
+    const before = fs.readFileSync(
+      path.join(stagedBoot, "lib", "index.js"),
+      "utf8",
+    );
+    assert.equal(
+      stageLocalServer.applyStagedDshPatches(path.join(stageRoot, "dsh-deps")),
+      true,
+    );
+    assert.equal(
+      fs.readFileSync(path.join(stagedBoot, "lib", "index.js"), "utf8"),
+      before,
+    );
+
+    // 暂存产物未打补丁（如被手工替换回上游文件）时 verify-dir 必须失败
+    writeFile(
+      path.join(stagedBoot, "lib", "worker", "profile-resolution-bootstrap.js"),
+      `// reverted\n${dshPatches.DSH_APP_BOOT_ANCHOR}\n\treturn {};\n}\n`,
+    );
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(stageRoot, {
+          requireDshRuntime: true,
+          targetPlatform: "win32",
+          targetArch: "x64",
+        }),
+      /@deepseek-ai\/dsh-app-boot\/lib\/worker\/profile-resolution-bootstrap\.js 未应用或损坏 ChisaBot Electron Node 模式补丁/,
+    );
+    assert.equal(
+      stageLocalServer.applyStagedDshPatches(path.join(stageRoot, "dsh-deps")),
+      true,
+    );
+    assert.equal(
+      stageLocalServer.verifyLocalServerDir(stageRoot, {
+        requireDshRuntime: true,
+        targetPlatform: "win32",
+        targetArch: "x64",
+      }).hasDshRuntime,
+      true,
+    );
+  });
+
+  test("staging fails closed when dsh-app-boot anchors drift", () => {
+    const repo = buildDshPatchRepo();
+    const bootIndex = path.join(
+      repo,
+      "runtime",
+      "dsh",
+      "node_modules",
+      "@deepseek-ai",
+      "dsh-app-boot",
+      "lib",
+      "index.js",
+    );
+    writeFile(bootIndex, "// upstream changed internalModules\n");
+    const stageRoot = path.join(makeTempDir("chisabot-dsh-patch-drift-"), "local-server");
+    populateLocalServerFixture(stageRoot, { layout: "staged-flat" });
+    assert.throws(
+      () =>
+        stageLocalServer.stageDshRuntimeOnly({
+          repoRoot: repo,
+          targetDir: stageRoot,
+          targetPlatform: "win32",
+          targetArch: "x64",
+        }),
+      /锚点不唯一或缺失（预期恰好 1 处，实际 0 处）/,
+    );
   });
 });

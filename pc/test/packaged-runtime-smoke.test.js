@@ -53,6 +53,7 @@ describe("scripts/smoke-packaged-runtime.js fixture & probe parsing", () => {
         "local-server/runtime/dsh/src/client.mjs",
         "local-server/runtime/dsh/src/readiness.mjs",
         "local-server/runtime/dsh/worker.cjs",
+        "expose-internals.mjs",
       ]) {
         assert.ok(
           fs.existsSync(path.join(appDir, rel)) &&
@@ -101,6 +102,22 @@ describe("scripts/smoke-packaged-runtime.js fixture & probe parsing", () => {
       assert.match(localServer, /"asar-stat:ok"/);
       assert.match(localServer, /"upward-resolve:ok"/);
       assert.match(localServer, /"asar-worker:ok"/);
+      // --expose-internals 探针必须覆盖 DSH Host 补丁依赖的 5 个 Node 内部模块。
+      const exposeProbe = fs.readFileSync(
+        path.join(appDir, "expose-internals.mjs"),
+        "utf8",
+      );
+      for (const id of [
+        "internal/modules/esm/loader",
+        "internal/modules/cjs/loader",
+        "internal/modules/helpers",
+        "internal/modules/esm/utils",
+        "internal/modules/esm/resolve",
+      ]) {
+        assert.equal(exposeProbe.includes(id), true, `probe missing ${id}`);
+      }
+      assert.match(exposeProbe, /createRequire\(import\.meta\.url\)/);
+      assert.match(exposeProbe, /requireFromHere\(id\)/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

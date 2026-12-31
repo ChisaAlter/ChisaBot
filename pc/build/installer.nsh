@@ -234,20 +234,37 @@ Var chisabotProgressBar
 !macroend
 !endif
 
+; 按真实注册表（HKCU/HKLM 的 InstallLocation）重置 $hasPerUserInstallation / $hasPerMachineInstallation。
+; 这两个变量被 multiUserUi 的 InstModeChange 用来决定 InstallMode 页说明文案（「已存在安装」/「全新安装」），
+; 只有确实存在旧安装时才置 "1"，纯净环境必须保持 "0"。
+!macro chisabotDetectExistingInstalls
+  StrCpy $hasPerMachineInstallation "0"
+  StrCpy $hasPerUserInstallation "0"
+  ReadRegStr $R1 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${if} $R1 != ""
+    StrCpy $hasPerUserInstallation "1"
+  ${endIf}
+  ReadRegStr $R1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${if} $R1 != ""
+    StrCpy $hasPerMachineInstallation "1"
+  ${endIf}
+!macroend
+
 ; 安装模式归一化（唯一决策点，仅在 customInit 里调用一次，紧跟 initMultiUser 之后）：
 ;   A. 提权内部子进程：固定 All Users（只服务用户主动选择的全用户安装）；
-;   B. 命令行显式 /allusers 或 /currentuser：按标志；
+;   B. 命令行显式 /allusers 或 /currentuser：按标志（has* 按真实注册表，仅静默 /allusers 强制
+;      $hasPerMachineInstallation=1 以触发静默提权；/currentuser 清零 $hasPerMachineInstallation 防误提权）；
 ;   C. 静默运行：HKCU 有安装 → per-user（并清零 $hasPerMachineInstallation，避免触发 UAC_RunElevated）；
-;      HKCU 无、HKLM 有 → per-machine；都没有 → per-user；
-;   D. 交互式向导：一律先按 per-user（首屏默认勾选「仅为我安装」，即使 HKLM 有残留键）。
+;      HKCU 无、HKLM 有 → per-machine；都没有 → per-user（has* 均保持 "0"）；
+;   D. 交互式向导：一律先按 per-user（首屏默认勾选「仅为我安装」，即使 HKLM 有残留键），
+;      但 $hasPerUserInstallation / $hasPerMachineInstallation 保留按真实注册表算出的值，
+;      纯净首屏文案显示「全新安装」而不是「已存在安装」。
 ; 四个分支互斥，同一时刻只走一支。
 !macro chisabotResolveInstallMode
   !ifndef INSTALL_MODE_PER_ALL_USERS
     ${if} ${UAC_IsInnerInstance}
     ${andIf} ${UAC_IsAdmin}
       !insertmacro setInstallModePerAllUsers
-      StrCpy $hasPerMachineInstallation "1"
-      StrCpy $hasPerUserInstallation "0"
       Goto chisabotResolveModeDone
     ${endIf}
 
@@ -268,21 +285,23 @@ Var chisabotProgressBar
 
     ${if} $R2 == "allusers"
       !insertmacro setInstallModePerAllUsers
-      StrCpy $hasPerMachineInstallation "1"
-      StrCpy $hasPerUserInstallation "0"
+      !insertmacro chisabotDetectExistingInstalls
+      ${if} ${Silent}
+        StrCpy $hasPerMachineInstallation "1"
+      ${endIf}
       Goto chisabotResolveModeDone
     ${endIf}
     ${if} $R2 == "currentuser"
       !insertmacro setInstallModePerUser
+      !insertmacro chisabotDetectExistingInstalls
       StrCpy $hasPerMachineInstallation "0"
-      StrCpy $hasPerUserInstallation "1"
       Goto chisabotResolveModeDone
     ${endIf}
     ${if} $R2 == "both"
       DetailPrint "Both /allusers and /currentuser were given; installing for the current user only."
       !insertmacro setInstallModePerUser
+      !insertmacro chisabotDetectExistingInstalls
       StrCpy $hasPerMachineInstallation "0"
-      StrCpy $hasPerUserInstallation "1"
       Goto chisabotResolveModeDone
     ${endIf}
 
@@ -303,13 +322,11 @@ Var chisabotProgressBar
       ${endIf}
       !insertmacro setInstallModePerUser
       StrCpy $hasPerMachineInstallation "0"
-      StrCpy $hasPerUserInstallation "1"
+      StrCpy $hasPerUserInstallation "0"
       Goto chisabotResolveModeDone
     ${endIf}
 
     !insertmacro setInstallModePerUser
-    StrCpy $hasPerMachineInstallation "0"
-    StrCpy $hasPerUserInstallation "1"
     chisabotResolveModeDone:
   !endif
 !macroend

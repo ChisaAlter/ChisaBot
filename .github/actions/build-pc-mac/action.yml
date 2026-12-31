@@ -94,10 +94,12 @@ runs:
         cp -R build-stage/local-server build-stage/arm64/local-server
         cp -R build-stage/local-server build-stage/x64/local-server
         npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=arm64
+        node ../runtime/dsh/scripts/apply-dsh-patches.cjs
         chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
         node scripts/stage-local-server.js --stage-dsh-only --target build-stage/arm64/local-server --target-platform darwin --target-arch arm64
         node scripts/stage-local-server.js --verify-dir build-stage/arm64/local-server --target-platform darwin --target-arch arm64
         npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=x64
+        node ../runtime/dsh/scripts/apply-dsh-patches.cjs
         chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
         node scripts/stage-local-server.js --stage-dsh-only --target build-stage/x64/local-server --target-platform darwin --target-arch x64
         node scripts/stage-local-server.js --verify-dir build-stage/x64/local-server --target-platform darwin --target-arch x64

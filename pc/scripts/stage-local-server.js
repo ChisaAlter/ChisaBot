@@ -41,6 +41,35 @@ function resolvePackagedPathBudget(targetPlatform) {
     ? MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN
     : MAX_PACKAGED_RELATIVE_PATH_LEN;
 }
+
+/** ChisaBot DSH 补丁模块（@deepseek-ai/dsh-app-boot Electron Node 模式补丁，单一实现）。 */
+function loadDshPatchesModule() {
+  return require(
+    path.join(REPO_ROOT, "runtime", "dsh", "scripts", "apply-dsh-patches.cjs"),
+  );
+}
+
+function stagedDshAppBootDir(stagedNodeModulesDir) {
+  return path.join(stagedNodeModulesDir, "@deepseek-ai", "dsh-app-boot");
+}
+
+/** 暂存 DSH 运行时后对暂存副本幂等应用补丁（源 node_modules 未打补丁时也能产出正确产物）。 */
+function applyStagedDshPatches(stagedNodeModulesDir) {
+  if (!fs.existsSync(stagedDshAppBootDir(stagedNodeModulesDir))) return false;
+  loadDshPatchesModule().applyDshPatches({
+    nodeModulesDir: stagedNodeModulesDir,
+  });
+  return true;
+}
+
+/** 校验暂存的 DSH 运行时已应用补丁（@deepseek-ai/dsh-app-boot 存在时 fail-closed）。 */
+function verifyStagedDshPatches(stagedNodeModulesDir) {
+  if (!fs.existsSync(stagedDshAppBootDir(stagedNodeModulesDir))) return false;
+  loadDshPatchesModule().verifyDshPatches({
+    nodeModulesDir: stagedNodeModulesDir,
+  });
+  return true;
+}
 /**
  * ChisaBot 内置 DSH 采用无头 `hostProfile`（`bundles: []`），永不加载实验性 Web Inspector 的
  * Chrome DevTools 静态前端资源（其中 `issues_manager/descriptions/*.md` 相对路径长达 210 字符，
@@ -343,6 +372,7 @@ function stageDshRuntimeTree(
       return false;
     },
   });
+  applyStagedDshPatches(layout.dshDepsDir);
 
   return {
     entry: "runtime/dsh/src/start.mjs",
@@ -1073,6 +1103,7 @@ function verifyLocalServerDir(
         );
       }
     }
+    verifyStagedDshPatches(dshDepsDir);
     hasDshRuntime = true;
     dshVersion = String(
       dshPkg.dependencies?.["@deepseek-ai/dsh"] ||
@@ -1315,6 +1346,26 @@ function verifyPackagedLocalServer(
     );
   }
 
+  const bootPrefix =
+    "local-server/runtime/dsh/node_modules/@deepseek-ai/dsh-app-boot/";
+  if (entrySet.has(`${bootPrefix}package.json`)) {
+    const patches = loadDshPatchesModule();
+    const bootPkg = readAsarJson(`${bootPrefix}package.json`);
+    if (bootPkg?.version !== patches.DSH_APP_BOOT_VERSION) {
+      throw new Error(
+        `app.asar 内 @deepseek-ai/dsh-app-boot 版本不匹配：期望 ${patches.DSH_APP_BOOT_VERSION}，实际 ${String(bootPkg?.version)}`,
+      );
+    }
+    for (const rel of patches.DSH_APP_BOOT_PATCH_FILES) {
+      const fileRel = `${bootPrefix}${rel}`;
+      requireEntry(fileRel);
+      patches.assertPatchedSource(
+        readAsarFile(fileRel).toString("utf8"),
+        `app.asar 内 @deepseek-ai/dsh-app-boot/${rel}`,
+      );
+    }
+  }
+
   const foreignNativeInAsar = entries.find((entry) =>
     /^local-server\/runtime\/dsh\/node_modules\/@deepseek-ai\/libreoffice-kit-(win32|darwin|linux)-(x64|arm64)\//.test(
       entry,
@@ -1524,6 +1575,8 @@ module.exports = {
   toAsarPath,
   normalizeAsarEntry,
   extractAsarFile,
+  applyStagedDshPatches,
+  verifyStagedDshPatches,
   assertPackagedPathBudget,
   buildWinCmdInvocation,
   collectRequiredNativeOptionalDeps,

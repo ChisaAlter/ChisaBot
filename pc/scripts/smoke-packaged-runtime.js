@@ -15,6 +15,8 @@
  *   3. asar 内 `local-server/` 打包布局（server.mjs + runtime/dsh）：`statSync`/`realpathSync` 普通文件校验、
  *      从 asar 向上解析兄弟目录 `resources/node_modules` 的包（libreoffice-kit 原生引擎同款查找）、
  *      以及 `new Worker(new URL("./worker.cjs", import.meta.url))` 从 asar 内引导 worker；
+ *   3.5 Electron Node 模式 `--expose-internals`：验证 DSH Host 补丁（dsh-app-boot internalModules）
+ *      依赖的 5 个 Node 内部模块在真实 Electron 45 下可从 asar 内用 createRequire(...)(...) 加载；
  *   4. 宿主注入面：`NODE_OPTIONS=--permission` 必须让关键路径失败（证明风险真实存在、冒烟不是空转），
  *      且不带 NODE_OPTIONS 时同一路径必须通过（证明剥离策略有效时产物可用）。
  *
@@ -261,6 +263,32 @@ console.log(JSON.stringify(results));
 process.exit(results.some((r) => r.includes("FAIL") || r.includes("missing")) ? 1 : 0);
 `,
   );
+  // expose-internals.mjs：验证 Electron Node 模式 --expose-internals 下 DSH Host 补丁依赖的 5 个内部模块。
+  fs.writeFileSync(
+    path.join(appDir, "expose-internals.mjs"),
+    `import { createRequire } from "node:module";
+const requireFromHere = createRequire(import.meta.url);
+const ids = [
+  "internal/modules/esm/loader",
+  "internal/modules/cjs/loader",
+  "internal/modules/helpers",
+  "internal/modules/esm/utils",
+  "internal/modules/esm/resolve",
+];
+const results = [];
+for (const id of ids) {
+  try {
+    const mod = requireFromHere(id);
+    results.push(mod && typeof mod === "object" ? id + ":ok" : id + ":FAIL:empty");
+  } catch (error) {
+    results.push(id + ":FAIL:" + (error.code || error.message));
+  }
+}
+console.log(JSON.stringify(results));
+process.exit(results.some((r) => r.includes("FAIL")) ? 1 : 0);
+`,
+  );
+
   fs.writeFileSync(
     path.join(appDir, "worker-extract.mjs"),
     `import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -311,14 +339,14 @@ function packAsar(asarBin, appDir, outFile) {
 function runAsarEntry(
   electronBin,
   entryInsideAsar,
-  { extraEnv = {}, timeoutMs = 20_000 } = {},
+  { extraEnv = {}, extraArgs = [], timeoutMs = 20_000 } = {},
 ) {
   const env = {
     ...process.env,
     ...extraEnv,
     ELECTRON_RUN_AS_NODE: "1",
   };
-  return spawnSync(electronBin, [entryInsideAsar], {
+  return spawnSync(electronBin, [...extraArgs, entryInsideAsar], {
     env,
     encoding: "utf8",
     timeout: timeoutMs,
@@ -457,6 +485,19 @@ function smokePackagedRuntime({ printOnly = false } = {}) {
       "asar 内 local-server 打包布局（stat/realpath + 向上解析 + worker）",
     );
     ok(`asar local-server 布局通过：${localServerEntries.join(", ")}`);
+
+    // 2.8 Electron Node 模式 --expose-internals：DSH Host 补丁（dsh-app-boot internalModules）依赖的
+    //     5 个 Node 内部模块必须能从 asar 内用 createRequire(...)(...) 加载。
+    const exposeResult = runAsarEntry(
+      electronBin,
+      path.join(asarPath, "expose-internals.mjs"),
+      { extraArgs: ["--expose-internals"] },
+    );
+    const exposeEntries = assertProbeOk(
+      exposeResult,
+      "Electron Node 模式 --expose-internals 内部模块加载（dsh-app-boot 补丁依赖）",
+    );
+    ok(`Electron --expose-internals 内部模块加载通过：${exposeEntries.join(", ")}`);
 
     // 3. 注入面对照：NODE_OPTIONS=--permission 必须让同一路径失败。
     //    若此处不失败，说明 Node/Electron 行为变化使风险模型失效，冒烟脚本本身需要重估。

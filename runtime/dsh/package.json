@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node src/start.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "postinstall": "node scripts/apply-dsh-patches.cjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.1.0",

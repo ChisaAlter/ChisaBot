@@ -54,6 +54,10 @@ jobs:
         run: bun install --frozen-lockfile --omit=peer
       - name: Install DSH runtime test dependencies
         run: npm --prefix runtime/dsh ci --ignore-scripts --no-audit --no-fund
+      - name: Apply ChisaBot DSH install patches
+        run: node runtime/dsh/scripts/apply-dsh-patches.cjs
+      - name: Install PC client dependencies (packaging tests)
+        run: npm --prefix pc ci --ignore-scripts --no-audit --no-fund
       - name: App build (generates routeTree.gen.ts)
         run: bun run --filter app build
       - name: Cache Playwright Chromium
@@ -154,6 +158,10 @@ jobs:
         run: bun install --frozen-lockfile --omit=peer
       - name: Install DSH runtime test dependencies
         run: npm --prefix runtime/dsh ci --ignore-scripts --no-audit --no-fund
+      - name: Apply ChisaBot DSH install patches
+        run: node runtime/dsh/scripts/apply-dsh-patches.cjs
+      - name: Install PC client dependencies (packaging tests)
+        run: npm --prefix pc ci --ignore-scripts --no-audit --no-fund
       - name: App build (generates routeTree.gen.ts)
         run: bun run --filter app build
       - name: Cache Playwright Chromium
@@ -317,6 +325,8 @@ jobs:
       - run: bun install --frozen-lockfile --omit=peer --linker hoisted
       - name: Install DSH runtime production dependencies
         run: npm --prefix runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=linux --cpu=x64
+      - name: Apply ChisaBot DSH install patches
+        run: node runtime/dsh/scripts/apply-dsh-patches.cjs
       - name: Build Chrome companion extension
         run: bun run build:extension
       - name: Verify DSH compatibility, ESM imports, and desktop local-server staging
