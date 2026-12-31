@@ -86,8 +86,8 @@ export function GlassAvatar({
 }
 
 /**
- * 顶栏：桌面聊天为唯一一条顶栏，左品牌、左栏收起态展开键在左，工作台开关固定在右侧动作组末尾；
- * 窄窗 / 手机顶栏左侧 ☰ 打开左栏抽屉，工作台开关同样固定在右侧动作组末尾，不跑进左上角。
+ * 桌面聊天的右上角浮层（窗控 + 工作台开关 + 运行模式告警）：叠在舞台右上角与聊天标题行同行，
+ * 不占普通流高度；窄窗 / 手机仍由 GlassTopBar 提供顶部抽屉栏。
  */
 /**
  * 顶栏右上角 PC 窗口按钮订阅层：把 `useDesktopWindow()` 下沉到这层，
@@ -154,6 +154,34 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
   );
 });
 
+export const ChatWindowControls = memo(function ChatWindowControls({
+  workbenchAvailable = true,
+}: {
+  workbenchAvailable?: boolean;
+}) {
+  const bridge = desktopWindow();
+  const handleHeaderDoubleClick = bridge
+    ? (event: ReactMouseEvent<HTMLElement>) => {
+        if ((event.target as HTMLElement).closest("a,button,input,label")) return;
+        triggerMaximizeToggle(bridge);
+      }
+    : undefined;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理双击事件，键盘入口在内部按钮上
+    <header
+      className="glass-topbar a-topbar chat-window-controls"
+      data-scope="app"
+      onDoubleClick={handleHeaderDoubleClick}
+    >
+      <div className="glass-topbar-end a-top-right">
+        <TopBarRuntimeModeBadge />
+        {workbenchAvailable ? <TopBarWorkbenchToggle /> : null}
+        {bridge ? <TopBarWindowControls /> : null}
+      </div>
+    </header>
+  );
+});
+
 export const GlassTopBar = memo(function GlassTopBar({
   scope = "app",
   workbenchAvailable = scope === "app",
@@ -212,33 +240,9 @@ export const GlassTopBar = memo(function GlassTopBar({
       </>
     );
   }
-  if (scope === "app" && workbenchAvailable && !mobile) {
-    // 桌面聊天唯一顶栏：左侧品牌与左栏开关，右侧动作组末尾固定工作台开关（开合都在）与窗口按钮。
-    return (
-      // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 双击事件，键盘入口在内部按钮上
-      <header
-        className="glass-topbar a-topbar shell-chat-topbar"
-        data-scope={scope}
-        data-sidebar={sidebar ? sidebar.state : undefined}
-        data-winctrls={winCtrlsCount}
-        onDoubleClick={handleHeaderDoubleClick}
-      >
-        <div className="shell-chat-topbar-start glass-topbar-start">
-          {collapsed ? (
-            <RosterToggle className="ico-btn" scope="app" />
-          ) : (
-            <span className="glass-brand">
-              <BrandMark />
-            </span>
-          )}
-        </div>
-        <div className="glass-topbar-end a-top-right shell-topbar-end">
-          <TopBarRuntimeModeBadge />
-          <TopBarWorkbenchToggle />
-          {bridge ? <TopBarWindowControls /> : null}
-        </div>
-      </header>
-    );
+  if (scope === "app" && !mobile) {
+    // 桌面聊天不渲染普通流顶栏：窗控与工作台开关由舞台右上角的 ChatWindowControls 浮层承担。
+    return null;
   }
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上

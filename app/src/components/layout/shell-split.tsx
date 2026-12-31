@@ -14,6 +14,7 @@ import {
   readStoredPreference,
   writeStoredPreference,
 } from "@/lib/preference-storage";
+import { cn } from "@/lib/utils";
 
 export const SHELL_WIDTHS_STORAGE_KEY = "chisabot:shell-split-widths:v1";
 export const LEFT_RAIL_MIN_PX = 220;
@@ -205,11 +206,13 @@ export function ShellSplit({
 
   const leftResizeEnabled = scope === "app" && !leftCollapsed;
   const rightResizeEnabled = !rightCollapsed;
+  const appCards = scope === "app" && !mobile;
 
   return (
     <Group
       id="shell-split-group"
       className="glass-body a-body shell-split-group flex min-h-0 min-w-0 flex-1"
+      data-app-cards={appCards ? "true" : undefined}
       data-scope={scope}
       orientation="horizontal"
       onLayoutChanged={onLayoutChanged}
@@ -251,9 +254,20 @@ export function ShellSplit({
         id="shell-stage-panel"
         className="shell-stage-panel"
         minSize={mobile ? 0 : STAGE_MIN_WIDTH_PX}
-        style={{ overflow: "hidden" }}
+        style={{ overflow: appCards ? "visible" : "hidden" }}
       >
-        {children}
+        {appCards ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="shell-stage-card"
+              data-surface="panel"
+            />
+            <div className="shell-stage-content">{children}</div>
+          </>
+        ) : (
+          children
+        )}
       </Panel>
       {right ? (
         <>
@@ -272,16 +286,28 @@ export function ShellSplit({
             minSize={rightCollapsed ? 0 : RIGHT_RAIL_MIN_PX}
             onResize={onRightResize}
             panelRef={rightPanelRef}
-            style={{ overflow: "hidden" }}
+            style={{ overflow: appCards ? "visible" : "hidden" }}
           >
-            <div
-              className={rightHidden ? "hidden" : "contents"}
-              data-right-hidden={rightHidden ? "true" : undefined}
-            >
-              <KeptVisibleContext value={!rightHidden}>
-                {right}
-              </KeptVisibleContext>
-            </div>
+            {appCards ? (
+              <div
+                className={cn("shell-right-card", rightHidden && "hidden")}
+                data-right-hidden={rightHidden ? "true" : undefined}
+                data-surface="panel"
+              >
+                <KeptVisibleContext value={!rightHidden}>
+                  {right}
+                </KeptVisibleContext>
+              </div>
+            ) : (
+              <div
+                className={rightHidden ? "hidden" : "contents"}
+                data-right-hidden={rightHidden ? "true" : undefined}
+              >
+                <KeptVisibleContext value={!rightHidden}>
+                  {right}
+                </KeptVisibleContext>
+              </div>
+            )}
           </Panel>
         </>
       ) : null}

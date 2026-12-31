@@ -470,7 +470,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
       expect(closeBtn?.getAttribute("aria-label")).toBe("关闭侧栏");
     });
 
-    test("desktop GlassTopBar keeps sidebar collapse toggle anchored in .a-top-brand-slot across app and settings scopes", async () => {
+    test("desktop app scope renders no topbar brand slot; settings keeps collapse toggle in .a-top-brand-slot", async () => {
       const { GlassShell, SectionRail } = ui;
       setNarrowViewport(false);
 
@@ -483,10 +483,8 @@ describe("portrait-mode UI & narrow pill composer", () => {
       await waitFor(() => {
         expect(appView.getByTestId("workspace-monolith")).not.toBeNull();
       });
-      const appBrandSlot = appView.container.querySelector(".a-top-brand-slot");
-      expect(
-        appBrandSlot?.querySelector('button[aria-label="收起机器人列表"]'),
-      ).not.toBeNull();
+      expect(appView.container.querySelector(".shell-chat-topbar")).toBeNull();
+      expect(appView.container.querySelector(".a-top-brand-slot")).toBeNull();
       cleanup();
 
       const settingsView = await renderWithRouter(
