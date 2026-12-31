@@ -603,9 +603,43 @@ describe("PLAT-07 native engine pruning and package size budget", () => {
     );
   });
 
+  function populateInstalledLayout(
+    dist,
+    { platform = "win32", arch = "x64" } = {},
+  ) {
+    const unpacked = path.join(dist, "win-unpacked");
+    const resources = path.join(unpacked, "resources");
+    writeFile(path.join(resources, "app.asar"), "asar");
+    writeFile(
+      path.join(
+        resources,
+        "app.asar.unpacked",
+        "local-server",
+        "node_modules",
+        "node-pty",
+        "prebuilds",
+        `${platform}-${arch}`,
+        "pty.node",
+      ),
+      "native",
+    );
+    const nativeDir = path.join(
+      resources,
+      "node_modules",
+      "@deepseek-ai",
+      `libreoffice-kit-${platform}-${arch}`,
+    );
+    writeFile(path.join(nativeDir, "package.json"), "{}");
+    writeFile(path.join(nativeDir, "prebuilds.json"), "{}");
+    return unpacked;
+  }
+
   test("package size budget rejects oversized installers and foreign unpacked engines", () => {
     const dist = makeTempDir("chisabot-budget-");
-    fs.writeFileSync(path.join(dist, "ChisaBot-0.1.225-x64-setup.exe"), Buffer.alloc(1024 * 1024));
+    fs.writeFileSync(
+      path.join(dist, "ChisaBot-0.1.225-x64-setup.exe"),
+      Buffer.alloc(1024 * 1024),
+    );
     const ok = checkBudget.checkDistDir(dist, {
       budgets: { setup: 2, portableZip: 2, dmg: 2, macZip: 2 },
     });
@@ -618,20 +652,1000 @@ describe("PLAT-07 native engine pruning and package size budget", () => {
     assert.equal(tooBig.violations.length, 1);
     assert.match(tooBig.violations[0], /超出预算/);
 
-    const unpacked = path.join(dist, "win-unpacked");
+    const unpacked = populateInstalledLayout(dist);
+    assert.deepEqual(checkBudget.checkUnpackedDirs(dist), []);
+
     const scope = path.join(
       unpacked,
       "resources",
-      "local-server",
-      "runtime",
-      "dsh",
       "node_modules",
       "@deepseek-ai",
     );
-    writeFile(path.join(scope, "libreoffice-kit-win32-x64", "package.json"), "{}");
-    writeFile(path.join(scope, "libreoffice-kit-darwin-arm64", "package.json"), "{}");
+    writeFile(
+      path.join(scope, "libreoffice-kit-darwin-arm64", "package.json"),
+      "{}",
+    );
     const violations = checkBudget.checkUnpackedDirs(dist);
     assert.equal(violations.length, 1);
     assert.match(violations[0], /libreoffice-kit-darwin-arm64/);
+  });
+
+  test("installed layout check enforces app.asar, unpacked budget, native engine and loose file count", () => {
+    const dist = makeTempDir("chisabot-layout-");
+    const unpacked = populateInstalledLayout(dist);
+    const baseline = checkBudget.checkInstalledLayout(unpacked, "win32", "x64");
+    assert.deepEqual(baseline.violations, []);
+    assert.equal(
+      baseline.totalFiles <= checkBudget.INSTALLED_FILE_BUDGETS.win32,
+      true,
+    );
+
+    const legacyDir = path.join(unpacked, "resources", "local-server");
+    writeFile(path.join(legacyDir, "server.mjs"), "export default {};\n");
+    assert.match(
+      checkBudget
+        .checkInstalledLayout(unpacked, "win32", "x64")
+        .violations.join("\n"),
+      /残留旧平铺目录 resources\/local-server/,
+    );
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+
+    const unpackedDir = path.join(unpacked, "resources", "app.asar.unpacked");
+    for (let i = 0; i < 41; i += 1) {
+      writeFile(path.join(unpackedDir, "extra", `native-${i}.node`), "native");
+    }
+    assert.match(
+      checkBudget
+        .checkInstalledLayout(unpacked, "win32", "x64")
+        .violations.join("\n"),
+      /app\.asar\.unpacked 松散文件 42 个，超出预算 40/,
+    );
+    fs.rmSync(path.join(unpackedDir, "extra"), {
+      recursive: true,
+      force: true,
+    });
+
+    const nativeDir = path.join(
+      unpacked,
+      "resources",
+      "node_modules",
+      "@deepseek-ai",
+      "libreoffice-kit-win32-x64",
+    );
+    fs.rmSync(path.join(nativeDir, "prebuilds.json"));
+    assert.match(
+      checkBudget
+        .checkInstalledLayout(unpacked, "win32", "x64")
+        .violations.join("\n"),
+      /缺少外置 LibreOffice 原生引擎/,
+    );
+    writeFile(path.join(nativeDir, "prebuilds.json"), "{}");
+
+    fs.rmSync(path.join(unpacked, "resources", "app.asar"));
+    assert.match(
+      checkBudget
+        .checkInstalledLayout(unpacked, "win32", "x64")
+        .violations.join("\n"),
+      /缺少 resources\/app\.asar/,
+    );
+    writeFile(path.join(unpacked, "resources", "app.asar"), "asar");
+
+    for (let i = 0; i < 900; i += 1) {
+      writeFile(
+        path.join(unpacked, "resources", "extra", `loose-${i}.txt`),
+        "x",
+      );
+    }
+    assert.match(
+      checkBudget
+        .checkInstalledLayout(unpacked, "win32", "x64")
+        .violations.join("\n"),
+      /安装后松散文件总数 \d+ 个，超出预算 880/,
+    );
+  });
+});
+
+describe("node-pty native pruning (target platform/arch prebuilds, no .pdb)", () => {
+  test("shouldPruneNodePtyEntry keeps only target prebuilds/conpty and drops every .pdb", () => {
+    const prune = stageLocalServer.shouldPruneNodePtyEntry;
+    assert.equal(
+      prune("node-pty/prebuilds/win32-x64/pty.node", "win32", "x64"),
+      false,
+    );
+    assert.equal(prune("node-pty/prebuilds/win32-x64", "win32", "x64"), false);
+    assert.equal(
+      prune("node-pty/prebuilds/win32-arm64/pty.node", "win32", "x64"),
+      true,
+    );
+    assert.equal(
+      prune("node-pty/prebuilds/darwin-arm64/pty.node", "win32", "x64"),
+      true,
+    );
+    assert.equal(
+      prune("node-pty/prebuilds/linux-x64/pty.node", "win32", "x64"),
+      true,
+    );
+    assert.equal(
+      prune(
+        "node-pty/third_party/conpty/1.20.1/win10-x64/conpty.dll",
+        "win32",
+        "x64",
+      ),
+      false,
+    );
+    assert.equal(
+      prune(
+        "node-pty/third_party/conpty/1.20.1/win10-arm64/conpty.dll",
+        "win32",
+        "x64",
+      ),
+      true,
+    );
+    assert.equal(
+      prune(
+        "node-pty/third_party/conpty/1.20.1/win10-x64/conpty.dll",
+        "darwin",
+        "arm64",
+      ),
+      true,
+    );
+    assert.equal(
+      prune("node-pty/build/Release/pty.node.pdb", "win32", "x64"),
+      true,
+    );
+    assert.equal(
+      prune("node-pty/build/Release/pty.node", "win32", "x64"),
+      false,
+    );
+  });
+
+  test("staging prunes foreign node-pty binaries and debug symbols for win32/x64 and darwin/arm64", () => {
+    const buildRepo = () => {
+      const repo = makeTempDir("chisabot-pty-repo-");
+      const dshRoot = path.join(repo, "runtime", "dsh");
+      writeFile(
+        path.join(dshRoot, "src", "start.mjs"),
+        "console.log('dsh');\n",
+      );
+      writeFile(
+        path.join(dshRoot, "package.json"),
+        JSON.stringify({
+          name: "@chisabot/dsh-runtime",
+          version: "0.1.0",
+          dependencies: { "@deepseek-ai/dsh": "0.2.2-rc.1" },
+        }),
+      );
+      writeFile(
+        path.join(
+          dshRoot,
+          "node_modules",
+          "@deepseek-ai",
+          "dsh",
+          "package.json",
+        ),
+        JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.1" }),
+      );
+      const pty = path.join(dshRoot, "node_modules", "node-pty");
+      writeFile(
+        path.join(pty, "package.json"),
+        JSON.stringify({ name: "node-pty", version: "1.1.0" }),
+      );
+      for (const dir of [
+        "win32-x64",
+        "win32-arm64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+      ]) {
+        writeFile(path.join(pty, "prebuilds", dir, "pty.node"), "native");
+      }
+      for (const dir of ["win10-x64", "win10-arm64", "win10-x86"]) {
+        writeFile(
+          path.join(pty, "third_party", "conpty", "1.20.1", dir, "conpty.dll"),
+          "dll",
+        );
+      }
+      writeFile(path.join(pty, "build", "Release", "pty.node"), "native");
+      writeFile(path.join(pty, "build", "Release", "pty.node.pdb"), "symbols");
+      return repo;
+    };
+
+    const winStage = path.join(
+      makeTempDir("chisabot-pty-win-"),
+      "local-server",
+    );
+    populateLocalServerFixture(winStage, { layout: "staged-flat" });
+    stageLocalServer.stageDshRuntimeOnly({
+      repoRoot: buildRepo(),
+      targetDir: winStage,
+      targetPlatform: "win32",
+      targetArch: "x64",
+    });
+    const stagedWinPty = path.join(winStage, "dsh-deps", "node-pty");
+    assert.equal(
+      fs.existsSync(
+        path.join(stagedWinPty, "prebuilds", "win32-x64", "pty.node"),
+      ),
+      true,
+    );
+    for (const dir of [
+      "win32-arm64",
+      "darwin-arm64",
+      "darwin-x64",
+      "linux-x64",
+    ]) {
+      assert.equal(
+        fs.existsSync(path.join(stagedWinPty, "prebuilds", dir)),
+        false,
+      );
+    }
+    assert.equal(
+      fs.existsSync(
+        path.join(
+          stagedWinPty,
+          "third_party",
+          "conpty",
+          "1.20.1",
+          "win10-x64",
+          "conpty.dll",
+        ),
+      ),
+      true,
+    );
+    for (const dir of ["win10-arm64", "win10-x86"]) {
+      assert.equal(
+        fs.existsSync(
+          path.join(stagedWinPty, "third_party", "conpty", "1.20.1", dir),
+        ),
+        false,
+      );
+    }
+    assert.equal(
+      fs.existsSync(path.join(stagedWinPty, "build", "Release", "pty.node")),
+      true,
+    );
+    assert.equal(
+      fs.existsSync(
+        path.join(stagedWinPty, "build", "Release", "pty.node.pdb"),
+      ),
+      false,
+    );
+
+    const macStage = path.join(
+      makeTempDir("chisabot-pty-mac-"),
+      "local-server",
+    );
+    populateLocalServerFixture(macStage, { layout: "staged-flat" });
+    stageLocalServer.stageDshRuntimeOnly({
+      repoRoot: buildRepo(),
+      targetDir: macStage,
+      targetPlatform: "darwin",
+      targetArch: "arm64",
+    });
+    const stagedMacPty = path.join(macStage, "dsh-deps", "node-pty");
+    assert.equal(
+      fs.existsSync(
+        path.join(stagedMacPty, "prebuilds", "darwin-arm64", "pty.node"),
+      ),
+      true,
+    );
+    for (const dir of ["win32-x64", "win32-arm64", "darwin-x64", "linux-x64"]) {
+      assert.equal(
+        fs.existsSync(path.join(stagedMacPty, "prebuilds", dir)),
+        false,
+      );
+    }
+    for (const dir of ["win10-x64", "win10-arm64", "win10-x86"]) {
+      assert.equal(
+        fs.existsSync(
+          path.join(stagedMacPty, "third_party", "conpty", "1.20.1", dir),
+        ),
+        false,
+      );
+    }
+    assert.equal(
+      fs.existsSync(
+        path.join(stagedMacPty, "build", "Release", "pty.node.pdb"),
+      ),
+      false,
+    );
+  });
+});
+
+describe("verifyPackagedLocalServer (app.asar + app.asar.unpacked + external native engine)", () => {
+  const asar = require("@electron/asar");
+
+  function populateAsarSource(asarSrc, { mutate } = {}) {
+    const core = path.join(asarSrc, "local-server");
+    writeFile(path.join(core, "server.mjs"), "export default {};\n");
+    writeFile(
+      path.join(core, stageLocalServer.META_NAME),
+      JSON.stringify({
+        version: "0.1.226",
+        migrationCount: 1,
+        dshRuntime: { version: "0.1.0", dshVersion: "1.0.0" },
+      }),
+    );
+    writeFile(
+      path.join(core, "drizzle", "meta", "_journal.json"),
+      JSON.stringify({ entries: [{ tag: "0000_init" }] }),
+    );
+    writeFile(path.join(core, "drizzle", "0000_init.sql"), "SELECT 1;\n");
+    writeFile(
+      path.join(core, "examples", "zh-CN", "tenant.yaml"),
+      "name: test\n",
+    );
+    writeFile(path.join(core, "deploy", "vps-bootstrap.sh"), "#!/bin/sh\n");
+    writeFile(
+      path.join(core, "runtime", "dsh", "src", "start.mjs"),
+      "console.log('dsh');\n",
+    );
+    writeFile(
+      path.join(core, "runtime", "dsh", "src", "client.mjs"),
+      "export {};\n",
+    );
+    writeFile(
+      path.join(core, "runtime", "dsh", "src", "readiness.mjs"),
+      "export {};\n",
+    );
+    writeFile(
+      path.join(core, "runtime", "dsh", "package.json"),
+      JSON.stringify({
+        name: "dsh-runtime",
+        version: "0.1.0",
+        dependencies: { "@deepseek-ai/dsh": "1.0.0" },
+      }),
+    );
+    writeFile(
+      path.join(
+        core,
+        "runtime",
+        "dsh",
+        "node_modules",
+        "@deepseek-ai",
+        "dsh",
+        "package.json",
+      ),
+      JSON.stringify({ name: "@deepseek-ai/dsh", version: "1.0.0" }),
+    );
+    writeFile(
+      path.join(
+        core,
+        "node_modules",
+        "@electric-sql",
+        "pglite",
+        "dist",
+        "pglite.wasm",
+      ),
+      "wasm",
+    );
+    writeFile(
+      path.join(
+        core,
+        "node_modules",
+        "@electric-sql",
+        "pglite",
+        "dist",
+        "pglite.data",
+      ),
+      "data",
+    );
+    writeFile(
+      path.join(
+        core,
+        "node_modules",
+        "@electric-sql",
+        "pglite-pgvector",
+        "dist",
+        "vector.tar.gz",
+      ),
+      "vec",
+    );
+    writeFile(
+      path.join(core, "node_modules", "css-tree", "package.json"),
+      JSON.stringify({ name: "css-tree", version: "3.2.1" }),
+    );
+    writeFile(
+      path.join(core, "node_modules", "css-tree", "data", "patch.json"),
+      "{}",
+    );
+    writeFile(
+      path.join(core, "node_modules", "mdn-data", "package.json"),
+      JSON.stringify({ name: "mdn-data", version: "2.0.0" }),
+    );
+    writeFile(
+      path.join(
+        core,
+        "node_modules",
+        "node-pty",
+        "prebuilds",
+        "win32-x64",
+        "pty.node",
+      ),
+      "native",
+    );
+    writeFile(
+      path.join(
+        core,
+        "runtime",
+        "dsh",
+        "node_modules",
+        "@deepseek-ai",
+        "dsh",
+        "native.node",
+      ),
+      "native",
+    );
+    if (mutate) mutate(core);
+  }
+
+  async function buildResources(
+    root,
+    { platform = "win32", arch = "x64", mutate } = {},
+  ) {
+    const asarSrc = path.join(root, "asar-src");
+    populateAsarSource(asarSrc, { mutate });
+    const resources = path.join(root, "resources");
+    fs.mkdirSync(resources, { recursive: true });
+    await asar.createPackageWithOptions(
+      asarSrc,
+      path.join(resources, "app.asar"),
+      {
+        unpack: "**/*.node",
+      },
+    );
+    const nativePkg = stageLocalServer.nativeEnginePackageFor(platform, arch);
+    const nativeDir = path.join(
+      resources,
+      "node_modules",
+      ...nativePkg.split("/"),
+    );
+    writeFile(
+      path.join(nativeDir, "package.json"),
+      JSON.stringify({ name: nativePkg, version: "0.1.5" }),
+    );
+    writeFile(
+      path.join(nativeDir, "prebuilds.json"),
+      JSON.stringify({
+        status: "built",
+        platform: `${platform}-${arch}`,
+        version: "0.1.5",
+        engine: {
+          executable:
+            platform === "win32"
+              ? "bin/libreoffice-kit.exe"
+              : "bin/libreoffice-kit",
+          programDirectory: "program",
+        },
+      }),
+    );
+    writeFile(
+      path.join(
+        nativeDir,
+        "bin",
+        platform === "win32" ? "libreoffice-kit.exe" : "libreoffice-kit",
+      ),
+      "engine",
+    );
+    writeFile(path.join(nativeDir, "program", "soffice.bin"), "bin");
+    return resources;
+  }
+
+  const verify = (resources, targetPlatform = "win32", targetArch = "x64") =>
+    stageLocalServer.verifyPackagedLocalServer(resources, {
+      targetPlatform,
+      targetArch,
+    });
+
+  test("accepts a real asar package with unpacked native binaries and an external LibreOffice engine", async () => {
+    const root = makeTempDir("chisabot-packaged-ok-");
+    const resources = await buildResources(root);
+    const result = verify(resources);
+    assert.equal(result.version, "0.1.226");
+    assert.equal(result.migrationCount, 1);
+    assert.equal(result.unpackedFiles, 2);
+    assert.equal(result.nativeEngine, "@deepseek-ai/libreoffice-kit-win32-x64");
+    assert.equal(result.dshVersion, "1.0.0");
+    assert.equal(result.asarEntries > 10, true);
+
+    const macRoot = makeTempDir("chisabot-packaged-mac-");
+    const macResources = await buildResources(macRoot, {
+      platform: "darwin",
+      arch: "arm64",
+    });
+    const macResult = verify(macResources, "darwin", "arm64");
+    assert.equal(
+      macResult.nativeEngine,
+      "@deepseek-ai/libreoffice-kit-darwin-arm64",
+    );
+  });
+
+  test("rejects missing asar entries, migration mismatch and foreign native engine inside asar", async () => {
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-noserver-"), {
+            mutate: (core) => fs.rmSync(path.join(core, "server.mjs")),
+          }),
+        ),
+      /app\.asar 缺少 local-server\/server\.mjs/,
+    );
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-nosql-"), {
+            mutate: (core) =>
+              fs.rmSync(path.join(core, "drizzle", "0000_init.sql")),
+          }),
+        ),
+      /drizzle 目录不含任何 \.sql 迁移文件/,
+    );
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-mismatch-"), {
+            mutate: (core) => {
+              const metaPath = path.join(core, stageLocalServer.META_NAME);
+              const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+              writeFile(
+                metaPath,
+                JSON.stringify({ ...meta, migrationCount: 2 }),
+              );
+            },
+          }),
+        ),
+      /迁移数量不一致：meta=2，实际=1/,
+    );
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-foreign-"), {
+            mutate: (core) => {
+              writeFile(
+                path.join(
+                  core,
+                  "runtime",
+                  "dsh",
+                  "node_modules",
+                  "@deepseek-ai",
+                  "libreoffice-kit-darwin-arm64",
+                  "package.json",
+                ),
+                JSON.stringify({
+                  name: "@deepseek-ai/libreoffice-kit-darwin-arm64",
+                }),
+              );
+            },
+          }),
+        ),
+      /app\.asar 内不应包含 LibreOffice 原生引擎目录/,
+    );
+    await assert.rejects(
+      async () =>
+        verify(
+          await buildResources(makeTempDir("chisabot-pkg-missingdep-"), {
+            mutate: (core) => {
+              fs.rmSync(
+                path.join(
+                  core,
+                  "runtime",
+                  "dsh",
+                  "node_modules",
+                  "@deepseek-ai",
+                  "dsh",
+                  "package.json",
+                ),
+              );
+            },
+          }),
+        ),
+      /app\.asar 缺少 local-server\/runtime\/dsh\/node_modules\/@deepseek-ai\/dsh\/package\.json/,
+    );
+  });
+
+  test("rejects external native engine problems, legacy flat directory and unpacked violations", async () => {
+    const root = makeTempDir("chisabot-pkg-engine-");
+    const resources = await buildResources(root);
+    const nativeDir = path.join(
+      resources,
+      "node_modules",
+      "@deepseek-ai",
+      "libreoffice-kit-win32-x64",
+    );
+    const prebuildsPath = path.join(nativeDir, "prebuilds.json");
+    const originalPrebuilds = fs.readFileSync(prebuildsPath, "utf8");
+
+    fs.rmSync(prebuildsPath);
+    assert.throws(
+      () => verify(resources),
+      /resources 缺少 LibreOffice 原生引擎包/,
+    );
+    writeFile(
+      prebuildsPath,
+      JSON.stringify({ ...JSON.parse(originalPrebuilds), status: "pending" }),
+    );
+    assert.throws(
+      () => verify(resources),
+      /prebuilds\.json 状态不是 built：pending/,
+    );
+    writeFile(
+      prebuildsPath,
+      JSON.stringify({
+        ...JSON.parse(originalPrebuilds),
+        platform: "darwin-arm64",
+      }),
+    );
+    assert.throws(() => verify(resources), /平台不匹配：darwin-arm64/);
+    writeFile(
+      prebuildsPath,
+      JSON.stringify({ ...JSON.parse(originalPrebuilds), version: "9.9.9" }),
+    );
+    assert.throws(() => verify(resources), /版本不一致/);
+    writeFile(prebuildsPath, originalPrebuilds);
+    fs.rmSync(path.join(nativeDir, "bin", "libreoffice-kit.exe"));
+    assert.throws(
+      () => verify(resources),
+      /缺少可执行文件：bin\/libreoffice-kit\.exe/,
+    );
+    writeFile(path.join(nativeDir, "bin", "libreoffice-kit.exe"), "engine");
+    fs.rmSync(path.join(nativeDir, "program"), {
+      recursive: true,
+      force: true,
+    });
+    assert.throws(() => verify(resources), /缺少 UNO 资源目录：program/);
+    writeFile(path.join(nativeDir, "program", "soffice.bin"), "bin");
+    assert.equal(verify(resources).version, "0.1.226");
+
+    const legacyDir = path.join(resources, "local-server");
+    writeFile(path.join(legacyDir, "server.mjs"), "export default {};\n");
+    assert.throws(
+      () => verify(resources),
+      /resources\/local-server 旧平铺目录不应存在/,
+    );
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+
+    const unpackedDir = path.join(resources, "app.asar.unpacked");
+    const unpackedPty = path.join(
+      unpackedDir,
+      "local-server",
+      "node_modules",
+      "node-pty",
+      "prebuilds",
+      "win32-x64",
+      "pty.node",
+    );
+    fs.renameSync(unpackedPty, `${unpackedPty}.bak`);
+    assert.throws(
+      () => verify(resources),
+      /app\.asar\.unpacked 缺少应按 asarUnpack 解包的文件：local-server\/node_modules\/node-pty\/prebuilds\/win32-x64\/pty\.node/,
+    );
+    fs.renameSync(`${unpackedPty}.bak`, unpackedPty);
+
+    writeFile(path.join(unpackedDir, "stray.txt"), "stray");
+    assert.throws(
+      () => verify(resources),
+      /app\.asar\.unpacked 含非 asarUnpack 规则的松散文件：stray\.txt/,
+    );
+    fs.rmSync(path.join(unpackedDir, "stray.txt"));
+
+    for (let i = 0; i < 40; i += 1) {
+      writeFile(
+        path.join(unpackedDir, "local-server", "extra", `x-${i}.node`),
+        "native",
+      );
+    }
+    assert.throws(
+      () => verify(resources),
+      /app\.asar\.unpacked 松散文件 42 个，超出预算 40/,
+    );
+  });
+
+  test("rejects a resources directory without a valid app.asar", () => {
+    const resources = makeTempDir("chisabot-pkg-noasar-");
+    assert.throws(() => verify(resources), /缺少有效的 app\.asar/);
+  });
+});
+
+describe("installer speed build contract (package.json, NSIS hook, installer.nsh, CI)", () => {
+  const repoRoot = path.resolve(PC_ROOT, "..");
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(PC_ROOT, "package.json"), "utf8"),
+  );
+  const hook = require("../scripts/nsis-build-hook.cjs");
+  const installerNsh = fs.readFileSync(
+    path.join(PC_ROOT, "build", "installer.nsh"),
+    "utf8",
+  );
+
+  test("package.json routes local-server/DSH into app.asar and only externalizes the native engine", () => {
+    assert.equal(pkg.build.beforeBuild, "./scripts/nsis-build-hook.cjs");
+    assert.equal(pkg.build.asar.smartUnpack, false);
+    assert.deepEqual(pkg.build.asarUnpack, [
+      "**/*.node",
+      "**/*.dll",
+      "**/*.exe",
+      "**/node_modules/@vscode/ripgrep-*/bin/rg",
+      "**/spawn-helper",
+    ]);
+    assert.equal(pkg.build.nsis.selectPerMachineByDefault, false);
+    assert.equal(pkg.build.nsis.perMachine, false);
+    assert.equal(pkg.build.nsis.include, "build/installer.nsh");
+
+    for (const platform of ["win", "mac"]) {
+      const files = pkg.build[platform].files;
+      assert.equal(files.length, 3);
+      assert.deepEqual(
+        files.map((set) => set.to),
+        [
+          "local-server",
+          "local-server/node_modules",
+          "local-server/runtime/dsh/node_modules",
+        ],
+      );
+      assert.deepEqual(
+        files.map((set) => set.from.replace(/\$\{arch\}\//g, "")),
+        [
+          "build-stage/local-server/core",
+          "build-stage/local-server/server-deps",
+          "build-stage/local-server/dsh-deps",
+        ],
+      );
+      const dshFilters = files[2].filter;
+      assert.equal(dshFilters.includes("**/*"), true);
+      for (const os of ["win32", "darwin", "linux"]) {
+        assert.equal(
+          dshFilters.includes(`!@deepseek-ai/libreoffice-kit-${os}-*/**`),
+          true,
+        );
+      }
+      const extra = pkg.build[platform].extraResources;
+      assert.equal(extra[0].to, "icons");
+      assert.match(
+        extra[1].to,
+        platform === "win"
+          ? /^node_modules\/@deepseek-ai\/libreoffice-kit-win32-x64$/
+          : /^node_modules\/@deepseek-ai\/libreoffice-kit-darwin-\$\{arch\}$/,
+      );
+      assert.equal(extra.length, 2);
+      assert.equal(
+        extra.some((item) => String(item.to).includes("local-server")),
+        false,
+      );
+    }
+  });
+
+  test("hook patches the real electron-builder templates fail-closed and writes adapted includes", async () => {
+    const templatesDir = hook.resolveTemplatesDir();
+    const installTemplate = fs.readFileSync(
+      path.join(templatesDir, "installSection.nsh"),
+      "utf8",
+    );
+    const assistedTemplate = fs.readFileSync(
+      path.join(templatesDir, "assistedInstaller.nsh"),
+      "utf8",
+    );
+
+    const patchedInstall = hook.patchInstallSection(installTemplate);
+    assert.match(patchedInstall, /!macroundef extractUsing7za/);
+    assert.match(
+      patchedInstall,
+      /!macro extractUsing7za FILE[\s\S]*Nsis7z::Extract "\$\{FILE\}"/,
+    );
+    assert.match(patchedInstall, /!insertmacro chisabotVerifyExtracted/);
+    assert.match(patchedInstall, /!insertmacro chisabotPrepareProgress/);
+    assert.equal(
+      /CopyFiles|7z-out|extractUsing7za\b.*unzip/i.test(
+        patchedInstall.replace(/!macroundef extractUsing7za/, ""),
+      ),
+      false,
+    );
+    assert.equal(
+      patchedInstall.includes("!insertmacro installApplicationFiles"),
+      true,
+    );
+    assert.equal(patchedInstall.includes("Nsis7z::ExtractWithCallback"), false);
+    const templateInstallerInclude = fs.readFileSync(
+      path.join(templatesDir, "include", "installer.nsh"),
+      "utf8",
+    );
+    const templateExtractInclude = fs.readFileSync(
+      path.join(templatesDir, "include", "extractAppPackage.nsh"),
+      "utf8",
+    );
+    assert.equal(
+      templateInstallerInclude.includes('!include "extractAppPackage.nsh"'),
+      true,
+    );
+    assert.equal(
+      /!macro extractUsing7za FILE[\s\S]*?CopyFiles/.test(
+        templateExtractInclude,
+      ),
+      true,
+    );
+    assert.equal(
+      patchedInstall.indexOf("chisabotStageConfigure") <
+        patchedInstall.indexOf("!insertmacro registryAddInstallInfo"),
+      true,
+    );
+
+    const patchedAssisted = hook.patchAssistedInstaller(assistedTemplate);
+    assert.equal(
+      patchedAssisted.match(
+        /MUI_PAGE_CUSTOMFUNCTION_SHOW chisabotInstFilesShow/g,
+      ).length,
+      1,
+    );
+    assert.match(
+      patchedAssisted,
+      /!ifndef BUILD_UNINSTALLER\s+!define MUI_PAGE_CUSTOMFUNCTION_SHOW chisabotInstFilesShow\s+!endif\s+!insertmacro MUI_PAGE_INSTFILES/,
+    );
+
+    assert.throws(
+      () => hook.patchInstallSection("no anchors here"),
+      /锚点不唯一或缺失/,
+    );
+    assert.throws(
+      () =>
+        hook.patchAssistedInstaller(
+          "!insertmacro MUI_PAGE_INSTFILES\n!insertmacro MUI_PAGE_INSTFILES",
+        ),
+      /锚点不唯一或缺失/,
+    );
+    assert.throws(() => hook.replaceOnce("a", "b", "c", "label"), /label/);
+
+    const outDir = makeTempDir("chisabot-nsis-hook-");
+    const installerTemplate = fs.readFileSync(
+      path.join(templatesDir, "installer.nsi"),
+      "utf8",
+    );
+    const adapted = await hook.adaptFinalScript({ outDir }, installerTemplate);
+    const patchedDir = path.join(outDir, ".nsis-chisabot");
+    assert.equal(
+      adapted.includes(
+        `!include "${path.join(patchedDir, "installSection.nsh")}"`,
+      ),
+      true,
+    );
+    assert.equal(
+      adapted.includes(
+        `!include "${path.join(patchedDir, "assistedInstaller.nsh")}"`,
+      ),
+      true,
+    );
+    assert.equal(adapted.includes('!include "installSection.nsh"'), false);
+    assert.equal(adapted.includes('!include "assistedInstaller.nsh"'), false);
+    assert.equal(
+      fs.readFileSync(path.join(patchedDir, "installSection.nsh"), "utf8"),
+      patchedInstall,
+    );
+    assert.equal(
+      fs.readFileSync(path.join(patchedDir, "assistedInstaller.nsh"), "utf8"),
+      patchedAssisted,
+    );
+
+    hook.installNsisTemplatePatch();
+    const {
+      NsisTarget,
+    } = require("app-builder-lib/out/targets/nsis/NsisTarget.js");
+    const once = NsisTarget.prototype.computeFinalScript;
+    hook.installNsisTemplatePatch();
+    assert.equal(NsisTarget.prototype.computeFinalScript, once);
+    assert.equal(
+      NsisTarget.prototype[Symbol.for("chisabot.pc.nsisBuildHook.patched")],
+      true,
+    );
+  });
+
+  test("installer.nsh keeps the single per-user default, progress glue, cross-mode cleanup and flush constants", () => {
+    assert.match(installerNsh, /!include "LogicLib\.nsh"/);
+    assert.match(installerNsh, /!include "WinMessages\.nsh"/);
+    for (const symbol of [
+      "Function chisabotInstFilesShow",
+      "!macro chisabotPrepareProgress",
+      "!macro chisabotSetStageText TEXT",
+      "!macro chisabotVerifyExtracted",
+      "!macro chisabotResolveInstallMode",
+      "Function chisabotCrossModeCleanupPage",
+      "!insertmacro setInstallModePerUser",
+      "!insertmacro setInstallModePerAllUsers",
+    ]) {
+      assert.equal(installerNsh.includes(symbol), true, `missing ${symbol}`);
+    }
+    assert.equal(installerNsh.includes("Nsis7z::ExtractWithCallback"), false);
+    assert.equal(installerNsh.includes("nsDialogs::CreateTimer"), false);
+    assert.equal(
+      installerNsh.includes("SHChangeNotify(i 0x2000, i 0x2000"),
+      false,
+    );
+    assert.equal(
+      installerNsh.includes("SHChangeNotify(i 0x08000000, i 0x1000"),
+      false,
+    );
+    assert.match(
+      installerNsh,
+      /SHChangeNotify\(i 0x2000, i 0x3005, w "\$\{LINK\}", i 0\)/,
+    );
+    assert.match(
+      installerNsh,
+      /SHChangeNotify\(i 0x08000000, i 0x3000, i 0, i 0\)/,
+    );
+    assert.match(installerNsh, /Exec '"\$SYSDIR\\ie4uinit\.exe" -show'/);
+    assert.equal(installerNsh.includes("ClearIconCache"), false);
+    assert.equal(installerNsh.includes("ShellExecuteExW"), false);
+    assert.match(
+      installerNsh,
+      /ExecShellWait "runas" "\$R1\\\$\{UNINSTALL_FILENAME\}" '\/S \/allusers _\?="\$R1"' SW_HIDE/,
+    );
+    for (const lang of ["LANG_SIMPCHINESE", "LANG_ENGLISH"]) {
+      for (const key of [
+        "chisabotStageExtract",
+        "chisabotStageConfigure",
+        "chisabotStageFinish",
+        "chisabotExtractFailed",
+        "chisabotCrossModeConfirm",
+        "chisabotCrossModeFailed",
+      ]) {
+        assert.match(
+          installerNsh,
+          new RegExp(`LangString ${key} \\$\\{${lang}\\}`),
+        );
+      }
+    }
+    assert.equal(installerNsh.match(/!macro customInit\b/g).length, 1);
+    assert.equal(
+      installerNsh.match(/!insertmacro chisabotResolveInstallMode/g).length,
+      1,
+    );
+  });
+
+  test("CI verifies packaged resources for win/mac and smokes both installer modes", () => {
+    const release = fs.readFileSync(
+      path.join(repoRoot, ".github", "workflows", "release.yml"),
+      "utf8",
+    );
+    const macAction = fs.readFileSync(
+      path.join(repoRoot, ".github", "actions", "build-pc-mac", "action.yml"),
+      "utf8",
+    );
+    const smoke = fs.readFileSync(
+      path.join(PC_ROOT, "scripts", "smoke-windows-installer.ps1"),
+      "utf8",
+    );
+    assert.equal(
+      release.includes(
+        "node scripts/stage-local-server.js --verify-packaged dist/win-unpacked/resources --target-platform win32 --target-arch x64",
+      ),
+      true,
+    );
+    assert.equal(
+      release.includes(
+        "smoke-windows-installer.ps1 -Installer (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName -Mode currentuser",
+      ),
+      true,
+    );
+    assert.equal(
+      release.includes(
+        "smoke-windows-installer.ps1 -Installer (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName -Mode allusers",
+      ),
+      true,
+    );
+    assert.equal(
+      macAction.includes(
+        "node scripts/stage-local-server.js --verify-packaged dist/mac-arm64/ChisaBot.app/Contents/Resources --target-platform darwin --target-arch arm64",
+      ),
+      true,
+    );
+    assert.equal(
+      macAction.includes(
+        "node scripts/stage-local-server.js --verify-packaged dist/mac/ChisaBot.app/Contents/Resources --target-platform darwin --target-arch x64",
+      ),
+      true,
+    );
+    assert.match(smoke, /ValidateSet\("currentuser", "allusers"\)/);
+    assert.match(smoke, /dc7472ad-6d9e-53b4-9573-caff95c8eec5/);
+    assert.match(smoke, /"\/S", "\/\$Mode", "\/D=\$installDir"/);
+    assert.match(smoke, /Unexpected install registry key in \$otherHive/);
+    assert.match(smoke, /UninstallString missing \/\$Mode/);
+    assert.match(smoke, /Install registry key still present after uninstall/);
   });
 });
