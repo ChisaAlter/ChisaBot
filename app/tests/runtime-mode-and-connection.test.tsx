@@ -435,6 +435,9 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
     const sideBar = await view.findByTestId("sidebar-runtime-mode");
     expect(sideBar.textContent).toContain("运行模式异常");
     expect(sideBar.getAttribute("data-runtime-mode")).toBe("mismatch");
+    expect(sideBar.closest(".side-env-wrap")).not.toBeNull();
+    expect(sideBar.getAttribute("aria-label")).toContain("运行模式异常");
+    expect(sideBar.getAttribute("title")).toBeTruthy();
 
     fireEvent.click(sideBar);
     await waitFor(() => {

@@ -3496,12 +3496,6 @@ html .glass-side-card .glass-list-add {
 html .glass-side-card .side-search:focus-within {
   background: var(--stage-bg);
 }
-.side-acct-dock {
-  flex: none;
-  margin: 4px -10px 0;
-  padding: 6px 10px 8px;
-  border-top: 1px solid var(--line);
-}
 .side-search {
   display: flex;
   align-items: center;
@@ -3537,23 +3531,6 @@ html .glass-side-card .side-search:focus-within {
 
 /* ---------- 左栏最底下：账号卡 ---------- */
 .acct-card { flex: none; padding: 4px; border-radius: var(--r-lg); }
-.acct-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 40px;
-  padding: 0 8px 0 6px;
-  border-radius: var(--r-md);
-  text-align: left;
-  outline: none;
-  transition: background var(--dur-1) var(--ease-std);
-}
-.acct-row:hover, .acct-row[data-popup-open] { background: var(--glass-hover); }
-.dark .acct-row:hover, .dark .acct-row[data-popup-open] { background: rgba(255, 255, 255, 0.06); }
-.acct-ava { position: relative; flex: none; display: grid; }
-.acct-text { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
-.acct-name { font-size: 13px; font-weight: 600; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-mini { position: relative; display: grid; border-radius: 50%; outline: none; transition: scale var(--dur-1) var(--ease-std), box-shadow var(--dur-1); }
 .acct-mini:hover, .acct-mini[data-popup-open] { box-shadow: 0 0 0 3px var(--glass-2); }
 
@@ -3644,7 +3621,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 
 @media (prefers-reduced-motion: reduce) {
   :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"] { transition: none; }
-  .side-search, .acct-row { transition: background var(--dur-1), border-color var(--dur-1); }
+  .side-search { transition: background var(--dur-1), border-color var(--dur-1); }
   .glass-bot-comp-dot { animation: none; }
   .rail-head-icon:active, .acct-mini { scale: 1; }
 }
@@ -6174,7 +6151,6 @@ html.dark .acct-env-check { color: #34d399; }
 /* 点菜单项切页时不播退出动画（jank P1-6）：Base UI 没有动画可等，当帧就卸载菜单。 */
 .acct-pop.is-leaving[data-slot="dropdown-menu-content"] { animation: none; transition: none; }
 .acct-pop [data-slot="dropdown-menu-group"].py-1 { padding-block: 2px; }
-.acct-name { font-size: 14px; font-weight: 500; line-height: 20px; }
 
 /* §34.3 机器人行菜单：贴着左栏卡片右边 8px 弹出，顶边与机器人行齐平（见 snapAnchor）。 */
 .bot-menu-pop[data-slot="dropdown-menu-content"] { width: 288px; }
@@ -12975,69 +12951,6 @@ html.dark :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot
   flex-shrink: 0;
 }
 
-/* 左栏底部异常提醒条（方案 A · 仅 mismatch 冲突异常时浮现于账号停靠区上方，正常态零占位） */
-.side-env-wrap { padding: 6px 10px 0; flex: none; }
-.side-env-bar {
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  padding: 0 9px;
-  border-radius: 9px;
-  border: 1px solid var(--sem-warn-border);
-  background: var(--sem-warn-soft);
-  color: var(--sem-warn);
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  text-align: left;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
-}
-.side-env-bar:hover { border-color: color-mix(in srgb, var(--sem-warn) 44%, transparent); background: color-mix(in srgb, var(--sem-warn) 18%, transparent); color: var(--sem-warn); }
-.side-env-lead { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.side-env-ico { width: 13px; height: 13px; display: block; flex-shrink: 0; }
-.side-env-text {
-  display: block;
-  min-width: 0;
-  flex: 1;
-  padding-top: 1px;
-  text-align: left;
-  line-height: 1;
-  overflow: visible;
-  overflow-x: clip;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-box: trim-both cap alphabetic;
-}
-.side-env-action { display: inline-flex; align-items: center; gap: 2px; color: var(--sem-warn); flex-shrink: 0; transition: color 140ms var(--ease-out); }
-.side-env-action-label { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1; text-box: trim-both cap alphabetic; }
-.side-env-chevron { width: 12px; height: 12px; display: block; flex-shrink: 0; transition: transform 140ms var(--ease-out); }
-.side-env-bar:hover .side-env-chevron { transform: translateX(1.5px); }
-
-/* 左栏底部账号停靠区（方案 A · 单行名称 + 桌面端静默环境微标） */
-.a-monolith .side-acct-dock {
-  margin: 0;
-  padding: 8px 10px;
-  border-top: 1px solid var(--line);
-}
-.a-monolith .acct-row {
-  height: auto;
-  padding: 7px 8px;
-  border-radius: 11px;
-  gap: 10px;
-}
-.a-monolith .acct-text {
-  gap: 3px;
-  line-height: 1.2;
-}
-.a-monolith .acct-name {
-  font-size: var(--fs-14);
-  font-weight: 600;
-  line-height: 1.2;
-}
 .acct-env-sub {
   display: inline-flex;
   align-items: center;
@@ -13485,9 +13398,6 @@ html[data-desktop]
   .lg-lens,
   .lg-btn,
   .runtime-mode-pill,
-  .side-env-bar,
-  .side-env-action,
-  .side-env-chevron,
   .acct-env-back {
     transition: none;
   }

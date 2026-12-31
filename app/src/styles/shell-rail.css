@@ -189,7 +189,7 @@ html[data-desktop]:not([data-desktop="darwin"])
   margin-top: 14px;
 }
 
-.chat-sidebar-caption, .chat-wordmark, .chat-shortcut {
+.chat-sidebar-caption, .chat-wordmark {
   display: none;
 }
 
@@ -213,59 +213,49 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
   }
 }
 
+.chat-shortcut {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  transition:
+    background-color var(--dur-1) var(--ease-std),
+    color var(--dur-1) var(--ease-std);
+}
+
+.chat-shortcut svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.chat-shortcut:hover,
+.chat-shortcut:focus-visible,
+.chat-shortcut[aria-current="page"] {
+  background: var(--hover-wash);
+  color: var(--text-heading);
+}
+
 .a-monolith[data-has-workbench] .chat-sidebar-caption {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  height: 32px;
-  gap: 2px;
+  height: var(--ctl-sm);
+  gap: var(--sp-1);
+  padding-inline: var(--sp-2);
   margin-right: 0;
 }
 
-.a-monolith[data-has-workbench] .chat-shortcut {
-  display: inline-flex;
-  flex: none;
-  justify-content: center;
-  align-items: center;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-
-.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  color: var(--ink-3);
-}
-
-.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut:hover {
-  background: var(--hover-wash);
-  color: var(--ink-1);
-}
-
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  color: light-dark(#555c66, #bec3cc);
-}
-
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut:hover {
-  background: var(--chat-hover);
-  color: var(--ink-1);
-}
-
-.chat-sidebar-caption .glass-ghost-btn-ico,
-.chat-sidebar-caption .chat-shortcut svg {
-  width: 16px;
-  height: 16px;
-}
-
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut svg {
-  width: 17px;
-  height: 17px;
+.chat-sidebar-caption .glass-ghost-btn-ico {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 .chat-bloom {
@@ -299,7 +289,7 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
 }
 
 .a-monolith[data-has-workbench] .side-search-row {
-  padding: 0 0 6px;
+  padding: 0 var(--sp-2) var(--sp-2);
 }
 
 .a-monolith[data-has-workbench] .side-search-row[data-open="false"] {
@@ -307,28 +297,28 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
 }
 
 .a-monolith[data-has-workbench] .side-sec-label {
-  margin: 4px 0 3px;
-  padding: 0 0 0 8px;
+  margin: var(--sp-1) 0 0;
+  padding: 0 var(--sp-2) 0 var(--sp-4);
   font-weight: 500;
   letter-spacing: 0;
-  color: light-dark(#555c66, #bec3cc);
+  color: var(--text-muted);
 }
 
 .a-monolith[data-has-workbench] .side-sec-label .side-sec-add {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
   color: var(--ink-1);
 }
 
 .a-monolith[data-has-workbench] .side-sec-add svg {
-  width: 17px;
-  height: 17px;
+  width: var(--icon-md);
+  height: var(--icon-md);
 }
 
 .a-monolith[data-has-workbench] .glass-bot-scroll {
   margin: 0;
-  padding: 0;
+  padding: 0 var(--sp-2);
 }
 
 .a-monolith[data-has-workbench] .glass-bot-row {
@@ -417,36 +407,155 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   left: 3px;
 }
 
-.a-monolith[data-has-workbench] .side-acct-dock {
+/* ---------- 左栏底部：运行环境告警条 + 账号停靠区（统一内边距、分隔与 32px 图标命中区） ---------- */
+.side-env-wrap {
+  flex: none;
+  padding: var(--sp-2) var(--sp-2) 0;
+}
+
+.side-env-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--sem-warn-border);
+  border-radius: var(--r-sm);
+  background: var(--sem-warn-soft);
+  color: var(--sem-warn);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.side-env-bar:hover {
+  border-color: color-mix(in srgb, var(--sem-warn) 44%, transparent);
+  background: color-mix(in srgb, var(--sem-warn) 18%, transparent);
+  color: var(--sem-warn);
+}
+
+.side-env-lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.side-env-ico {
+  display: block;
+  flex-shrink: 0;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.side-env-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+.side-env-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+  color: var(--sem-warn);
+  transition: color var(--dur-1) var(--ease-out);
+}
+
+.side-env-action-label {
+  display: inline-block;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+.side-env-chevron {
+  display: block;
+  flex-shrink: 0;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+
+.side-env-bar:hover .side-env-chevron {
+  transform: translateX(calc(var(--sp-1) / 2));
+}
+
+.side-acct-dock {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  padding: 8px 0 0 0;
-  border: 0;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border-top: 1px solid var(--line);
 }
 
-.a-monolith[data-has-workbench] .acct-row {
-  flex: 1;
+.acct-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--sp-2);
   min-width: 0;
-  gap: 6px;
-  padding: 6px 2px 6px 8px;
+  height: var(--ctl-md);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-body);
+  text-align: left;
+  outline: none;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-std);
 }
 
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut[aria-current="page"] {
-  background: var(--chat-hover);
-  color: var(--ink-1);
+.acct-row:hover,
+.acct-row:focus-visible,
+.acct-row[data-popup-open] {
+  background: var(--hover-wash);
 }
 
-.a-monolith[data-has-workbench] .acct-name {
-  font-size: 13px;
+.acct-ava {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.acct-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.acct-name {
+  overflow: hidden;
+  color: var(--text-heading);
+  font-size: var(--fs-14);
   font-weight: 500;
-}
-
-.a-monolith[data-has-workbench] .acct-ava .glass-avatar {
-  background: light-dark(#d2d7f5, #444b75);
-  color: light-dark(#46549a, #ced4ff);
-  box-shadow: none;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .a-monolith[data-has-workbench] .acct-row :is(.acct-more-ico, .acct-env-sub) {
@@ -603,7 +712,7 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   min-height: 0;
 }
 
-/* ---------- 左栏：贴顶栏底线、贴窗口底、与右栏同族 1px 分隔 ---------- */
+/* ---------- 左栏：内嵌圆角卡片（--sp-2 外边距 + --r-xl + 轻阴影，无描边） ---------- */
 #shell-split-group[data-scope="app"]
   #shell-left-panel
   [data-slot="sidebar"]:not([data-mobile="true"]) {
@@ -613,7 +722,7 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   height: 100%;
   flex: none;
   overflow: hidden;
-  background: var(--surface-panel);
+  background: transparent;
 }
 
 #shell-split-group[data-scope="app"]
@@ -631,29 +740,32 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   inset: auto;
   width: 100%;
   height: 100%;
-  padding: 0;
+  padding: var(--sp-2);
   overflow: hidden;
   border: 0;
-  border-inline-end: 1px solid var(--line);
   border-radius: 0;
-  background: var(--surface-panel);
+  background: transparent;
   box-shadow: none;
 }
 
 #shell-split-group[data-scope="app"]
   #shell-left-panel
   [data-slot="sidebar-inner"] {
-  border-radius: 0;
-  background: var(--surface-panel);
-  box-shadow: none;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-xl);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1), var(--inset-hl);
   outline: 0;
 }
 
 #shell-split-group[data-scope="app"] #shell-left-panel .a-sidebar-card {
-  padding: 0;
+  padding: var(--sp-2) 0 0;
   border: 0;
   border-radius: 0;
-  background: var(--surface-panel);
+  background: transparent;
   box-shadow: none;
   animation: none;
 }
@@ -830,7 +942,12 @@ html body #chisabot-panel-sheet[data-slot="sheet-content"][data-side="right"] {
 @media (prefers-reduced-motion: reduce) {
   .topbar-rail-toggle svg,
   .shell-split-separator::after,
-  .glass-shell .glass-bot-row .glass-bot-more {
+  .glass-shell .glass-bot-row .glass-bot-more,
+  .chat-shortcut,
+  .acct-row,
+  .side-env-bar,
+  .side-env-action,
+  .side-env-chevron {
     transition: none;
   }
 }

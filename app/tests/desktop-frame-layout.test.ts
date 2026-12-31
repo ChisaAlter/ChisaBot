@@ -110,7 +110,16 @@ describe("桌面窗框 · 唯一顶栏拖拽区与分栏把手 no-drag", () => {
           <div id="shell-left-panel">
             <div data-slot="sidebar" data-variant="sidebar">
               <div data-slot="sidebar-container">
-                <div data-slot="sidebar-inner"></div>
+                <div data-slot="sidebar-inner">
+                  <section class="glass-card glass-side-card a-sidebar-card" data-surface="bare">
+                    <div class="side-env-wrap"><button class="side-env-bar" type="button"></button></div>
+                    <div class="side-acct-dock">
+                      <button class="acct-row" type="button"><span class="acct-name">Chisa</span></button>
+                      <a class="chat-shortcut" aria-label="任务"></a>
+                      <a class="chat-shortcut" aria-label="设置"></a>
+                    </div>
+                  </section>
+                </div>
               </div>
             </div>
           </div>
@@ -143,13 +152,27 @@ describe("桌面窗框 · 唯一顶栏拖拽区与分栏把手 no-drag", () => {
     expect(handle.width).toBe("8px");
   });
 
-  test("左栏与右栏平铺贴边、1px 分隔线、无浮空圆角", () => {
+  test("左栏为内嵌圆角卡片且无描边，右栏平铺贴边保留 1px 分隔线", () => {
     mount(workbench, "darwin");
     const leftContainer = computed(
-      document.querySelector('[data-slot="sidebar-container"]'),
+      document.querySelector('#shell-left-panel [data-slot="sidebar-container"]'),
     );
     expect(leftContainer.borderRadius).toBe("0px");
-    expect(leftContainer.padding).toBe("0px");
+    expect(leftContainer.padding).toBe("8px");
+    expect(leftContainer.borderRightWidth).toBe("0px");
+    expect(leftContainer.backgroundColor).toBe("transparent");
+    const leftInner = computed(
+      document.querySelector('#shell-left-panel [data-slot="sidebar-inner"]'),
+    );
+    expect(leftInner.borderRadius).toBe("24px");
+    expect(leftInner.borderTopWidth).toBe("0px");
+    expect(leftInner.backgroundColor).toBe("#ffffff");
+    expect(leftInner.boxShadow).toContain("inset");
+    const card = computed(
+      document.querySelector("#shell-left-panel .a-sidebar-card"),
+    );
+    expect(card.borderTopWidth).toBe("0px");
+    expect(card.backgroundColor).toBe("transparent");
     const rail = computed(document.querySelector("#chisabot-panel-rail"));
     expect(rail.borderRadius).toBe("0px");
     expect(rail.getPropertyValue("border-inline-start")).toContain("solid");
@@ -157,5 +180,45 @@ describe("桌面窗框 · 唯一顶栏拖拽区与分栏把手 no-drag", () => {
     const head = computed(document.querySelector("#chisabot-panel-rail .rail-head"));
     expect(head.borderBottomStyle).toBe("solid");
     expect(head.borderBottomWidth).toBe("1px");
+  });
+
+  test("左下角账号区统一内边距与分隔线，图标按钮保持 32px 命中区", () => {
+    mount(workbench, "darwin");
+    const dock = computed(document.querySelector(".side-acct-dock"));
+    expect(dock.display).toBe("flex");
+    expect(dock.alignItems).toBe("center");
+    expect(dock.gap).toBe("4px");
+    expect(dock.padding).toBe("8px");
+    expect(dock.borderTopWidth).toBe("1px");
+    expect(dock.borderTopStyle).toBe("solid");
+    const row = computed(document.querySelector(".acct-row"));
+    expect(row.display).toBe("flex");
+    expect(row.alignItems).toBe("center");
+    expect(row.height).toBe("40px");
+    expect(row.padding).toBe("0px 8px");
+    expect(row.borderRadius).toBe("10px");
+    const shortcuts = [
+      ...document.querySelectorAll(".side-acct-dock .chat-shortcut"),
+    ];
+    expect(shortcuts).toHaveLength(2);
+    for (const el of shortcuts) {
+      const cs = computed(el);
+      expect(cs.width).toBe("32px");
+      expect(cs.height).toBe("32px");
+      expect(cs.borderRadius).toBe("10px");
+      expect(cs.display).toBe("inline-flex");
+      expect(cs.alignItems).toBe("center");
+      expect(cs.justifyContent).toBe("center");
+      expect(cs.color).toBe("#253348");
+      expect(cs.backgroundColor).toBe("transparent");
+    }
+    const envWrap = computed(document.querySelector(".side-env-wrap"));
+    expect(envWrap.padding).toBe("8px 8px 0px");
+    const envBar = computed(document.querySelector(".side-env-bar"));
+    expect(envBar.display).toBe("flex");
+    expect(envBar.alignItems).toBe("center");
+    expect(envBar.height).toBe("32px");
+    expect(envBar.padding).toBe("0px 8px");
+    expect(envBar.borderRadius).toBe("10px");
   });
 });
