@@ -14,10 +14,10 @@
 ;
 ; 进度条（pc/scripts/nsis-build-hook.cjs 注入 InstFiles 页 SHOW 回调）：
 ;   Nsis7z 与 NSIS 原生指令计数都会写同一个进度条控件 1004（electron-builder #10469），两套刻度互相覆盖
-;   会把进度条拉回。这里在 InstFiles 页显示时创建一个同位置同风格的替代进度条（ID 1005），进入安装段第一
-; 条指令时把 NSIS 捕获的原控件改 ID 并隐藏、把替代控件改为 1004：之后只有 Nsis7z 的解压进度写它
-;  （0..30000 映射到 90% 刻度），NSIS 指令计数只写隐藏控件，进度条单调不回跳。customInstall 收尾时把刻度
-; 改回 0..30000 并置满。
+;   会把进度条拉回。这里在 InstFiles 页显示时创建一个同位置同风格的替代进度条（ID 1005，范围 0..30000），
+;   进入安装段第一条指令时把原控件（ID 1004）改名 1010 并隐藏；解压改用 Nsis7z::ExtractWithCallback，
+;   由回调按已完成/总字节把进度单调写入可见的替代控件（0..30000），NSIS 指令计数与 Nsis7z 内部写入只落
+;   在隐藏的原控件上。customInstall 收尾时把可见控件置满 30000。控件创建失败时保留原控件行为。
 ;
 ; 安装模式（chisabotResolveInstallMode）：默认「仅为我安装」（HKCU /currentuser），向导里仍保留
 ; 「为所有用户安装」选项（HKLM /allusers）；静默运行（--updated /S、fullInstall /S --force-run）钉死
@@ -33,6 +33,7 @@ Var pid
 Var chisabotIcon
 Var chisabotDidPrune
 Var chisabotProgressBar
+Var chisabotProgressValue
 !endif
 
 ; 使用 Windows 扩展长路径前缀（\\?\）调用 cmd rd /s /q，绕过默认关闭 LongPathsEnabled 时的
@@ -385,10 +386,12 @@ Var chisabotProgressBar
 !macroend
 
 ; 进度条/阶段文案平台胶水（NSIS 原生控件，不改样式与布局）：
-;   - chisabotInstFilesShow：InstFiles 页 SHOW 时按原进度条几何与样式创建替代控件（ID 1005），
-;     刻度 0..33333 让 Nsis7z 的 0..30000 落在 90%；
-;   - chisabotPrepareProgress：进入安装段第一条指令时，把 NSIS 已捕获的原控件改为 1010 并隐藏，
-;     替代控件改为 1004（此后 Nsis7z 与外部读取的 1004 都是可见的替代控件）；
+;   - chisabotInstFilesShow：InstFiles 页 SHOW 时按原进度条几何与样式创建可见替代控件（ID 1005），
+;     范围 0..30000，并把控件句柄存进 $chisabotProgressBar（CreateWindowExW 的 .r0 输出在 $0）；
+;   - chisabotPrepareProgress：进入安装段第一条指令时，把原控件（ID 1004）改名 1010 并隐藏，
+;     重置可见替代控件刻度与单调计数（不改替代控件 ID，避免依赖 GetDlgItem 的旧控件映射）；
+;   - chisabotExtractProgress：Nsis7z::ExtractWithCallback 回调，把已完成/总字节映射到 0..30000
+;     并只在大于上次值时写入可见替代控件（单调不回跳）；
 ;   - chisabotSetStageText：更新进度条上方状态文本（ID 1006）。
 !macro chisabotDefineProgressGlue
   !ifndef BUILD_UNINSTALLER
@@ -417,10 +420,12 @@ Var chisabotProgressBar
       IntOp $5 $5 - $3
       System::Call 'user32::GetWindowLongW(p $0, i -16) i .r1'
       System::Call 'user32::CreateWindowExW(i 0, w "msctls_progress32", w "", i $1, i $2, i $3, i $4, i $5, p $R0, p 1005, p 0, p 0) p .r0'
-      StrCpy $chisabotProgressBar $R0
+      StrCpy $chisabotProgressBar $0
+      StrCpy $chisabotProgressValue 0
       StrCmp $chisabotProgressBar "0" chisabotInstFilesShowDone
       StrCmp $chisabotProgressBar "" chisabotInstFilesShowDone
-      SendMessage $chisabotProgressBar ${PBM_SETRANGE32} 0 33333
+      SendMessage $chisabotProgressBar ${PBM_SETRANGE32} 0 30000
+      SendMessage $chisabotProgressBar ${PBM_SETPOS} 0 0
       chisabotInstFilesShowDone:
       Pop $R0
       Pop $5
@@ -429,6 +434,28 @@ Var chisabotProgressBar
       Pop $2
       Pop $1
       Pop $0
+    FunctionEnd
+
+    Function chisabotExtractProgress
+      Pop $R8
+      Pop $R9
+      ${If} $chisabotProgressBar != 0
+      ${AndIf} $R9 != 0
+        System::Int64Op $R8 * 30000
+        Pop $R7
+        System::Int64Op $R7 / $R9
+        Pop $R7
+        ${If} $R7 < 0
+          StrCpy $R7 0
+        ${endIf}
+        ${If} $R7 > 30000
+          StrCpy $R7 30000
+        ${endIf}
+        ${If} $R7 > $chisabotProgressValue
+          StrCpy $chisabotProgressValue $R7
+          SendMessage $chisabotProgressBar ${PBM_SETPOS} $chisabotProgressValue 0
+        ${endIf}
+      ${endIf}
     FunctionEnd
   !endif
 !macroend
@@ -444,7 +471,9 @@ Var chisabotProgressBar
       ${If} $1 != 0
         System::Call 'user32::SetWindowLongW(p $1, i -12, i 1010)'
         ShowWindow $1 0
-        System::Call 'user32::SetWindowLongW(p $chisabotProgressBar, i -12, i 1004)'
+        StrCpy $chisabotProgressValue 0
+        SendMessage $chisabotProgressBar ${PBM_SETRANGE32} 0 30000
+        SendMessage $chisabotProgressBar ${PBM_SETPOS} 0 0
       ${EndIf}
     ${EndIf}
     Pop $1
@@ -562,6 +591,7 @@ Var chisabotProgressBar
   ${endIf}
   !insertmacro chisabotSetStageText "$(chisabotStageFinish)"
   ${If} $chisabotProgressBar != 0
+    StrCpy $chisabotProgressValue 30000
     SendMessage $chisabotProgressBar ${PBM_SETRANGE32} 0 30000
     SendMessage $chisabotProgressBar ${PBM_SETPOS} 30000 0
   ${EndIf}

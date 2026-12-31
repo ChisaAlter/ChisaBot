@@ -30,7 +30,8 @@ function replaceOnce(source, before, after, label) {
  * 改造 `installSection.nsh`：
  * 1. 覆盖 `extractUsing7za`：直接解到当前 `$OUTDIR`（进入 `installApplicationFiles` 前已 `SetOutPath $INSTDIR`），
  *    删除 `$PLUGINSDIR\7z-out` 临时解压、`CopyFiles` 重试循环与全量重解兜底；
- * 2. Section 开头执行 `chisabotPrepareProgress`（接管 InstFiles 进度条，见 installer.nsh）；
+ * 2. Section 开头执行 `chisabotPrepareProgress`（隐藏原进度条，见 installer.nsh）；解压用
+ *    `Nsis7z::ExtractWithCallback` 把进度写进可见替代进度条，无替代控件时回退普通 `Extract`；
  * 3. 写注册表前切换阶段文案为「正在配置应用与快捷方式…」。
  *
  * 解压失败由 `chisabotVerifyExtracted` 校验关键产物（Nsis7z 插件不回传错误码），缺失即报错退出。
@@ -44,7 +45,14 @@ function patchInstallSection(source) {
 !macroundef extractUsing7za
 !macro extractUsing7za FILE
   !insertmacro chisabotSetStageText "$(chisabotStageExtract)"
-  Nsis7z::Extract "\${FILE}"
+  \${If} $chisabotProgressBar != 0
+    Push $R9
+    GetFunctionAddress $R9 chisabotExtractProgress
+    Nsis7z::ExtractWithCallback "\${FILE}" $R9
+    Pop $R9
+  \${Else}
+    Nsis7z::Extract "\${FILE}"
+  \${EndIf}
   !insertmacro chisabotVerifyExtracted
 !macroend
 !insertmacro chisabotPrepareProgress`,

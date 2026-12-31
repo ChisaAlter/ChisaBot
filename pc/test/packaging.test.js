@@ -1621,6 +1621,10 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
       patchedInstall,
       /!macro extractUsing7za FILE[\s\S]*Nsis7z::Extract "\$\{FILE\}"/,
     );
+    assert.match(
+      patchedInstall,
+      /!macro extractUsing7za FILE[\s\S]*\$\{If\} \$chisabotProgressBar != 0[\s\S]*GetFunctionAddress \$R9 chisabotExtractProgress[\s\S]*Nsis7z::ExtractWithCallback "\$\{FILE\}" \$R9[\s\S]*\$\{Else\}[\s\S]*Nsis7z::Extract "\$\{FILE\}"/,
+    );
     assert.match(patchedInstall, /!insertmacro chisabotVerifyExtracted/);
     assert.match(patchedInstall, /!insertmacro chisabotPrepareProgress/);
     assert.equal(
@@ -1633,7 +1637,7 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
       patchedInstall.includes("!insertmacro installApplicationFiles"),
       true,
     );
-    assert.equal(patchedInstall.includes("Nsis7z::ExtractWithCallback"), false);
+    assert.equal(patchedInstall.includes("Nsis7z::ExtractWithCallback"), true);
     const templateInstallerInclude = fs.readFileSync(
       path.join(templatesDir, "include", "installer.nsh"),
       "utf8",
@@ -1741,8 +1745,49 @@ describe("installer speed build contract (package.json, NSIS hook, installer.nsh
     ]) {
       assert.equal(installerNsh.includes(symbol), true, `missing ${symbol}`);
     }
-    assert.equal(installerNsh.includes("Nsis7z::ExtractWithCallback"), false);
+    assert.equal(installerNsh.includes("Nsis7z::ExtractWithCallback"), true);
     assert.equal(installerNsh.includes("nsDialogs::CreateTimer"), false);
+    // 进度条句柄：CreateWindowExW 的 .r0 输出在 $0（不是 $R0 对话框句柄），必须把 $0 存入
+    // $chisabotProgressBar；否则后续 PBM_SETRANGE32 / PBM_SETPOS / 隐藏原控件都作用在对话框上。
+    assert.match(
+      installerNsh,
+      /CreateWindowExW\(i 0, w "msctls_progress32", w "", i \$1, i \$2, i \$3, i \$4, i \$5, p \$R0, p 1005, p 0, p 0\) p \.r0'\s+StrCpy \$chisabotProgressBar \$0/,
+    );
+    assert.equal(
+      installerNsh.includes("StrCpy $chisabotProgressBar $R0"),
+      false,
+    );
+    assert.equal(installerNsh.includes("33333"), false);
+    // 可见替代控件范围 0..30000 并置 0；终态 customInstall 置满 30000。
+    assert.match(
+      installerNsh,
+      /SendMessage \$chisabotProgressBar \$\{PBM_SETRANGE32\} 0 30000/,
+    );
+    assert.match(
+      installerNsh,
+      /SendMessage \$chisabotProgressBar \$\{PBM_SETPOS\} 0 0/,
+    );
+    assert.match(
+      installerNsh,
+      /StrCpy \$chisabotProgressValue 30000\s+SendMessage \$chisabotProgressBar \$\{PBM_SETRANGE32\} 0 30000\s+SendMessage \$chisabotProgressBar \$\{PBM_SETPOS\} 30000 0/,
+    );
+    // 原控件 1004 改名 1010 隐藏；不得再把替代控件改名 1004（Windows GetDlgItem 仍可能命中旧控件）。
+    assert.match(
+      installerNsh,
+      /System::Call 'user32::SetWindowLongW\(p \$1, i -12, i 1010\)'\s+ShowWindow \$1 0/,
+    );
+    assert.equal(
+      installerNsh.includes(
+        "SetWindowLongW(p $chisabotProgressBar, i -12, i 1004)",
+      ),
+      false,
+    );
+    // 回调：Pop completed/total → Int64Op 映射到 0..30000 → 仅在更大时写可见控件（单调不回跳）。
+    assert.match(installerNsh, /Function chisabotExtractProgress\s+Pop \$R8\s+Pop \$R9/);
+    assert.match(
+      installerNsh,
+      /Function chisabotExtractProgress[\s\S]*?System::Int64Op \$R8 \* 30000[\s\S]*?Pop \$R7[\s\S]*?System::Int64Op \$R7 \/ \$R9[\s\S]*?Pop \$R7[\s\S]*?\$\{If\} \$R7 > \$chisabotProgressValue\s+StrCpy \$chisabotProgressValue \$R7\s+SendMessage \$chisabotProgressBar \$\{PBM_SETPOS\} \$chisabotProgressValue 0/,
+    );
     assert.equal(
       installerNsh.includes("SHChangeNotify(i 0x2000, i 0x2000"),
       false,
