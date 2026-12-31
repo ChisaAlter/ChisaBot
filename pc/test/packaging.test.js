@@ -1344,6 +1344,125 @@ describe("verifyPackagedLocalServer (app.asar + app.asar.unpacked + external nat
     const resources = makeTempDir("chisabot-pkg-noasar-");
     assert.throws(() => verify(resources), /缺少有效的 app\.asar/);
   });
+
+  test("asar API 入参使用平台原生分隔符、listPackage 条目归一为 /（Windows 回归）", () => {
+    const toAsarPath = stageLocalServer.toAsarPath;
+    assert.equal(
+      toAsarPath("local-server/extension/manifest.json", "\\"),
+      "local-server\\extension\\manifest.json",
+    );
+    assert.equal(
+      toAsarPath("/local-server/extension/manifest.json", "\\"),
+      "local-server\\extension\\manifest.json",
+    );
+    assert.equal(
+      toAsarPath("local-server\\extension\\manifest.json", "\\"),
+      "local-server\\extension\\manifest.json",
+    );
+    assert.equal(
+      toAsarPath("local-server/server.mjs", "\\"),
+      "local-server\\server.mjs",
+    );
+    assert.equal(
+      toAsarPath("local-server/extension/manifest.json", "/"),
+      "local-server/extension/manifest.json",
+    );
+    assert.equal(
+      stageLocalServer.normalizeAsarEntry("\\local-server\\extension\\manifest.json"),
+      "local-server/extension/manifest.json",
+    );
+    assert.equal(
+      stageLocalServer.normalizeAsarEntry("/local-server/server.mjs"),
+      "local-server/server.mjs",
+    );
+
+    const calls = [];
+    const fakeAsar = {
+      extractFile: (archive, rel) => {
+        calls.push([archive, rel]);
+        return Buffer.from("{}");
+      },
+    };
+    stageLocalServer.extractAsarFile(
+      fakeAsar,
+      "C:\\app\\resources\\app.asar",
+      "local-server/extension/manifest.json",
+      "\\",
+    );
+    stageLocalServer.extractAsarFile(
+      fakeAsar,
+      "/app/resources/app.asar",
+      "local-server/extension/manifest.json",
+      "/",
+    );
+    assert.deepEqual(calls, [
+      [
+        "C:\\app\\resources\\app.asar",
+        "local-server\\extension\\manifest.json",
+      ],
+      ["/app/resources/app.asar", "local-server/extension/manifest.json"],
+    ]);
+  });
+
+  test("verifyPackagedLocalServer 在 Windows 分隔符下对每个 extractFile 入参都用原生分隔符", async () => {
+    const path = require("node:path");
+    const root = makeTempDir("chisabot-packaged-winsep-");
+    const resources = await buildResources(root, {
+      mutate: (core) => {
+        const metaPath = path.join(core, stageLocalServer.META_NAME);
+        const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+        writeFile(
+          metaPath,
+          JSON.stringify({ ...meta, hasBrowserExtension: true }),
+        );
+        writeFile(
+          path.join(core, "extension", "manifest.json"),
+          JSON.stringify({ manifest_version: 3, version: meta.version }),
+        );
+        writeFile(
+          path.join(core, "extension", "chisabot-chrome-extension.zip"),
+          "zip-fixture",
+        );
+      },
+    });
+
+    const originalSep = path.sep;
+    const originalExtract = asar.extractFile;
+    const seen = [];
+    asar.extractFile = function chisabotSpyExtractFile(archive, rel, ...rest) {
+      seen.push(rel);
+      path.sep = originalSep;
+      try {
+        return originalExtract.call(
+          this,
+          archive,
+          rel.split("\\").join(originalSep),
+          ...rest,
+        );
+      } finally {
+        path.sep = "\\";
+      }
+    };
+    path.sep = "\\";
+    try {
+      const result = verify(resources);
+      assert.equal(result.version, "0.1.226");
+      assert.equal(result.unpackedFiles, 2);
+    } finally {
+      path.sep = originalSep;
+      asar.extractFile = originalExtract;
+    }
+
+    assert.deepEqual(seen, [
+      `local-server\\${stageLocalServer.META_NAME}`,
+      "local-server\\extension\\manifest.json",
+      "local-server\\extension\\chisabot-chrome-extension.zip",
+      "local-server\\runtime\\dsh\\package.json",
+    ]);
+    for (const rel of seen) {
+      assert.equal(rel.includes("/"), false, `expected native separators: ${rel}`);
+    }
+  });
 });
 
 describe("installer speed build contract (package.json, NSIS hook, installer.nsh, CI)", () => {

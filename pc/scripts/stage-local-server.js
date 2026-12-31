@@ -1163,6 +1163,29 @@ function listFilesRecursive(dir, rootDir = dir) {
 }
 
 /**
+ * `@electron/asar` 的 `Filesystem.getNode` 用 `path.dirname(p)` + `path.sep` 拆分 header 查找节点：
+ * 传入 `extractFile` 的相对路径必须使用当前平台分隔符，Windows 上传硬编码 `/` 的多层路径必报
+ * `"... was not found in this archive"`。统一在这里做平台分隔符归一（入参始终接受 `/`）。
+ */
+function toAsarPath(relPath, sep = path.sep) {
+  return String(relPath)
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean)
+    .join(sep);
+}
+
+/** `listPackage` 在 Windows 返回 `\local-server\...`：统一归一成 `/` 开头的相对路径供集合查找。 */
+function normalizeAsarEntry(entry) {
+  return String(entry).replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+function extractAsarFile(asarApi, asarPath, relPath, sep = path.sep) {
+  return asarApi.extractFile(asarPath, toAsarPath(relPath, sep));
+}
+
+/**
  * 校验已打包的 resources 目录（app.asar + app.asar.unpacked + resources/node_modules 原生引擎）。
  * 旧平铺 resources/local-server 目录不再被接受。
  */
@@ -1192,15 +1215,16 @@ function verifyPackagedLocalServer(
   }
   const entries = asar
     .listPackage(asarPath)
-    .map((entry) => String(entry).replace(/\\/g, "/").replace(/^\/+/, ""))
+    .map((entry) => normalizeAsarEntry(entry))
     .filter(Boolean);
   const entrySet = new Set(entries);
   const requireEntry = (rel) => {
     if (!entrySet.has(rel)) throw new Error(`app.asar 缺少 ${rel}`);
   };
+  const readAsarFile = (rel) => extractAsarFile(asar, asarPath, rel);
   const readAsarJson = (rel) => {
     try {
-      return JSON.parse(asar.extractFile(asarPath, rel).toString("utf8"));
+      return JSON.parse(readAsarFile(rel).toString("utf8"));
     } catch (error) {
       throw new Error(
         `无法读取 app.asar 内 ${rel}：${error?.message || error}`,
@@ -1255,8 +1279,7 @@ function verifyPackagedLocalServer(
     ) {
       throw new Error("app.asar 内浏览器扩展清单版本与桌面版本不一致。");
     }
-    const zip = asar.extractFile(
-      asarPath,
+    const zip = readAsarFile(
       "local-server/extension/chisabot-chrome-extension.zip",
     );
     if (!zip || zip.length === 0) {
@@ -1498,6 +1521,9 @@ module.exports = {
   pruneForeignNativeEnginePackages,
   EXTERNAL_PACKAGES,
   isAsarUnpackedEntry,
+  toAsarPath,
+  normalizeAsarEntry,
+  extractAsarFile,
   assertPackagedPathBudget,
   buildWinCmdInvocation,
   collectRequiredNativeOptionalDeps,
