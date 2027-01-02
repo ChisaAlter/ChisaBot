@@ -168,9 +168,7 @@ describe("桌面窗框 · 无普通流顶栏、右上浮层窗控与材质卡片
     mount(workbench, "win32");
     expect(railCss).not.toContain(".shell-chat-topbar");
     expect(document.querySelector(".shell-chat-topbar")).toBeNull();
-    const overlay = computed(
-      document.querySelector(".chat-window-controls"),
-    );
+    const overlay = computed(document.querySelector(".chat-window-controls"));
     expect(overlay.position).toBe("absolute");
     expect(overlay.top).toBe("0px");
     expect(overlay.right).toBe("16px");
@@ -181,18 +179,16 @@ describe("桌面窗框 · 无普通流顶栏、右上浮层窗控与材质卡片
     expect(toggle.getPropertyValue("app-region")).toBe("no-drag");
     expect(toggle.pointerEvents).toBe("auto");
     expect(
-      computed(document.querySelector(".chat-sidebar-caption")).getPropertyValue(
-        "app-region",
-      ),
+      computed(
+        document.querySelector(".chat-sidebar-caption"),
+      ).getPropertyValue("app-region"),
     ).toBe("drag");
     expect(
-      computed(document.querySelector("#chisabot-panel-rail .rail-head")).getPropertyValue(
-        "app-region",
-      ),
+      computed(
+        document.querySelector("#chisabot-panel-rail .rail-head"),
+      ).getPropertyValue("app-region"),
     ).toBe("drag");
-    const handle = computed(
-      document.querySelector("#left-rail-resize-handle"),
-    );
+    const handle = computed(document.querySelector("#left-rail-resize-handle"));
     expect(handle.getPropertyValue("app-region")).toBe("no-drag");
     expect(handle.cursor).toBe("col-resize");
     expect(handle.width).toBe("8px");
@@ -200,9 +196,16 @@ describe("桌面窗框 · 无普通流顶栏、右上浮层窗控与材质卡片
 
   test("左栏、舞台与右栏走同一套圆角材质卡片且无描边/无平铺分隔线", () => {
     mount(workbench, "darwin");
-    const leftContainer = computed(
-      document.querySelector('#shell-left-panel [data-slot="sidebar-container"]'),
+    const leftSidebar = computed(
+      document.querySelector('#shell-left-panel [data-slot="sidebar"]'),
     );
+    expect(leftSidebar.display).toBe("block");
+    const leftContainer = computed(
+      document.querySelector(
+        '#shell-left-panel [data-slot="sidebar-container"]',
+      ),
+    );
+    expect(leftContainer.display).toBe("flex");
     expect(leftContainer.borderRadius).toBe("0px");
     expect(leftContainer.paddingTop).toBe("8px");
     expect(leftContainer.paddingLeft).toBe("8px");
@@ -231,15 +234,15 @@ describe("桌面窗框 · 无普通流顶栏、右上浮层窗控与材质卡片
     expect(card.borderTopWidth).toBe("0px");
     expect(card.backgroundColor).toBe("transparent");
     expect(card.position).toBe("relative");
-    const wordmark = computed(
-      document.querySelector(".chat-wordmark"),
-    );
+    const wordmark = computed(document.querySelector(".chat-wordmark"));
     expect(wordmark.display).toBe("flex");
     expect(wordmark.position).toBe("absolute");
     expect(wordmark.top).toBe("8px");
     expect(wordmark.left).toBe("8px");
     expect(wordmark.height).toBe("32px");
-    const wordmarkBrand = computed(document.querySelector(".chat-wordmark .brand-mark"));
+    const wordmarkBrand = computed(
+      document.querySelector(".chat-wordmark .brand-mark"),
+    );
     expect(wordmarkBrand.fontSize).toBe("18px");
     const stageCardEl = document.querySelector(".shell-stage-card");
     expect(stageCardEl?.getAttribute("data-surface")).toBe("panel");
@@ -248,11 +251,13 @@ describe("桌面窗框 · 无普通流顶栏、右上浮层窗控与材质卡片
     expect(stageCard.borderTopWidth).toBe("0px");
     expect(stageCard.overflow).toBe("hidden");
     expect(
-      document.querySelector(".shell-stage-card")?.contains(
-        document.querySelector(".glass-main.a-stage"),
-      ),
+      document
+        .querySelector(".shell-stage-card")
+        ?.contains(document.querySelector(".glass-main.a-stage")),
     ).toBe(false);
-    const stage = computed(document.querySelector(".shell-stage-content > .glass-main.a-stage"));
+    const stage = computed(
+      document.querySelector(".shell-stage-content > .glass-main.a-stage"),
+    );
     expect(stage.backgroundColor).toBe("transparent");
     expect(stage.borderTopWidth).toBe("0px");
     expect(stage.borderRadius).toBe("0px");
@@ -269,7 +274,9 @@ describe("桌面窗框 · 无普通流顶栏、右上浮层窗控与材质卡片
     expect(rail.boxShadow).toBe("none");
     expect(rail.getPropertyValue("border-inline-start")).not.toContain("solid");
     expect(rail.getPropertyValue("border-inline-start")).not.toContain("1px");
-    const head = computed(document.querySelector("#chisabot-panel-rail .rail-head"));
+    const head = computed(
+      document.querySelector("#chisabot-panel-rail .rail-head"),
+    );
     expect(head.borderBottomStyle).toBe("solid");
     expect(head.borderBottomWidth).toBe("1px");
   });

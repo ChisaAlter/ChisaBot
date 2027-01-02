@@ -46,14 +46,14 @@ export function initialsOf(
   const trimmed = name?.trim();
   if (trimmed) {
     // A CJK name reads best as its first character; a Latin one as its initials.
-    if (/^[\u3400-\u9fff]/.test(trimmed)) return trimmed.slice(0, 1);
+    if (/^[\u3400-\u9fff]/u.test(trimmed)) return Array.from(trimmed)[0] ?? "";
     return trimmed
       .split(/\s+/)
       .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase())
+      .map((part) => (Array.from(part)[0] ?? "").toUpperCase())
       .join("");
   }
-  return email?.slice(0, 2).toUpperCase() ?? "?";
+  return email ? Array.from(email).slice(0, 2).join("").toUpperCase() : "?";
 }
 
 export function GlassAvatar({
@@ -162,7 +162,8 @@ export const ChatWindowControls = memo(function ChatWindowControls({
   const bridge = desktopWindow();
   const handleHeaderDoubleClick = bridge
     ? (event: ReactMouseEvent<HTMLElement>) => {
-        if ((event.target as HTMLElement).closest("a,button,input,label")) return;
+        if ((event.target as HTMLElement).closest("a,button,input,label"))
+          return;
         triggerMaximizeToggle(bridge);
       }
     : undefined;
@@ -214,7 +215,8 @@ export const GlassTopBar = memo(function GlassTopBar({
     : undefined;
   const handleHeaderDoubleClick = bridge
     ? (event: ReactMouseEvent<HTMLElement>) => {
-        if ((event.target as HTMLElement).closest("a,button,input,label")) return;
+        if ((event.target as HTMLElement).closest("a,button,input,label"))
+          return;
         triggerMaximizeToggle(bridge);
       }
     : undefined;

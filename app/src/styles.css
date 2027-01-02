@@ -3965,7 +3965,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
   display: inline-flex;
   align-items: baseline;
   font-family: "ChisaBrand", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
-  font-size: 18px;
+  font-size: var(--brand-mark-size);
   line-height: 1.1;
   letter-spacing: -0.015em;
   white-space: nowrap;

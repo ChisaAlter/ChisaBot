@@ -135,14 +135,15 @@ export function ShellSplit({
   const rightPanelRef = useRef<PanelImperativeHandle | null>(null);
   const leftLastWidthRef = useRef(initial.left);
   const rightLastWidthRef = useRef(initial.right);
-  const flagsRef = useRef({ leftCollapsed, rightCollapsed });
-  flagsRef.current = { leftCollapsed, rightCollapsed };
+  const flagsRef = useRef({ leftCollapsed, rightCollapsed, rightHidden });
+  flagsRef.current = { leftCollapsed, rightCollapsed, rightHidden };
 
   const persistWidths = useCallback(() => {
     const stored = readShellWidths();
     const flags = flagsRef.current;
     const next: ShellWidths = {
       left:
+        !flags.rightHidden &&
         !flags.leftCollapsed &&
         leftLastWidthRef.current >= LEFT_RAIL_MIN_PX &&
         leftLastWidthRef.current <= LEFT_RAIL_MAX_PX
@@ -160,6 +161,7 @@ export function ShellSplit({
 
   const onLeftResize = useCallback((size: PanelSize) => {
     if (
+      !flagsRef.current.rightHidden &&
       !flagsRef.current.leftCollapsed &&
       size.inPixels >= LEFT_RAIL_MIN_PX &&
       size.inPixels <= LEFT_RAIL_MAX_PX
@@ -196,13 +198,24 @@ export function ShellSplit({
   }, [leftCollapsed]);
 
   useEffect(() => {
+    if (!rightHidden) return;
+    const frame = requestAnimationFrame(() => {
+      const handle = leftPanelRef.current;
+      if (!handle) return;
+      handle.resize(leftLastWidthRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [rightHidden]);
+
+  useEffect(() => {
+    if (rightHidden) return;
     const frame = requestAnimationFrame(() => {
       const handle = rightPanelRef.current;
       if (!handle) return;
       handle.resize(rightCollapsed ? 0 : rightLastWidthRef.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [rightCollapsed]);
+  }, [rightCollapsed, rightHidden]);
 
   const leftResizeEnabled = scope === "app" && !leftCollapsed;
   const rightResizeEnabled = !rightCollapsed;
@@ -256,30 +269,30 @@ export function ShellSplit({
         minSize={mobile ? 0 : STAGE_MIN_WIDTH_PX}
         style={{ overflow: appCards ? "visible" : "hidden" }}
       >
-        {appCards ? (
-          <>
-            <div
-              aria-hidden="true"
-              className="shell-stage-card"
-              data-surface="panel"
-            />
-            <div className="shell-stage-content">{children}</div>
-          </>
-        ) : (
-          children
-        )}
+        {!mobile ? (
+          <div
+            aria-hidden="true"
+            className="shell-stage-card"
+            data-surface={appCards ? "panel" : undefined}
+            hidden={!appCards}
+          />
+        ) : null}
+        <div className="shell-stage-content">{children}</div>
       </Panel>
       {right ? (
         <>
           <Separator
             aria-label={t("panelRail.resizeAria")}
-            className="shell-split-separator no-drag"
+            className={cn(
+              "shell-split-separator no-drag",
+              rightHidden && "hidden",
+            )}
             disabled={!rightResizeEnabled}
             id="right-rail-resize-handle"
           />
           <Panel
             id="shell-right-panel"
-            className="shell-right-panel"
+            className={cn("shell-right-panel", rightHidden && "hidden")}
             defaultSize={initial.right}
             groupResizeBehavior="preserve-pixel-size"
             maxSize={rightCollapsed ? 0 : RIGHT_RAIL_MAX_PX}
@@ -288,26 +301,15 @@ export function ShellSplit({
             panelRef={rightPanelRef}
             style={{ overflow: appCards ? "visible" : "hidden" }}
           >
-            {appCards ? (
-              <div
-                className={cn("shell-right-card", rightHidden && "hidden")}
-                data-right-hidden={rightHidden ? "true" : undefined}
-                data-surface="panel"
-              >
-                <KeptVisibleContext value={!rightHidden}>
-                  {right}
-                </KeptVisibleContext>
-              </div>
-            ) : (
-              <div
-                className={rightHidden ? "hidden" : "contents"}
-                data-right-hidden={rightHidden ? "true" : undefined}
-              >
-                <KeptVisibleContext value={!rightHidden}>
-                  {right}
-                </KeptVisibleContext>
-              </div>
-            )}
+            <div
+              className={cn("shell-right-card", rightHidden && "hidden")}
+              data-right-hidden={rightHidden ? "true" : undefined}
+              data-surface={appCards ? "panel" : undefined}
+            >
+              <KeptVisibleContext value={!rightHidden}>
+                {right}
+              </KeptVisibleContext>
+            </div>
           </Panel>
         </>
       ) : null}

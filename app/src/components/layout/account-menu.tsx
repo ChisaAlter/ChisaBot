@@ -394,7 +394,7 @@ export function AccountMenu({
         className={cn(
           "glass-pop acct-pop acct-popover lg-surface",
           leaving && "is-leaving",
-          resolvedSide === "right" ? "w-[236px]" : "w-[230px]",
+          resolvedSide === "right" && "w-[236px]",
         )}
         collisionPadding={
           resolvedSide === "right"

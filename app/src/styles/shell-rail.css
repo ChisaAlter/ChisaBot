@@ -18,7 +18,9 @@
   box-shadow: none;
 }
 
-.rail-head .rail-tabs.lg-tabs .lg-lens { display: none; }
+.rail-head .rail-tabs.lg-tabs .lg-lens {
+  display: none;
+}
 
 .rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item {
   position: relative;
@@ -44,7 +46,9 @@
   font-weight: 600;
 }
 
-.rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item[data-active="true"]::after {
+.rail-head
+  .rail-tabs.lg-tabs
+  .lg-tab.rail-tabs-item[data-active="true"]::after {
   content: "";
   position: absolute;
   bottom: 0;
@@ -108,10 +112,14 @@
 }
 
 @container rail-personal (max-width: 220px) {
-.rail-personal .rail-head-icon { max-width: var(--ctl-2xs); }
+  .rail-personal .rail-head-icon {
+    max-width: var(--ctl-2xs);
+  }
 }
 
-.rail-card .rail-item.rail-empty { padding-block: 20px; }
+.rail-card .rail-item.rail-empty {
+  padding-block: 20px;
+}
 
 .a-monolith[data-scope="app"] {
   --chat-soft: light-dark(#f0f1f4, #313339);
@@ -147,11 +155,11 @@ html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
 
 .a-monolith[data-has-workbench] .a-stage .stage-roster-toggle {
   position: absolute;
-  top: calc((var(--topbar-h, 44px) - 30px) / 2);
+  top: calc((var(--topbar-h, 44px) - var(--ctl-sm)) / 2);
   left: var(--roster-control-left);
   z-index: var(--z-rail-toggle, 25);
-  width: 30px;
-  height: 30px;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -164,21 +172,26 @@ html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
   color: var(--ink-1);
 }
 
-.a-monolith[data-has-workbench] .a-stage .stage-roster-toggle .glass-ghost-btn-ico {
+.a-monolith[data-has-workbench]
+  .a-stage
+  .stage-roster-toggle
+  .glass-ghost-btn-ico {
   width: var(--icon-sm);
   height: var(--icon-sm);
 }
 
 .a-monolith[data-has-workbench].side-collapsed .chat-topic-bar {
-  padding-left: calc(var(--roster-control-left) + 35px);
+  padding-left: calc(var(--roster-control-left) + var(--ctl-sm) + var(--sp-1));
 }
 
-.a-monolith[data-has-workbench].side-collapsed [data-testid="workspace-setup-banner"] {
-  margin-left: calc(var(--roster-control-left) + 39px);
+.a-monolith[data-has-workbench].side-collapsed
+  [data-testid="workspace-setup-banner"] {
+  margin-left: calc(var(--roster-control-left) + var(--ctl-sm) + var(--sp-2));
 }
 
 @media (min-width: 768px) {
-.a-monolith:not([data-mobile="true"]) [data-testid="server-connection-banner"] {
+  .a-monolith:not([data-mobile="true"])
+    [data-testid="server-connection-banner"] {
     margin: 8px 8px 0;
     border: 1px solid color-mix(in srgb, var(--sem-warn) 32%, transparent);
     border-radius: var(--r-md);
@@ -195,20 +208,24 @@ html[data-desktop] .a-monolith[data-has-workbench] .chat-topic-bar::after {
 }
 
 html[data-desktop] .a-monolith[data-has-workbench] .chat-sidebar-caption,
-html[data-desktop] .a-monolith[data-has-workbench]
+html[data-desktop]
+  .a-monolith[data-has-workbench]
   .glass-rail[data-state="expanded"]:not([data-rail-motion])
   .rail-head {
   -webkit-app-region: drag;
   app-region: drag;
 }
 
-html[data-desktop] .a-monolith[data-has-workbench]
+html[data-desktop]
+  .a-monolith[data-has-workbench]
   :is(button, a, .rail-tabs, .glass-rail-handle) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
-html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head {
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .rail-head {
   position: relative;
 }
 
@@ -223,16 +240,24 @@ html[data-desktop]:not([data-desktop="darwin"])
   margin-top: 14px;
 }
 
-.chat-sidebar-caption, .chat-wordmark {
+.chat-sidebar-caption,
+.chat-wordmark {
   display: none;
 }
 
 @media (min-width: 768px) {
-.glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) {
+  .glass-shell
+    .a-monolith
+    .a-body
+    [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) {
     overflow: visible;
   }
 
-.glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
+  .glass-shell
+    .a-monolith
+    .a-body
+    [data-slot="sidebar"][data-variant="floating"]:not([data-mobile])
+    > [data-slot="sidebar-container"] {
     border-radius: var(--r-xl);
     background: light-dark(#f9f8f8, #2a2b2e);
     box-shadow:
@@ -241,7 +266,12 @@ html[data-desktop]:not([data-desktop="darwin"])
       2px 5px 30px light-dark(#19162118, #0005);
   }
 
-html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
+  html[data-window-inactive]
+    .glass-shell
+    .a-monolith
+    .a-body
+    [data-slot="sidebar"][data-variant="floating"]:not([data-mobile])
+    > [data-slot="sidebar-container"] {
     background: light-dark(#f6f5f5, #27282b);
     box-shadow: none;
   }
@@ -348,14 +378,16 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
   display: block;
   min-width: 0;
   overflow: hidden;
-  font-size: 18px;
+  font-size: var(--brand-mark-size);
   font-weight: 500;
   letter-spacing: -0.4px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.a-monolith[data-has-workbench] .chat-wordmark :is(.brand-mark-accent, .brand-mark-rest) {
+.a-monolith[data-has-workbench]
+  .chat-wordmark
+  :is(.brand-mark-accent, .brand-mark-rest) {
   font-weight: 500;
 }
 
@@ -397,7 +429,9 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
   border: 0;
 }
 
-.a-monolith[data-has-workbench] .glass-bot-row:hover { background: var(--pref-hover); }
+.a-monolith[data-has-workbench] .glass-bot-row:hover {
+  background: var(--pref-hover);
+}
 
 html .glass-shell .a-monolith[data-has-workbench] .glass-bot-row.is-on {
   background: light-dark(#dbdada, #48494e);
@@ -424,7 +458,10 @@ html .glass-shell .a-monolith[data-has-workbench] .glass-bot-row.is-on {
   margin-bottom: 6px;
 }
 
-html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-on) {
+html
+  .glass-bot-scroll
+  .glass-bot-list
+  .glass-bot-row[data-main]:is(:hover, .is-on) {
   background: transparent;
   box-shadow: none;
 }
@@ -460,7 +497,9 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   font-weight: 500;
 }
 
-.glass-bot-row[data-main] .glass-bot-ava > :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
+.glass-bot-row[data-main]
+  .glass-bot-ava
+  > :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
   position: absolute;
   top: -4px;
   right: -4px;
@@ -729,6 +768,7 @@ html[data-desktop]:not([data-desktop="darwin"])
 #shell-split-group[data-app-cards="true"]
   #shell-left-panel
   [data-slot="sidebar"]:not([data-mobile="true"]) {
+  display: block;
   position: relative;
   inset: auto;
   width: 100%;
@@ -749,6 +789,8 @@ html[data-desktop]:not([data-desktop="darwin"])
   #shell-left-panel
   [data-slot="sidebar"]:not([data-mobile="true"])
   > [data-slot="sidebar-container"] {
+  display: flex;
+  flex-direction: column;
   position: relative;
   inset: auto;
   width: 100%;
@@ -809,6 +851,24 @@ html[data-desktop]:not([data-desktop="darwin"])
 }
 
 /* ---------- 舞台与右栏：同款圆角材质卡片（--sp-2 外距、无实色平铺、无 1px 边框线） ---------- */
+#shell-split-group .shell-stage-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#shell-split-group .shell-right-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+#shell-split-group .shell-right-card:not([data-right-hidden]) {
+  display: contents;
+}
+
 #shell-split-group[data-app-cards="true"] #shell-stage-panel {
   position: relative;
 }
@@ -826,8 +886,12 @@ html[data-desktop]:not([data-desktop="darwin"])
 
 #shell-split-group[data-app-cards="true"] .shell-stage-card {
   z-index: 0;
-  /* 舞台覆盖 200 条虚拟列表滚动区；backdrop blur 使滚轮帧间隔升至 ~67ms，
-     这里只保留面板渐变/高光/阴影/圆角，模糊由左/右栏与灵动岛承担。 */
+}
+
+/* 外壳三卡覆盖整窗面积：保留面板渐变/高光/阴影/圆角，去掉 backdrop-filter 避免滚动与切页重算
+   （Windows Chrome 上 3 层 blur 使 D2 冷切设置 +43ms、F 滚轮 p95 超 20ms）。 */
+#shell-split-group[data-app-cards="true"]
+  :is(.left-rail-shell, .shell-stage-card, .shell-right-card) {
   --surface-blur: none;
 }
 
@@ -835,6 +899,7 @@ html[data-desktop]:not([data-desktop="darwin"])
   z-index: 1;
   display: flex;
   flex-direction: column;
+  transform: translateZ(0);
 }
 
 #shell-split-group[data-app-cards="true"] .shell-right-card {
@@ -853,19 +918,33 @@ html[data-desktop]:not([data-desktop="darwin"])
   flex-direction: column;
 }
 
-.a-monolith.rail-closed #shell-split-group[data-app-cards="true"] :is(.shell-stage-card, .shell-stage-content) {
+.a-monolith.rail-closed
+  #shell-split-group[data-app-cards="true"]
+  :is(.shell-stage-card, .shell-stage-content) {
   inset: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-1);
 }
 
-.a-monolith.side-collapsed #shell-split-group[data-app-cards="true"] :is(.shell-stage-card, .shell-stage-content) {
+.a-monolith.side-collapsed
+  #shell-split-group[data-app-cards="true"]
+  :is(.shell-stage-card, .shell-stage-content) {
   inset: var(--sp-2) var(--sp-1) var(--sp-2) var(--sp-2);
 }
 
-.a-monolith.rail-closed.side-collapsed #shell-split-group[data-app-cards="true"] :is(.shell-stage-card, .shell-stage-content) {
+.a-monolith.rail-closed.side-collapsed
+  #shell-split-group[data-app-cards="true"]
+  :is(.shell-stage-card, .shell-stage-content) {
   inset: var(--sp-2);
 }
 
-#shell-split-group[data-app-cards="true"] .shell-stage-content > .glass-main.a-stage {
+#shell-split-group[data-app-cards="true"]
+  .shell-stage-content
+  [data-slot="message-scroller-viewport"] {
+  will-change: transform;
+}
+
+#shell-split-group[data-app-cards="true"]
+  .shell-stage-content
+  > .glass-main.a-stage {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
@@ -891,7 +970,10 @@ html[data-desktop]:not([data-desktop="darwin"])
   box-shadow: none;
 }
 
-#shell-split-group[data-app-cards="true"] .shell-right-card #chisabot-panel-rail > .rail-card {
+#shell-split-group[data-app-cards="true"]
+  .shell-right-card
+  #chisabot-panel-rail
+  > .rail-card {
   width: 100%;
   max-width: 100%;
   background: transparent;

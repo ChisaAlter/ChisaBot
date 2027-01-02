@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 import {
   ChatWindowControls,
   GlassTopBar,
+  initialsOf,
 } from "@/components/layout/glass-topbar";
 import {
   LEFT_RAIL_DEFAULT_PX,
@@ -362,7 +363,9 @@ describe("ChatWindowControls 桌面右上浮层", () => {
     const overlay = view.container.querySelector(".chat-window-controls");
     expect(overlay).not.toBeNull();
     expect(overlay?.querySelector(".win-ctrls")).not.toBeNull();
-    expect(overlay?.querySelector('[data-testid="topbar-rail-toggle"]')).not.toBeNull();
+    expect(
+      overlay?.querySelector('[data-testid="topbar-rail-toggle"]'),
+    ).not.toBeNull();
     const toggle = view.getByTestId("topbar-rail-toggle");
     fireEvent.doubleClick(toggle);
     expect(maximized).toBe(0);
@@ -476,5 +479,67 @@ describe("ShellSplit 分栏结构", () => {
     expect(rightSep.getAttribute("aria-disabled")).toBe("true");
     expect(leftSep.getAttribute("data-separator")).toBe("disabled");
     expect(rightSep.getAttribute("data-separator")).toBe("disabled");
+  });
+
+  test("跨 scope 隐藏右栏时内容不重挂，舞台/右栏卡片退出材质并保留稳定包裹层", () => {
+    const view = render(
+      <ShellSplit
+        leftCollapsed={false}
+        mobile={false}
+        right={<div className="probe-right">右栏内容</div>}
+        rightCollapsed={false}
+        scope="app"
+        sidebar={<div>左栏内容</div>}
+      >
+        <div className="probe-stage">主区内容</div>
+      </ShellSplit>,
+    );
+    const rightProbe = view.container.querySelector(".probe-right");
+    const stageProbe = view.container.querySelector(".probe-stage");
+    const stageContent = view.container.querySelector(".shell-stage-content");
+    expect(rightProbe).not.toBeNull();
+    expect(stageProbe).not.toBeNull();
+    expect(stageContent?.contains(stageProbe)).toBe(true);
+
+    view.rerender(
+      <ShellSplit
+        leftCollapsed={false}
+        mobile={false}
+        right={<div className="probe-right">右栏内容</div>}
+        rightCollapsed
+        rightHidden
+        scope="settings"
+        sidebar={<div>左栏内容</div>}
+      >
+        <div className="probe-stage">主区内容</div>
+      </ShellSplit>,
+    );
+    expect(view.container.querySelector(".probe-right")).toBe(rightProbe);
+    expect(view.container.querySelector(".probe-stage")).toBe(stageProbe);
+    expect(view.container.querySelector(".shell-stage-content")).toBe(
+      stageContent,
+    );
+    const stageCard = view.container.querySelector(".shell-stage-card");
+    expect(stageCard?.hasAttribute("hidden")).toBe(true);
+    expect(stageCard?.getAttribute("data-surface")).toBeNull();
+    expect(
+      view.container
+        .querySelector(".shell-right-card")
+        ?.getAttribute("data-surface"),
+    ).toBeNull();
+    const rightCardAfter = view.container.querySelector(".shell-right-card");
+    expect(rightCardAfter?.classList.contains("hidden")).toBe(true);
+    expect(rightCardAfter?.getAttribute("data-right-hidden")).toBe("true");
+    expect(
+      view.container
+        .querySelector(".shell-right-panel")
+        ?.classList.contains("hidden"),
+    ).toBe(true);
+  });
+
+  test("initialsOf 对 emoji 开头名字不产生孤立代理对", () => {
+    expect(initialsOf("🤖 Chisa", undefined)).toBe("🤖C");
+    expect(initialsOf("小北", undefined)).toBe("小");
+    expect(initialsOf(null, "🤖bot@example.com")).toBe("🤖B");
   });
 });
