@@ -24,7 +24,7 @@
   "dependencies": {
     "electron-updater": "6.8.11",
     "ssh2": "^1.17.0",
-    "ws": "8.23.1"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "electron": "45.8.2",
