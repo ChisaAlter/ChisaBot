@@ -37,10 +37,12 @@
 
 回归测试：`node --test pc/test/platform-permissions.test.js`。
 
-## 4. 安装包体积预算（PLAT-07）
+## 4. 安装包体积预算与打包布局（PLAT-07）
 
-- 打包脚本按目标架构分别暂存 `runtime/dsh` 原生依赖：macOS arm64 与 x64 各自只携带对应 `@deepseek-ai/libreoffice-kit-darwin-*`，不再把两份 LibreOffice 打进每个 `.app`；目标原生包存在时裁剪约 145MB 的 `libreoffice-kit-wasm` 回退包。
-- `pc/scripts/check-package-budget.js` 在打包后检查安装包体积（默认：`setup.exe` 320MB、`portable.zip` 320MB、`dmg` 400MB、`mac.zip` 380MB），并检查解包目录是否残留非目标架构原生包；超限即失败。可用 `CHISABOT_PC_SIZE_BUDGET_MB` 临时覆盖预算。
+- 打包脚本按目标架构分别暂存 `runtime/dsh` 原生依赖：macOS arm64 与 x64 各自只携带对应 `@deepseek-ai/libreoffice-kit-darwin-*`，不再把两份 LibreOffice 打进每个 `.app`；目标原生包存在时裁剪约 145MB 的 `libreoffice-kit-wasm` 回退包；`node-pty` 只保留目标平台/架构的预编译产物，`.pdb` 调试符号一律不进包。
+- 打包布局（单一主路径）：`local-server`（`server.mjs`、drizzle 迁移、默认租户包、PGlite/css-tree 依赖、DSH 全部 JS 与 JS 依赖）打进 `resources/app.asar`；仅原生二进制按 `asarUnpack`（`*.node`/`*.dll`/`*.exe`/`ripgrep` 的 `rg`/`spawn-helper`）落在 `resources/app.asar.unpacked`（预算 ≤40 个文件）；原生 LibreOffice 引擎在真实磁盘目录 `resources/node_modules/@deepseek-ai/libreoffice-kit-<os>-<arch>`（macOS 为 `Contents/Resources/node_modules/...`）。Windows 全新安装后安装目录松散文件数预期约 780（门槛 ≤900）。
+- `pc/scripts/check-package-budget.js` 在打包后检查安装包体积（默认：`setup.exe` 320MB、`portable.zip` 320MB、`dmg` 400MB、`mac.zip` 380MB），并检查解包目录是否残留非目标架构原生包、旧 `resources/local-server` 平铺目录是否消失、`app.asar.unpacked` 是否 ≤40 个文件、安装目录文件总数是否在预算内（Windows ≤880、macOS ≤1250）；超限即失败。可用 `CHISABOT_PC_SIZE_BUDGET_MB` 临时覆盖体积预算。
+- 打包后校验统一入口：`node pc/scripts/stage-local-server.js --verify-packaged <resources 目录> --target-platform <os> --target-arch <arch>`（校验 `app.asar` 关键文件、`app.asar.unpacked` 与 `resources/node_modules` 原生引擎）。
 - 回归测试：`node --test pc/test/packaging.test.js`。
 
 ## 5. 签名与公证

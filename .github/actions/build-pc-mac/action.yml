@@ -94,10 +94,12 @@ runs:
         cp -R build-stage/local-server build-stage/arm64/local-server
         cp -R build-stage/local-server build-stage/x64/local-server
         npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=arm64
+        node ../runtime/dsh/scripts/apply-dsh-patches.cjs
         chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
         node scripts/stage-local-server.js --stage-dsh-only --target build-stage/arm64/local-server --target-platform darwin --target-arch arm64
         node scripts/stage-local-server.js --verify-dir build-stage/arm64/local-server --target-platform darwin --target-arch arm64
         npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=x64
+        node ../runtime/dsh/scripts/apply-dsh-patches.cjs
         chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
         node scripts/stage-local-server.js --stage-dsh-only --target build-stage/x64/local-server --target-platform darwin --target-arch x64
         node scripts/stage-local-server.js --verify-dir build-stage/x64/local-server --target-platform darwin --target-arch x64
@@ -142,12 +144,12 @@ runs:
       run: |
         node scripts/stage-web-bundle.js --verify-asar dist/mac-arm64/ChisaBot.app/Contents/Resources/app.asar
         node scripts/stage-web-bundle.js --verify-asar dist/mac/ChisaBot.app/Contents/Resources/app.asar
-    - name: Verify bundled local server in resources
+    - name: Verify bundled local server in app.asar and resources
       shell: bash
       working-directory: pc
       run: |
-        node scripts/stage-local-server.js --verify-dir dist/mac-arm64/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch arm64
-        node scripts/stage-local-server.js --verify-dir dist/mac/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch x64
+        node scripts/stage-local-server.js --verify-packaged dist/mac-arm64/ChisaBot.app/Contents/Resources --target-platform darwin --target-arch arm64
+        node scripts/stage-local-server.js --verify-packaged dist/mac/ChisaBot.app/Contents/Resources --target-platform darwin --target-arch x64
     - name: Check package size budget
       shell: bash
       working-directory: pc

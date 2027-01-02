@@ -21,6 +21,8 @@ Windows 安装版和 macOS 客户端读取各自的更新清单。Windows 免安
 | `chisabotClient` | `chisabotShell` + `pc/package.json#dependencies` + `pc/src/` 与随包内置 `app/`、`shared/` 源码（排除生成文件与单测） | 远端版本更高但 `chisabotShell` 与 `chisabotClient` 均未变化时，说明本次发版仅改了服务端或在线网页，桌面端**跳过安装包下载**，由网页提示平滑刷新 |
 | 仅 `chisabotClient` 变化 | 外壳未变、客户端逻辑变化 | 走常规静默安装或替换更新（Windows `--updated /S` 保留快捷方式；macOS 由 Squirrel.Mac 替换 `.app`） |
 
+安装器默认按「仅为我安装」（HKCU `/currentuser`）落盘，静默运行（`--updated /S` 与 `fullInstall` 的 `/S --force-run`）钉死已有安装形态、不跨模式：只要 HKCU 有安装记录，静默更新/完整重装都不会因残留的 HKLM 键触发 UAC，也不会把 per-user 安装翻成 per-machine。仅当用户在交互向导里主动从「为所有用户安装」切回「仅为我安装」时，才会先弹中文确认并提权运行旧的全用户卸载器，再落 HKCU。
+
 ### 2.2 macOS 原地自动更新
 
 macOS 客户端在**已使用开发者证书签名**且更新源提供 `SHA256SUMS` 时，使用原地更新流程（`pc/src/mac-update.js` + `pc/src/updater.js` 的 `macInPlace` 分支），不再依赖 Squirrel.Mac：

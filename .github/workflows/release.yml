@@ -260,8 +260,8 @@ jobs:
         run: node scripts/check-package-budget.js dist
       - name: Verify bundled web UI in app.asar
         run: node scripts/stage-web-bundle.js --verify-asar dist/win-unpacked/resources/app.asar
-      - name: Verify bundled local server in resources
-        run: node scripts/stage-local-server.js --verify-dir dist/win-unpacked/resources/local-server --target-platform win32 --target-arch x64
+      - name: Verify bundled local server in app.asar and resources
+        run: node scripts/stage-local-server.js --verify-packaged dist/win-unpacked/resources --target-platform win32 --target-arch x64
       - name: Stamp and verify latest.yml
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -696,9 +696,12 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --win nsis --x64 --publish never
-      - name: NSIS silent install / uninstall smoke
+      - name: NSIS silent install / uninstall smoke (currentuser)
         shell: pwsh
-        run: ./scripts/smoke-windows-installer.ps1 -Installer (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName
+        run: ./scripts/smoke-windows-installer.ps1 -Installer (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName -Mode currentuser
+      - name: NSIS silent install / uninstall smoke (allusers)
+        shell: pwsh
+        run: ./scripts/smoke-windows-installer.ps1 -Installer (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName -Mode allusers
 
   # PLAT-10：macOS 打包 app 启动冒烟（挂载 dmg → 复制 .app → 启动并确认进程存活）。
   pc-smoke-macos:

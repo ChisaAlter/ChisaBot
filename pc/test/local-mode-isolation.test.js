@@ -415,6 +415,8 @@ describe("pc/src/local-server/manager.js childEnv isolation & NO_PROXY", () => {
       assert.ok(envsNoHostProxy[0].NO_PROXY.includes("127.0.0.1"));
       assert.ok(envsNoHostProxy[0].NO_PROXY.includes("localhost"));
       assert.ok(envsNoHostProxy[0].NO_PROXY.includes("::1"));
+      assert.equal(envsNoHostProxy[0].ELECTRON_RUN_AS_NODE, "1");
+      assert.equal(envsNoHostProxy[0].CHISABOT_DSH_NODE, process.execPath);
 
       // Case 2: Explicit proxy in host env -> preserves host proxy, does not call resolveSystemProxy
       const envsWithHostProxy = [];

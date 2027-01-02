@@ -123,6 +123,8 @@ describe("desktop-local config and runtime isolation", () => {
       CHISABOT_GATEWAY_SECRET: "cloud-gateway-secret-value",
       CHISABOT_AGENT_KERNEL: "dsh",
       CHISABOT_DSH_ROOT: "/cloud/dsh",
+      CHISABOT_DSH_HOME: "/cloud/dsh-home",
+      CHISABOT_DSH_NODE: "C:\\Program Files\\ChisaBot\\ChisaBot.exe",
       CHISABOT_DSH_TARGETS_FILE: "/cloud/dsh-targets.json",
       CHISABOT_DSH_TOOL_GATEWAY_URL: "https://cloud.example.com/dsh-tools",
       CHISABOT_SINGLE_USER: "false",
@@ -163,6 +165,9 @@ describe("desktop-local config and runtime isolation", () => {
     // Preserved local/OS runtime variables
     expect(config.environment.PATH).toBe("/usr/bin:/bin");
     expect(config.environment.HOME).toBe("/home/tester");
+    expect(config.environment.CHISABOT_DSH_NODE).toBe(
+      "C:\\Program Files\\ChisaBot\\ChisaBot.exe",
+    );
     expect(config.profilesDir).toBe("/local/profiles");
     expect(config.tenantPackageDirectory).toBe("/local/tenant");
     expect(config.appDistDir).toBe("/local/app-dist");
@@ -191,6 +196,7 @@ describe("desktop-local config and runtime isolation", () => {
       "AGENT_COMPUTER_URL",
       "CHISABOT_GATEWAY_SECRET",
       "CHISABOT_DSH_ROOT",
+      "CHISABOT_DSH_HOME",
       "CHISABOT_DSH_TARGETS_FILE",
       "CHISABOT_DSH_TOOL_GATEWAY_URL",
       "PGHOST",
@@ -199,6 +205,44 @@ describe("desktop-local config and runtime isolation", () => {
     ]) {
       expect(config.environment[forbidden]).toBeUndefined();
     }
+  });
+
+  test("buildDesktopLocalConfig keeps CHISABOT_DSH_NODE but still strips other CHISABOT_DSH_* vars", () => {
+    const config = buildDesktopLocalConfig(
+      {
+        keyEncryptionKey: TEST_ENCRYPTION_KEY,
+        localSessionToken: TEST_LOCAL_TOKEN,
+        databaseUrl: "pglite://memory",
+      },
+      {
+        CHISABOT_DSH_NODE: "C:\\x\\ChisaBot.exe",
+        CHISABOT_DSH_HOME: "/cloud/dsh-home",
+        CHISABOT_DSH_ROOT: "/cloud/dsh-root",
+        CHISABOT_DSH_TARGETS_FILE: "/cloud/dsh-targets.json",
+        CHISABOT_DSH_TOOL_GATEWAY_URL: "https://cloud.example.com/dsh-tools",
+        CHISABOT_DSH_CUSTOM: "should-not-leak",
+      },
+    );
+    expect(config.environment.CHISABOT_DSH_NODE).toBe("C:\\x\\ChisaBot.exe");
+    for (const stripped of [
+      "CHISABOT_DSH_HOME",
+      "CHISABOT_DSH_ROOT",
+      "CHISABOT_DSH_TARGETS_FILE",
+      "CHISABOT_DSH_TOOL_GATEWAY_URL",
+      "CHISABOT_DSH_CUSTOM",
+    ]) {
+      expect(config.environment[stripped]).toBeUndefined();
+    }
+    const sanitized = sanitizeDesktopLocalEnvironment({
+      CHISABOT_DSH_NODE: "C:\\x\\ChisaBot.exe",
+      CHISABOT_DSH_HOME: "/cloud/dsh-home",
+    });
+    expect(sanitized.CHISABOT_DSH_NODE).toBe("C:\\x\\ChisaBot.exe");
+    expect(sanitized.CHISABOT_DSH_HOME).toBeUndefined();
+    const mixedCase = sanitizeDesktopLocalEnvironment({
+      chisabot_dsh_node: "C:\\mixed-case\\ChisaBot.exe",
+    });
+    expect(mixedCase.CHISABOT_DSH_NODE).toBe("C:\\mixed-case\\ChisaBot.exe");
   });
 
   test("sanitizeDesktopLocalEnvironment strips remote postgres DATABASE_URL but keeps pglite:// DATABASE_URL", () => {
