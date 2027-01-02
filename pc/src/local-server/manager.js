@@ -234,7 +234,8 @@ function proxyEnvFromPacSpec(spec) {
  * 4. 绝不放行密钥/本地会话令牌环境变量（仅走 IPC init 下发）。
  */
 function buildLocalServerChildEnv(baseEnv = process.env, overrides = {}) {
-  const safeOverrides = overrides && typeof overrides === "object" ? overrides : {};
+  const safeOverrides =
+    overrides && typeof overrides === "object" ? overrides : {};
   const overrideUpperKeys = new Set(
     Object.keys(safeOverrides).map((k) => k.toUpperCase()),
   );
@@ -576,7 +577,7 @@ async function pickAvailablePort({
   throw new Error("无法为本地服务分配可用的本机端口。");
 }
 
-/** 解析内置服务端入口、迁移目录与默认租户包路径（优先打包资源目录，其次开发态 build-stage 平铺 core 目录）。 */
+/** 解析内置服务端入口、迁移目录与默认租户包路径（打包态在 resources/app.asar/local-server，开发态用 build-stage 平铺 core 目录）。 */
 function resolveLocalServerPaths({
   resourcesPath = "",
   devRoot = path.resolve(__dirname, "..", ".."),
@@ -584,7 +585,9 @@ function resolveLocalServerPaths({
 } = {}) {
   const candidates = [];
   if (typeof resourcesPath === "string" && resourcesPath.trim()) {
-    candidates.push(path.join(resourcesPath.trim(), "local-server"));
+    candidates.push(
+      path.join(resourcesPath.trim(), "app.asar", "local-server"),
+    );
   }
   const resolvedDevRoot = path.resolve(devRoot);
   candidates.push(
@@ -953,6 +956,7 @@ function createLocalServerManager({
       CHISABOT_SINGLE_USER: "true",
       CHISABOT_AGENT_KERNEL: "builtin",
       CHISABOT_DSH_ROOT: dshRoot,
+      CHISABOT_DSH_NODE: execPath,
       ...(paths.dshEntryPath
         ? { CHISABOT_DSH_RUNTIME_ENTRY: paths.dshEntryPath }
         : {}),
@@ -969,7 +973,7 @@ function createLocalServerManager({
     const proc = forkImpl(paths.entryPath, [], {
       execPath,
       execArgv: [],
-      cwd: paths.baseDir,
+      cwd: dataDir,
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       env: childEnv,
     });
@@ -1071,11 +1075,16 @@ function createLocalServerManager({
       const handleChildMessage = (msg) => {
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "status") {
-          if (settled || checkingHealth || myGen !== generation || stopping) return;
+          if (settled || checkingHealth || myGen !== generation || stopping)
+            return;
           const stage = msg.stage === "migrating" ? "migrating" : "starting";
           // PGlite can spend most of the startup budget on the first migration.
           // Only a completed migration earns a new deadline, at most once.
-          if (!migrationFinished && state === "migrating" && msg.stage === "starting") {
+          if (
+            !migrationFinished &&
+            state === "migrating" &&
+            msg.stage === "starting"
+          ) {
             migrationFinished = true;
             armReadyTimer();
           }

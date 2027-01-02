@@ -8,11 +8,16 @@
  * （`NODE_OPTIONS=--permission`、preload 二进制、以及 asar 内 ESM 动态 import 链断裂）都只会在
  * 安装到用户机器后的 release 形态崩溃——dev 环境（`electron .` 未打 asar、宿主 env 干净）永远测不到。
  *
- * 本脚本复现 release 形态的三条关键路径并逐项断言：
+ * 本脚本复现 release 形态的关键路径并逐项断言：
  *   1. asar 内 CJS 主入口 `require` 相对模块 + 动态 `import()` asar 内 `.mjs`（ELECTRON_RUN_AS_NODE=1）；
  *   2. asar 内 ESM 服务端入口形态：`createRequire(import.meta.url)` + `readFileSync` 同级 package.json
  *      + 动态 `import("./runtime/dsh/src/*.mjs")`（与 dsh-module-loader 的 "local" 分支同形）；
- *   3. 宿主注入面：`NODE_OPTIONS=--permission` 必须让关键路径失败（证明风险真实存在、冒烟不是空转），
+ *   3. asar 内 `local-server/` 打包布局（server.mjs + runtime/dsh）：`statSync`/`realpathSync` 普通文件校验、
+ *      从 asar 向上解析兄弟目录 `resources/node_modules` 的包（libreoffice-kit 原生引擎同款查找）、
+ *      以及 `new Worker(new URL("./worker.cjs", import.meta.url))` 从 asar 内引导 worker；
+ *   3.5 Electron Node 模式 `--expose-internals`：验证 DSH Host 补丁（dsh-app-boot internalModules）
+ *      依赖的 5 个 Node 内部模块在真实 Electron 45 下可从 asar 内用 createRequire(...)(...) 加载；
+ *   4. 宿主注入面：`NODE_OPTIONS=--permission` 必须让关键路径失败（证明风险真实存在、冒烟不是空转），
  *      且不带 NODE_OPTIONS 时同一路径必须通过（证明剥离策略有效时产物可用）。
  *
  * 用法：
@@ -186,6 +191,104 @@ export function expandActiveAttempt() {}
     path.join(bridgeDir, "stdio-worker-fixture.js"),
     `"use strict";\n// fixture: stands in for subagent-mcp-stdio.js inside the asar\nmodule.exports = 1;\n`,
   );
+
+  /*
+   * local-server/ 打包布局（与 pc/package.json win.files/mac.files 的 app.asar/local-server 同形）：
+   * - server.mjs 与 runtime/dsh/src/{client,readiness}.mjs 同级（dsh-module-loader 动态 import）；
+   * - worker.cjs 通过 new URL("./worker.cjs", import.meta.url) 从 asar 内引导 worker 线程；
+   * - 从 asar 内向上解析兄弟目录 resources/node_modules 的包（libreoffice-kit 原生引擎同款查找）。
+   */
+  const localServerDir = path.join(appDir, "local-server");
+  const localDshSrcDir = path.join(localServerDir, "runtime", "dsh", "src");
+  fs.mkdirSync(localDshSrcDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(localDshSrcDir, "client.mjs"),
+    `import { createRequire } from "node:module";
+const localRequire = createRequire(import.meta.url);
+export class DshHostClient {}
+export function expandActiveAttempt() {}
+`,
+  );
+  fs.writeFileSync(
+    path.join(localDshSrcDir, "readiness.mjs"),
+    `export function inspectDshRuntime() { return { ok: true }; }
+`,
+  );
+  fs.writeFileSync(
+    path.join(localServerDir, "runtime", "dsh", "worker.cjs"),
+    `"use strict";
+const { parentPort, workerData } = require("node:worker_threads");
+parentPort.postMessage(workerData.value * workerData.value);
+`,
+  );
+  fs.writeFileSync(
+    path.join(localServerDir, "server.mjs"),
+    `import { createRequire } from "node:module";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+const localRequire = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+const results = [];
+try {
+  const selfPath = join(here, "server.mjs");
+  results.push(statSync(selfPath).isFile() ? "asar-stat:ok" : "asar-stat:FAIL:not-file");
+  results.push(realpathSync(selfPath).length > 0 ? "asar-realpath:ok" : "asar-realpath:FAIL:empty");
+} catch (error) { results.push("asar-stat:FAIL:" + error.message); }
+try {
+  const client = await import("./runtime/dsh/src/client.mjs");
+  results.push(typeof client.DshHostClient === "function" ? "dsh-client-import:ok" : "dsh-client-import:missing-export");
+} catch (error) { results.push("dsh-client-import:FAIL:" + error.message); }
+try {
+  const readiness = await import("./runtime/dsh/src/readiness.mjs");
+  results.push(typeof readiness.inspectDshRuntime === "function" ? "dsh-readiness-import:ok" : "dsh-readiness-import:missing-export");
+} catch (error) { results.push("dsh-readiness-import:FAIL:" + error.message); }
+try {
+  const resolved = localRequire.resolve("@chisabot-smoke/upward/package.json");
+  const expected = join("resources", "node_modules", "@chisabot-smoke", "upward", "package.json");
+  results.push(resolved.endsWith(expected) ? "upward-resolve:ok" : "upward-resolve:FAIL:" + resolved);
+  results.push(readFileSync(resolved, "utf8").includes("chisabot-smoke-upward") ? "upward-read:ok" : "upward-read:FAIL:content");
+} catch (error) { results.push("upward-resolve:FAIL:" + error.message); }
+try {
+  const worker = new Worker(new URL("./runtime/dsh/worker.cjs", import.meta.url), { workerData: { value: 7 } });
+  const value = await new Promise((resolve, reject) => {
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", (code) => { if (code !== 0) reject(new Error("worker exit " + code)); });
+  });
+  results.push(value === 49 ? "asar-worker:ok" : "asar-worker:FAIL:" + value);
+} catch (error) { results.push("asar-worker:FAIL:" + error.message); }
+console.log(JSON.stringify(results));
+process.exit(results.some((r) => r.includes("FAIL") || r.includes("missing")) ? 1 : 0);
+`,
+  );
+  // expose-internals.mjs：验证 Electron Node 模式 --expose-internals 下 DSH Host 补丁依赖的 5 个内部模块。
+  fs.writeFileSync(
+    path.join(appDir, "expose-internals.mjs"),
+    `import { createRequire } from "node:module";
+const requireFromHere = createRequire(import.meta.url);
+const ids = [
+  "internal/modules/esm/loader",
+  "internal/modules/cjs/loader",
+  "internal/modules/helpers",
+  "internal/modules/esm/utils",
+  "internal/modules/esm/resolve",
+];
+const results = [];
+for (const id of ids) {
+  try {
+    const mod = requireFromHere(id);
+    results.push(mod && typeof mod === "object" ? id + ":ok" : id + ":FAIL:empty");
+  } catch (error) {
+    results.push(id + ":FAIL:" + (error.code || error.message));
+  }
+}
+console.log(JSON.stringify(results));
+process.exit(results.some((r) => r.includes("FAIL")) ? 1 : 0);
+`,
+  );
+
   fs.writeFileSync(
     path.join(appDir, "worker-extract.mjs"),
     `import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -236,14 +339,14 @@ function packAsar(asarBin, appDir, outFile) {
 function runAsarEntry(
   electronBin,
   entryInsideAsar,
-  { extraEnv = {}, timeoutMs = 20_000 } = {},
+  { extraEnv = {}, extraArgs = [], timeoutMs = 20_000 } = {},
 ) {
   const env = {
     ...process.env,
     ...extraEnv,
     ELECTRON_RUN_AS_NODE: "1",
   };
-  return spawnSync(electronBin, [entryInsideAsar], {
+  return spawnSync(electronBin, [...extraArgs, entryInsideAsar], {
     env,
     encoding: "utf8",
     timeout: timeoutMs,
@@ -313,8 +416,26 @@ function smokePackagedRuntime({ printOnly = false } = {}) {
     path.join(os.tmpdir(), "chisabot-packaged-smoke-"),
   );
   try {
+    const resourcesDir = path.join(fixtureDir, "resources");
+    fs.mkdirSync(resourcesDir, { recursive: true });
+    const upwardDir = path.join(
+      resourcesDir,
+      "node_modules",
+      "@chisabot-smoke",
+      "upward",
+    );
+    fs.mkdirSync(upwardDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(upwardDir, "package.json"),
+      JSON.stringify({
+        name: "chisabot-smoke-upward",
+        version: "1.0.0",
+        main: "index.js",
+      }),
+    );
+    fs.writeFileSync(path.join(upwardDir, "index.js"), "module.exports = 1;\n");
     const appDir = buildAsarFixture(fixtureDir);
-    const asarPath = path.join(fixtureDir, "app.asar");
+    const asarPath = path.join(resourcesDir, "app.asar");
     packAsar(asarBin, appDir, asarPath);
     ok(`asar 夹具打包完成：${asarPath}`);
 
@@ -352,6 +473,31 @@ function smokePackagedRuntime({ printOnly = false } = {}) {
       "asar worker 提取链形态（readFileSync → 提取落盘 → asar 外重读）",
     );
     ok(`asar worker 提取链形态通过：${extractEntries.join(", ")}`);
+
+    // 2.75 local-server 打包布局（app.asar/local-server/server.mjs）：
+    //      statSync/realpathSync、dsh 动态 import 链、向上解析 resources/node_modules 包、worker 线程引导。
+    const localServerResult = runAsarEntry(
+      electronBin,
+      path.join(asarPath, "local-server", "server.mjs"),
+    );
+    const localServerEntries = assertProbeOk(
+      localServerResult,
+      "asar 内 local-server 打包布局（stat/realpath + 向上解析 + worker）",
+    );
+    ok(`asar local-server 布局通过：${localServerEntries.join(", ")}`);
+
+    // 2.8 Electron Node 模式 --expose-internals：DSH Host 补丁（dsh-app-boot internalModules）依赖的
+    //     5 个 Node 内部模块必须能从 asar 内用 createRequire(...)(...) 加载。
+    const exposeResult = runAsarEntry(
+      electronBin,
+      path.join(asarPath, "expose-internals.mjs"),
+      { extraArgs: ["--expose-internals"] },
+    );
+    const exposeEntries = assertProbeOk(
+      exposeResult,
+      "Electron Node 模式 --expose-internals 内部模块加载（dsh-app-boot 补丁依赖）",
+    );
+    ok(`Electron --expose-internals 内部模块加载通过：${exposeEntries.join(", ")}`);
 
     // 3. 注入面对照：NODE_OPTIONS=--permission 必须让同一路径失败。
     //    若此处不失败，说明 Node/Electron 行为变化使风险模型失效，冒烟脚本本身需要重估。

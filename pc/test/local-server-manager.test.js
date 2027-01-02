@@ -7,7 +7,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { createLocalServerManager } = require("../src/local-server/manager");
+const {
+  createLocalServerManager,
+  resolveLocalServerPaths,
+} = require("../src/local-server/manager");
 
 function makeFakeNetImpl(busyPorts = new Set()) {
   return {
@@ -529,6 +532,141 @@ describe("createLocalServerManager", () => {
       await mgr.stop();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("packaged app.asar local-server resolution and fork environment", () => {
+  function writeFile(filePath, content = "x") {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content);
+  }
+
+  function buildPackagedResources(resources) {
+    const base = path.join(resources, "app.asar", "local-server");
+    writeFile(path.join(base, "server.mjs"), "export default {};\n");
+    writeFile(path.join(base, "drizzle", "meta", "_journal.json"), "{}");
+    writeFile(path.join(base, "examples", "zh-CN", "tenant.yaml"), "name: x\n");
+    writeFile(
+      path.join(base, "runtime", "dsh", "src", "start.mjs"),
+      "export {};\n",
+    );
+    fs.mkdirSync(path.join(base, "runtime", "dsh", "node_modules"), {
+      recursive: true,
+    });
+    return base;
+  }
+
+  it("resolves local-server inside resources/app.asar and ignores the legacy flat directory", () => {
+    const resources = fs.mkdtempSync(
+      path.join(os.tmpdir(), "chisabot-lsm-asar-"),
+    );
+    const devRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), "chisabot-lsm-devroot-"),
+    );
+    try {
+      const base = buildPackagedResources(resources);
+      const packaged = resolveLocalServerPaths({
+        resourcesPath: resources,
+        devRoot,
+      });
+      assert.equal(packaged.baseDir, base);
+      assert.equal(packaged.entryPath, path.join(base, "server.mjs"));
+      assert.equal(packaged.migrationsDir, path.join(base, "drizzle"));
+      assert.equal(
+        packaged.tenantPackageDir,
+        path.join(base, "examples", "zh-CN"),
+      );
+      assert.equal(
+        packaged.dshEntryPath,
+        path.join(base, "runtime", "dsh", "src", "start.mjs"),
+      );
+
+      fs.rmSync(path.join(resources, "app.asar"), {
+        recursive: true,
+        force: true,
+      });
+      writeFile(path.join(resources, "local-server", "server.mjs"), "legacy\n");
+      const legacy = resolveLocalServerPaths({
+        resourcesPath: resources,
+        devRoot,
+      });
+      assert.equal(
+        legacy.entryPath.startsWith(path.join(resources, "local-server")),
+        false,
+      );
+      assert.equal(
+        legacy.baseDir,
+        path.join(devRoot, "build-stage", "local-server"),
+      );
+    } finally {
+      fs.rmSync(resources, { recursive: true, force: true });
+      fs.rmSync(devRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("forks the packaged entry with dataDir cwd and CHISABOT_DSH_NODE pointing at the Electron binary", async () => {
+    const resources = fs.mkdtempSync(
+      path.join(os.tmpdir(), "chisabot-lsm-fork-"),
+    );
+    const devRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), "chisabot-lsm-forkdev-"),
+    );
+    const userDataDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "chisabot-lsm-forkdata-"),
+    );
+    const fakeExecPath = path.join(
+      path.dirname(resources),
+      "fake-electron",
+      "ChisaBot.exe",
+    );
+    let forkCall = null;
+    const proc = new FakeChildProcess();
+    try {
+      const base = buildPackagedResources(resources);
+      const mgr = createLocalServerManager({
+        userDataDir,
+        resourcesPath: resources,
+        devRoot,
+        execPath: fakeExecPath,
+        preferredPort: 18460,
+        portRangeEnd: 18462,
+        readyTimeoutMs: 2000,
+        stopTimeoutMs: 60,
+        getMasterKey: () => "z".repeat(64),
+        netImpl: makeFakeNetImpl(),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        forkImpl: (entry, args, opts) => {
+          forkCall = { entry, args, opts };
+          queueMicrotask(() =>
+            proc.emit("message", { type: "ready", port: 18460 }),
+          );
+          return proc;
+        },
+      });
+
+      const started = await mgr.start();
+      assert.equal(started.port, 18460);
+      assert.ok(forkCall);
+      assert.equal(forkCall.entry, path.join(base, "server.mjs"));
+      assert.deepEqual(forkCall.args, []);
+      assert.equal(forkCall.opts.execPath, fakeExecPath);
+      assert.equal(
+        forkCall.opts.cwd,
+        path.join(path.resolve(userDataDir), "local-server"),
+      );
+      assert.equal(forkCall.opts.env.CHISABOT_DSH_NODE, fakeExecPath);
+      assert.equal(forkCall.opts.env.ELECTRON_RUN_AS_NODE, "1");
+      assert.equal(
+        forkCall.opts.env.CHISABOT_DSH_RUNTIME_ENTRY,
+        path.join(base, "runtime", "dsh", "src", "start.mjs"),
+      );
+
+      await mgr.stop();
+    } finally {
+      fs.rmSync(resources, { recursive: true, force: true });
+      fs.rmSync(devRoot, { recursive: true, force: true });
+      fs.rmSync(userDataDir, { recursive: true, force: true });
     }
   });
 });

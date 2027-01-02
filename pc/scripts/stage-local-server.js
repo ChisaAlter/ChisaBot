@@ -3,12 +3,13 @@
 /**
  * 将本地内置服务端（server/src/desktop-entry.ts）与 PGlite WASM 运行时、Drizzle 迁移、
  * 默认中文租户包及 VPS 引导脚本暂存到 pc/build-stage/local-server/ 的平铺非重叠目录中：
- *   - core/        → extraResources 映射到 resources/local-server/（不含任何 node_modules）
- *   - server-deps/ → extraResources 映射到 resources/local-server/node_modules/
- *   - dsh-deps/    → extraResources 映射到 resources/local-server/runtime/dsh/node_modules/
+ *   - core/        → build 的 files FileSet 打进 app.asar 的 local-server/（不含任何 node_modules）
+ *   - server-deps/ → 打进 app.asar 的 local-server/node_modules/
+ *   - dsh-deps/    → 打进 app.asar 的 local-server/runtime/dsh/node_modules/
  *
  * 三个源目录物理零重叠、零嵌套 node_modules，彻底消除 electron-builder 根级 node_modules 过滤
- * 与 Windows 并发复制 EBUSY 根因；同时 --verify-dir 同时支持校验平铺暂存目录与已打包目录。
+ * 与 Windows 并发复制 EBUSY 根因；--verify-dir 校验平铺暂存目录，--verify-packaged 校验已打包的
+ * resources 目录（app.asar + app.asar.unpacked + resources/node_modules 原生 LibreOffice 引擎）。
  */
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -40,6 +41,35 @@ function resolvePackagedPathBudget(targetPlatform) {
     ? MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN
     : MAX_PACKAGED_RELATIVE_PATH_LEN;
 }
+
+/** ChisaBot DSH 补丁模块（@deepseek-ai/dsh-app-boot Electron Node 模式补丁，单一实现）。 */
+function loadDshPatchesModule() {
+  return require(
+    path.join(REPO_ROOT, "runtime", "dsh", "scripts", "apply-dsh-patches.cjs"),
+  );
+}
+
+function stagedDshAppBootDir(stagedNodeModulesDir) {
+  return path.join(stagedNodeModulesDir, "@deepseek-ai", "dsh-app-boot");
+}
+
+/** 暂存 DSH 运行时后对暂存副本幂等应用补丁（源 node_modules 未打补丁时也能产出正确产物）。 */
+function applyStagedDshPatches(stagedNodeModulesDir) {
+  if (!fs.existsSync(stagedDshAppBootDir(stagedNodeModulesDir))) return false;
+  loadDshPatchesModule().applyDshPatches({
+    nodeModulesDir: stagedNodeModulesDir,
+  });
+  return true;
+}
+
+/** 校验暂存的 DSH 运行时已应用补丁（@deepseek-ai/dsh-app-boot 存在时 fail-closed）。 */
+function verifyStagedDshPatches(stagedNodeModulesDir) {
+  if (!fs.existsSync(stagedDshAppBootDir(stagedNodeModulesDir))) return false;
+  loadDshPatchesModule().verifyDshPatches({
+    nodeModulesDir: stagedNodeModulesDir,
+  });
+  return true;
+}
 /**
  * ChisaBot 内置 DSH 采用无头 `hostProfile`（`bundles: []`），永不加载实验性 Web Inspector 的
  * Chrome DevTools 静态前端资源（其中 `issues_manager/descriptions/*.md` 相对路径长达 210 字符，
@@ -49,7 +79,8 @@ const PRUNED_DSH_SUBTREES = new Set([
   "@deepseek-ai/dsh-experimental-inspector/lib/devtools",
 ]);
 const NATIVE_ENGINE_PREFIX = "@deepseek-ai/libreoffice-kit-";
-const NATIVE_ENGINE_TARGET_RE = /^@deepseek-ai\/libreoffice-kit-(win32|darwin|linux)-(x64|arm64)$/;
+const NATIVE_ENGINE_TARGET_RE =
+  /^@deepseek-ai\/libreoffice-kit-(win32|darwin|linux)-(x64|arm64)$/;
 
 /** 目标平台原生引擎包名（如 @deepseek-ai/libreoffice-kit-darwin-arm64）。 */
 function nativeEnginePackageFor(targetPlatform, targetArch) {
@@ -61,7 +92,12 @@ function nativeEnginePackageFor(targetPlatform, targetArch) {
  * - 非目标平台/架构的 libreoffice-kit-<os>-<arch> 一律裁剪（macOS 双架构不再各带两份）；
  * - 目标平台原生包存在时裁剪 wasm 回退包（约 145MB），原生包缺失时保留 wasm 兜底。
  */
-function shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dshNodeModules) {
+function shouldPruneNativeEnginePackage(
+  pkgName,
+  targetPlatform,
+  targetArch,
+  dshNodeModules,
+) {
   if (!pkgName.startsWith(NATIVE_ENGINE_PREFIX)) return false;
   if (pkgName === `${NATIVE_ENGINE_PREFIX}wasm`) {
     const nativeDir = path.join(
@@ -75,15 +111,30 @@ function shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dsh
   return match[1] !== targetPlatform || match[2] !== targetArch;
 }
 
-function pruneForeignNativeEnginePackages(dshNodeModules, targetPlatform, targetArch) {
+function pruneForeignNativeEnginePackages(
+  dshNodeModules,
+  targetPlatform,
+  targetArch,
+) {
   const scopeDir = path.join(dshNodeModules, "@deepseek-ai");
   if (!fs.existsSync(scopeDir)) return [];
   const removed = [];
   for (const entry of fs.readdirSync(scopeDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const pkgName = `@deepseek-ai/${entry.name}`;
-    if (!shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dshNodeModules)) continue;
-    fs.rmSync(path.join(scopeDir, entry.name), { recursive: true, force: true });
+    if (
+      !shouldPruneNativeEnginePackage(
+        pkgName,
+        targetPlatform,
+        targetArch,
+        dshNodeModules,
+      )
+    )
+      continue;
+    fs.rmSync(path.join(scopeDir, entry.name), {
+      recursive: true,
+      force: true,
+    });
     removed.push(pkgName);
   }
   return removed;
@@ -236,7 +287,37 @@ function shouldPruneDshSubtree(entryName, currentDir, dshNodeModulesRoot) {
   return PRUNED_DSH_SUBTREES.has(rel);
 }
 
-function stageDshRuntimeTree(source, layout, targetPlatform = process.platform, targetArch = process.arch) {
+const NODE_PTY_PREBUILDS_RE = /^node-pty\/prebuilds\/([^/]+)(?:\/|$)/;
+const NODE_PTY_CONPTY_RE =
+  /^node-pty\/third_party\/conpty\/[^/]+\/([^/]+)(?:\/|$)/;
+
+/**
+ * 裁剪 node-pty 非目标平台/架构的预编译产物与全部 .pdb 调试符号：
+ *   - `node-pty/prebuilds/<os>-<arch>` 只保留目标平台；
+ *   - `node-pty/third_party/conpty/<ver>/win10-<arch>` 仅 Windows 目标保留对应架构；
+ *   - `.pdb` 一律跳过。
+ */
+function shouldPruneNodePtyEntry(relPath, targetPlatform, targetArch) {
+  const rel = String(relPath || "").replace(/\\/g, "/");
+  if (rel.endsWith(".pdb")) return true;
+  const prebuilds = NODE_PTY_PREBUILDS_RE.exec(rel);
+  if (prebuilds) {
+    return prebuilds[1] !== `${targetPlatform}-${targetArch}`;
+  }
+  const conpty = NODE_PTY_CONPTY_RE.exec(rel);
+  if (conpty) {
+    if (targetPlatform !== "win32") return true;
+    return !conpty[1].endsWith(`-${targetArch}`);
+  }
+  return false;
+}
+
+function stageDshRuntimeTree(
+  source,
+  layout,
+  targetPlatform = process.platform,
+  targetArch = process.arch,
+) {
   fs.mkdirSync(layout.dshCoreDir, { recursive: true });
   copyTree(source.dshSrc, path.join(layout.dshCoreDir, "src"), {
     skip: (name) => name === ".git" || shouldSkipDistFile(name),
@@ -257,6 +338,13 @@ function stageDshRuntimeTree(source, layout, targetPlatform = process.platform, 
         name === "__tests__" ||
         shouldSkipDistFile(name) ||
         shouldPruneDshSubtree(name, currentDir, source.dshNodeModules) ||
+        shouldPruneNodePtyEntry(
+          path
+            .relative(source.dshNodeModules, path.join(currentDir, name))
+            .replace(/\\/g, "/"),
+          targetPlatform,
+          targetArch,
+        ) ||
         shouldPruneNativeEnginePackage(
           path
             .relative(source.dshNodeModules, path.join(currentDir, name))
@@ -284,6 +372,7 @@ function stageDshRuntimeTree(source, layout, targetPlatform = process.platform, 
       return false;
     },
   });
+  applyStagedDshPatches(layout.dshDepsDir);
 
   return {
     entry: "runtime/dsh/src/start.mjs",
@@ -509,7 +598,9 @@ function defaultBuildServerBundle({ entryPath, outfile, cwd }) {
 
 /** Accept only the paired manifest and ZIP from this build, not a developer's old dist. */
 function verifyExtensionPair(dir, version) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(dir, "manifest.json"), "utf8"),
+  );
   if (manifest.manifest_version !== 3 || manifest.version !== version) {
     throw new Error("浏览器扩展清单版本与当前桌面版本不一致。");
   }
@@ -525,6 +616,8 @@ function stageLocalServer({
   version,
   extensionDir,
   includeDshRuntime,
+  targetPlatform = process.platform,
+  targetArch = process.arch,
   buildImpl = defaultBuildServerBundle,
 } = {}) {
   const resolvedRepo = path.resolve(repoRoot);
@@ -617,7 +710,10 @@ function stageLocalServer({
     const destination = path.join(layout.coreDir, "extension");
     fs.mkdirSync(destination, { recursive: true });
     for (const file of ["manifest.json", EXTENSION_ZIP]) {
-      fs.copyFileSync(path.join(extensionDir, file), path.join(destination, file));
+      fs.copyFileSync(
+        path.join(extensionDir, file),
+        path.join(destination, file),
+      );
     }
   }
   copyTree(tenantSrc, path.join(layout.coreDir, "examples", "zh-CN"));
@@ -627,7 +723,7 @@ function stageLocalServer({
     path.join(layout.coreDir, "deploy", "vps-bootstrap.sh"),
   );
   const dshRuntimeMeta = dshSource
-    ? stageDshRuntimeTree(dshSource, layout, process.platform, process.arch)
+    ? stageDshRuntimeTree(dshSource, layout, targetPlatform, targetArch)
     : null;
 
   const migrationCount = fs
@@ -652,7 +748,11 @@ function stageLocalServer({
     "utf8",
   );
 
-  verifyLocalServerDir(destRoot, { requireDshRuntime: shouldStageDsh });
+  verifyLocalServerDir(destRoot, {
+    requireDshRuntime: shouldStageDsh,
+    targetPlatform,
+    targetArch,
+  });
   return {
     targetDir: destRoot,
     outfile,
@@ -793,10 +893,7 @@ function stageDshRuntimeOnly({
  */
 function assertPackagedPathBudget(
   resolvedLayout,
-  {
-    maxRelLen = MAX_PACKAGED_RELATIVE_PATH_LEN,
-    targetPlatform = "win32",
-  } = {},
+  { maxRelLen = MAX_PACKAGED_RELATIVE_PATH_LEN, targetPlatform = "win32" } = {},
 ) {
   let maxLen = 0;
   let longestRel = "";
@@ -875,7 +972,8 @@ function verifyLocalServerDir(
   if (typeof meta?.version !== "string" || !meta.version.trim()) {
     throw new Error(`${META_NAME} 缺少 version 字段。`);
   }
-  if (meta.hasBrowserExtension) verifyExtensionPair(path.join(coreDir, "extension"), meta.version);
+  if (meta.hasBrowserExtension)
+    verifyExtensionPair(path.join(coreDir, "extension"), meta.version);
 
   // 平铺暂存布局下 core/ 绝不允许出现任何嵌套 node_modules（守住 Windows EBUSY 零复发）。
   if (resolved.layout === "staged-flat") {
@@ -884,12 +982,19 @@ function verifyLocalServerDir(
       path.join(dshCoreDir, "node_modules"),
     ]) {
       if (fs.existsSync(forbidden)) {
-        throw new Error(`平铺暂存目录 core/ 中禁止嵌套 node_modules：${forbidden}`);
+        throw new Error(
+          `平铺暂存目录 core/ 中禁止嵌套 node_modules：${forbidden}`,
+        );
       }
     }
   }
 
-  const pgliteDist = path.join(serverDepsDir, "@electric-sql", "pglite", "dist");
+  const pgliteDist = path.join(
+    serverDepsDir,
+    "@electric-sql",
+    "pglite",
+    "dist",
+  );
   const hasNewPglite =
     fs.existsSync(path.join(pgliteDist, "pglite.wasm")) &&
     fs.existsSync(path.join(pgliteDist, "pglite.data"));
@@ -967,10 +1072,7 @@ function verifyLocalServerDir(
     if (!fs.existsSync(dshPkgPath)) {
       throw new Error(`缺少 DSH 运行时 package.json：${dshPkgPath}`);
     }
-    if (
-      !fs.existsSync(dshDepsDir) ||
-      !fs.statSync(dshDepsDir).isDirectory()
-    ) {
+    if (!fs.existsSync(dshDepsDir) || !fs.statSync(dshDepsDir).isDirectory()) {
       throw new Error(`缺少 DSH 运行时依赖目录：${dshDepsDir}`);
     }
     const dshPkg = JSON.parse(fs.readFileSync(dshPkgPath, "utf8"));
@@ -1001,6 +1103,7 @@ function verifyLocalServerDir(
         );
       }
     }
+    verifyStagedDshPatches(dshDepsDir);
     hasDshRuntime = true;
     dshVersion = String(
       dshPkg.dependencies?.["@deepseek-ai/dsh"] ||
@@ -1034,8 +1137,17 @@ function verifyLocalServerDir(
       for (const entry of fs.readdirSync(scopeDir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const pkgName = `@deepseek-ai/${entry.name}`;
-        if (shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dshDepsDir)) {
-          throw new Error(`DSH 依赖包含应裁剪的非目标架构原生包：${pkgName}（目标 ${targetPlatform}/${targetArch}）`);
+        if (
+          shouldPruneNativeEnginePackage(
+            pkgName,
+            targetPlatform,
+            targetArch,
+            dshDepsDir,
+          )
+        ) {
+          throw new Error(
+            `DSH 依赖包含应裁剪的非目标架构原生包：${pkgName}（目标 ${targetPlatform}/${targetArch}）`,
+          );
         }
       }
     }
@@ -1053,6 +1165,320 @@ function verifyLocalServerDir(
   };
 }
 
+const PACKAGED_UNPACKED_MAX_FILES = 40;
+
+/** 与 pc/package.json `build.asarUnpack` 单一规则对应：只有这些原生二进制允许出现在 app.asar.unpacked。 */
+function isAsarUnpackedEntry(relPath) {
+  const rel = String(relPath || "").replace(/\\/g, "/");
+  return (
+    rel.endsWith(".node") ||
+    rel.endsWith(".dll") ||
+    rel.endsWith(".exe") ||
+    /(?:^|\/)node_modules\/@vscode\/ripgrep-[^/]+\/bin\/rg$/.test(rel) ||
+    /(?:^|\/)spawn-helper$/.test(rel)
+  );
+}
+
+function listFilesRecursive(dir, rootDir = dir) {
+  const files = [];
+  if (!fs.existsSync(dir)) return files;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...listFilesRecursive(full, rootDir));
+    } else if (entry.isFile()) {
+      files.push(path.relative(rootDir, full).replace(/\\/g, "/"));
+    }
+  }
+  return files;
+}
+
+/**
+ * `@electron/asar` 的 `Filesystem.getNode` 用 `path.dirname(p)` + `path.sep` 拆分 header 查找节点：
+ * 传入 `extractFile` 的相对路径必须使用当前平台分隔符，Windows 上传硬编码 `/` 的多层路径必报
+ * `"... was not found in this archive"`。统一在这里做平台分隔符归一（入参始终接受 `/`）。
+ */
+function toAsarPath(relPath, sep = path.sep) {
+  return String(relPath)
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean)
+    .join(sep);
+}
+
+/** `listPackage` 在 Windows 返回 `\local-server\...`：统一归一成 `/` 开头的相对路径供集合查找。 */
+function normalizeAsarEntry(entry) {
+  return String(entry).replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+function extractAsarFile(asarApi, asarPath, relPath, sep = path.sep) {
+  return asarApi.extractFile(asarPath, toAsarPath(relPath, sep));
+}
+
+/**
+ * 校验已打包的 resources 目录（app.asar + app.asar.unpacked + resources/node_modules 原生引擎）。
+ * 旧平铺 resources/local-server 目录不再被接受。
+ */
+function verifyPackagedLocalServer(
+  resourcesDir,
+  { targetPlatform = process.platform, targetArch = process.arch } = {},
+) {
+  const resources = path.resolve(resourcesDir);
+  if (!fs.existsSync(resources) || !fs.statSync(resources).isDirectory()) {
+    throw new Error(`resources 目录不存在：${resources}`);
+  }
+  const asarPath = path.join(resources, "app.asar");
+  if (
+    !fs.existsSync(asarPath) ||
+    !fs.statSync(asarPath).isFile() ||
+    fs.statSync(asarPath).size === 0
+  ) {
+    throw new Error(`缺少有效的 app.asar：${asarPath}`);
+  }
+  let asar;
+  try {
+    asar = require("@electron/asar");
+  } catch (error) {
+    throw new Error(
+      `无法加载 @electron/asar（请先安装 pc 依赖）：${error?.message || error}`,
+    );
+  }
+  const entries = asar
+    .listPackage(asarPath)
+    .map((entry) => normalizeAsarEntry(entry))
+    .filter(Boolean);
+  const entrySet = new Set(entries);
+  const requireEntry = (rel) => {
+    if (!entrySet.has(rel)) throw new Error(`app.asar 缺少 ${rel}`);
+  };
+  const readAsarFile = (rel) => extractAsarFile(asar, asarPath, rel);
+  const readAsarJson = (rel) => {
+    try {
+      return JSON.parse(readAsarFile(rel).toString("utf8"));
+    } catch (error) {
+      throw new Error(
+        `无法读取 app.asar 内 ${rel}：${error?.message || error}`,
+      );
+    }
+  };
+
+  requireEntry("local-server/server.mjs");
+  requireEntry(`local-server/${META_NAME}`);
+  requireEntry("local-server/runtime/dsh/src/start.mjs");
+  requireEntry("local-server/runtime/dsh/src/client.mjs");
+  requireEntry("local-server/runtime/dsh/src/readiness.mjs");
+  requireEntry("local-server/runtime/dsh/package.json");
+
+  const meta = readAsarJson(`local-server/${META_NAME}`);
+  if (typeof meta?.version !== "string" || !meta.version.trim()) {
+    throw new Error(`app.asar 内 ${META_NAME} 缺少 version 字段。`);
+  }
+
+  requireEntry("local-server/drizzle/meta/_journal.json");
+  const sqlCount = entries.filter((entry) =>
+    /^local-server\/drizzle\/.*\.sql$/.test(entry),
+  ).length;
+  if (sqlCount === 0) {
+    throw new Error("app.asar 内 drizzle 目录不含任何 .sql 迁移文件。");
+  }
+  if (
+    Number.isInteger(meta.migrationCount) &&
+    sqlCount !== meta.migrationCount
+  ) {
+    throw new Error(
+      `app.asar 内迁移数量不一致：meta=${meta.migrationCount}，实际=${sqlCount}`,
+    );
+  }
+
+  if (
+    !entries.some((entry) =>
+      /^local-server\/examples\/zh-CN\/[^/]+\.yaml$/.test(entry),
+    )
+  ) {
+    throw new Error(
+      "app.asar 缺少默认中文租户包 local-server/examples/zh-CN/*.yaml",
+    );
+  }
+  requireEntry("local-server/deploy/vps-bootstrap.sh");
+
+  if (meta.hasBrowserExtension) {
+    const manifest = readAsarJson("local-server/extension/manifest.json");
+    if (
+      manifest?.manifest_version !== 3 ||
+      manifest?.version !== meta.version
+    ) {
+      throw new Error("app.asar 内浏览器扩展清单版本与桌面版本不一致。");
+    }
+    const zip = readAsarFile(
+      "local-server/extension/chisabot-chrome-extension.zip",
+    );
+    if (!zip || zip.length === 0) {
+      throw new Error("app.asar 内浏览器扩展安装包为空。");
+    }
+  }
+
+  const pgliteDist = "local-server/node_modules/@electric-sql/pglite/dist";
+  const hasNewPglite =
+    entrySet.has(`${pgliteDist}/pglite.wasm`) &&
+    entrySet.has(`${pgliteDist}/pglite.data`);
+  const hasLegacyPglite =
+    entrySet.has(`${pgliteDist}/postgres.wasm`) &&
+    entrySet.has(`${pgliteDist}/postgres.data`);
+  if (!hasNewPglite && !hasLegacyPglite) {
+    throw new Error(`app.asar 缺少 PGlite WASM/Data 运行时：${pgliteDist}`);
+  }
+  const hasVectorExt =
+    entrySet.has(
+      "local-server/node_modules/@electric-sql/pglite-pgvector/dist/vector.tar.gz",
+    ) || entrySet.has(`${pgliteDist}/vector.tar.gz`);
+  if (!hasVectorExt) {
+    throw new Error("app.asar 缺少 pgvector 扩展包 vector.tar.gz");
+  }
+  requireEntry("local-server/node_modules/css-tree/package.json");
+  requireEntry("local-server/node_modules/css-tree/data/patch.json");
+  requireEntry("local-server/node_modules/mdn-data/package.json");
+
+  const dshPkg = readAsarJson("local-server/runtime/dsh/package.json");
+  for (const depName of Object.keys(dshPkg.dependencies || {})) {
+    requireEntry(
+      `local-server/runtime/dsh/node_modules/${depName}/package.json`,
+    );
+  }
+
+  const bootPrefix =
+    "local-server/runtime/dsh/node_modules/@deepseek-ai/dsh-app-boot/";
+  if (entrySet.has(`${bootPrefix}package.json`)) {
+    const patches = loadDshPatchesModule();
+    const bootPkg = readAsarJson(`${bootPrefix}package.json`);
+    if (bootPkg?.version !== patches.DSH_APP_BOOT_VERSION) {
+      throw new Error(
+        `app.asar 内 @deepseek-ai/dsh-app-boot 版本不匹配：期望 ${patches.DSH_APP_BOOT_VERSION}，实际 ${String(bootPkg?.version)}`,
+      );
+    }
+    for (const rel of patches.DSH_APP_BOOT_PATCH_FILES) {
+      const fileRel = `${bootPrefix}${rel}`;
+      requireEntry(fileRel);
+      patches.assertPatchedSource(
+        readAsarFile(fileRel).toString("utf8"),
+        `app.asar 内 @deepseek-ai/dsh-app-boot/${rel}`,
+      );
+    }
+  }
+
+  const foreignNativeInAsar = entries.find((entry) =>
+    /^local-server\/runtime\/dsh\/node_modules\/@deepseek-ai\/libreoffice-kit-(win32|darwin|linux)-(x64|arm64)\//.test(
+      entry,
+    ),
+  );
+  if (foreignNativeInAsar) {
+    throw new Error(
+      `app.asar 内不应包含 LibreOffice 原生引擎目录：${foreignNativeInAsar}`,
+    );
+  }
+
+  const nativeEnginePkg = nativeEnginePackageFor(targetPlatform, targetArch);
+  const nativeEngineDir = path.join(
+    resources,
+    "node_modules",
+    ...nativeEnginePkg.split("/"),
+  );
+  const prebuildsPath = path.join(nativeEngineDir, "prebuilds.json");
+  if (!fs.existsSync(prebuildsPath)) {
+    throw new Error(
+      `resources 缺少 LibreOffice 原生引擎包 ${nativeEnginePkg}：${nativeEngineDir}`,
+    );
+  }
+  const prebuilds = JSON.parse(fs.readFileSync(prebuildsPath, "utf8"));
+  if (prebuilds?.status !== "built") {
+    throw new Error(
+      `LibreOffice 原生引擎 ${nativeEnginePkg} 的 prebuilds.json 状态不是 built：${prebuilds?.status}`,
+    );
+  }
+  if (prebuilds?.platform !== `${targetPlatform}-${targetArch}`) {
+    throw new Error(
+      `LibreOffice 原生引擎 ${nativeEnginePkg} 平台不匹配：${prebuilds?.platform}`,
+    );
+  }
+  const nativePkgJson = JSON.parse(
+    fs.readFileSync(path.join(nativeEngineDir, "package.json"), "utf8"),
+  );
+  if (
+    String(prebuilds?.version || "") !== String(nativePkgJson.version || "")
+  ) {
+    throw new Error(
+      `LibreOffice 原生引擎版本不一致：prebuilds=${prebuilds?.version} package=${nativePkgJson.version}`,
+    );
+  }
+  const engineExeRel =
+    String(prebuilds?.engine?.executable || "").trim() ||
+    (targetPlatform === "win32"
+      ? "bin/libreoffice-kit.exe"
+      : "bin/libreoffice-kit");
+  if (!fs.existsSync(path.join(nativeEngineDir, ...engineExeRel.split("/")))) {
+    throw new Error(`LibreOffice 原生引擎缺少可执行文件：${engineExeRel}`);
+  }
+  const programRel = String(
+    prebuilds?.engine?.programDirectory || "program",
+  ).replace(/\\/g, "/");
+  const programDir = path.join(nativeEngineDir, ...programRel.split("/"));
+  if (!fs.existsSync(programDir) || !fs.statSync(programDir).isDirectory()) {
+    throw new Error(`LibreOffice 原生引擎缺少 UNO 资源目录：${programRel}`);
+  }
+
+  if (fs.existsSync(path.join(resources, "local-server"))) {
+    throw new Error(
+      `resources/local-server 旧平铺目录不应存在：${path.join(resources, "local-server")}`,
+    );
+  }
+
+  const unpackedDir = path.join(resources, "app.asar.unpacked");
+  if (!fs.existsSync(unpackedDir) || !fs.statSync(unpackedDir).isDirectory()) {
+    throw new Error(`缺少 app.asar.unpacked：${unpackedDir}`);
+  }
+  const unpackedFiles = listFilesRecursive(unpackedDir);
+  if (unpackedFiles.length === 0) {
+    throw new Error("app.asar.unpacked 为空：原生二进制未按 asarUnpack 解包。");
+  }
+  if (unpackedFiles.length > PACKAGED_UNPACKED_MAX_FILES) {
+    throw new Error(
+      `app.asar.unpacked 松散文件 ${unpackedFiles.length} 个，超出预算 ${PACKAGED_UNPACKED_MAX_FILES}。`,
+    );
+  }
+  const expectedUnpacked = entries.filter((entry) =>
+    isAsarUnpackedEntry(entry),
+  );
+  if (expectedUnpacked.length === 0) {
+    throw new Error("app.asar 内没有任何应按 asarUnpack 解包的原生二进制。");
+  }
+  const unpackedSet = new Set(unpackedFiles);
+  for (const rel of expectedUnpacked) {
+    if (!unpackedSet.has(rel)) {
+      throw new Error(
+        `app.asar.unpacked 缺少应按 asarUnpack 解包的文件：${rel}`,
+      );
+    }
+  }
+  const strayUnpacked = unpackedFiles.filter(
+    (rel) => !entrySet.has(rel) || !isAsarUnpackedEntry(rel),
+  );
+  if (strayUnpacked.length > 0) {
+    throw new Error(
+      `app.asar.unpacked 含非 asarUnpack 规则的松散文件：${strayUnpacked.slice(0, 3).join(", ")}`,
+    );
+  }
+
+  return {
+    dir: resources,
+    version: meta.version,
+    asarEntries: entries.length,
+    unpackedFiles: unpackedFiles.length,
+    migrationCount: sqlCount,
+    nativeEngine: nativeEnginePkg,
+    dshVersion: String(dshPkg.dependencies?.["@deepseek-ai/dsh"] || "").trim(),
+  };
+}
+
 function argValue(argv, flag) {
   const idx = argv.indexOf(flag);
   if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1];
@@ -1060,7 +1486,8 @@ function argValue(argv, flag) {
 }
 
 function main(argv) {
-  const targetPlatform = argValue(argv, "--target-platform") || process.platform;
+  const targetPlatform =
+    argValue(argv, "--target-platform") || process.platform;
   const targetArch = argValue(argv, "--target-arch") || process.arch;
   const verifyTarget = argValue(argv, "--verify-dir");
   if (verifyTarget) {
@@ -1070,6 +1497,17 @@ function main(argv) {
     });
     console.log(
       `local-server 校验通过：${res.dir}（v${res.version}，${res.pgliteLayout}，迁移 ${res.migrationCount} 份，目标 ${targetPlatform}/${targetArch}）`,
+    );
+    return 0;
+  }
+  const verifyPackaged = argValue(argv, "--verify-packaged");
+  if (verifyPackaged) {
+    const res = verifyPackagedLocalServer(verifyPackaged, {
+      targetPlatform,
+      targetArch,
+    });
+    console.log(
+      `已打包 local-server 校验通过：${res.dir}（v${res.version}，asar ${res.asarEntries} 项，unpacked ${res.unpackedFiles} 个文件，迁移 ${res.migrationCount} 份，原生引擎 ${res.nativeEngine}，目标 ${targetPlatform}/${targetArch}）`,
     );
     return 0;
   }
@@ -1092,13 +1530,16 @@ function main(argv) {
   const targetDir = argValue(argv, "--target") || DEFAULT_TARGET;
   const version = argValue(argv, "--version") || undefined;
   const extensionDir = argValue(argv, "--extension-dir");
-  if (argv.includes("--extension-dir") && !extensionDir) throw new Error("缺少扩展产物目录。");
+  if (argv.includes("--extension-dir") && !extensionDir)
+    throw new Error("缺少扩展产物目录。");
   const res = stageLocalServer({
     entryPath,
     targetDir,
     version,
     extensionDir,
     includeDshRuntime: true,
+    targetPlatform,
+    targetArch,
   });
   console.log(
     `已暂存本地内置服务端（${res.meta.buildId}，迁移 ${res.meta.migrationCount} 份${res.meta.dshRuntime ? `，DSH ${res.meta.dshRuntime.dshVersion || res.meta.dshRuntime.version}` : ""}）→ ${res.targetDir}`,
@@ -1124,10 +1565,18 @@ module.exports = {
   MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN,
   PRUNED_DSH_SUBTREES,
   NATIVE_ENGINE_PREFIX,
+  PACKAGED_UNPACKED_MAX_FILES,
   nativeEnginePackageFor,
   shouldPruneNativeEnginePackage,
+  shouldPruneNodePtyEntry,
   pruneForeignNativeEnginePackages,
   EXTERNAL_PACKAGES,
+  isAsarUnpackedEntry,
+  toAsarPath,
+  normalizeAsarEntry,
+  extractAsarFile,
+  applyStagedDshPatches,
+  verifyStagedDshPatches,
   assertPackagedPathBudget,
   buildWinCmdInvocation,
   collectRequiredNativeOptionalDeps,
@@ -1139,4 +1588,5 @@ module.exports = {
   stageDshRuntimeOnly,
   stageLocalServer,
   verifyLocalServerDir,
+  verifyPackagedLocalServer,
 };

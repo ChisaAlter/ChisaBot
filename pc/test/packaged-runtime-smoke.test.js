@@ -49,6 +49,11 @@ describe("scripts/smoke-packaged-runtime.js fixture & probe parsing", () => {
         "runtime/dsh/src/client.mjs",
         "runtime/dsh/src/readiness.mjs",
         "agent-runtime/stdio-worker-fixture.js",
+        "local-server/server.mjs",
+        "local-server/runtime/dsh/src/client.mjs",
+        "local-server/runtime/dsh/src/readiness.mjs",
+        "local-server/runtime/dsh/worker.cjs",
+        "expose-internals.mjs",
       ]) {
         assert.ok(
           fs.existsSync(path.join(appDir, rel)) &&
@@ -70,6 +75,49 @@ describe("scripts/smoke-packaged-runtime.js fixture & probe parsing", () => {
       const main = fs.readFileSync(path.join(appDir, "main.js"), "utf8");
       assert.match(main, /require\("\.\/sub\/helper\.cjs"\)/);
       assert.match(main, /import\("\.\/sub\/mod\.mjs"\)/);
+      // 打包后的 local-server 布局必须覆盖：asar 内普通文件 stat/realpath、dsh 动态 import、
+      // 从 asar 向上解析兄弟 resources/node_modules 原生引擎包、worker 线程从 asar 引导。
+      const localServer = fs.readFileSync(
+        path.join(appDir, "local-server", "server.mjs"),
+        "utf8",
+      );
+      assert.match(localServer, /statSync\(selfPath\)\.isFile\(\)/);
+      assert.match(localServer, /realpathSync\(selfPath\)/);
+      assert.match(
+        localServer,
+        /import\("\.\/runtime\/dsh\/src\/client\.mjs"\)/,
+      );
+      assert.match(
+        localServer,
+        /import\("\.\/runtime\/dsh\/src\/readiness\.mjs"\)/,
+      );
+      assert.match(
+        localServer,
+        /localRequire\.resolve\("@chisabot-smoke\/upward\/package\.json"\)/,
+      );
+      assert.match(
+        localServer,
+        /new Worker\(new URL\("\.\/runtime\/dsh\/worker\.cjs", import\.meta\.url\)/,
+      );
+      assert.match(localServer, /"asar-stat:ok"/);
+      assert.match(localServer, /"upward-resolve:ok"/);
+      assert.match(localServer, /"asar-worker:ok"/);
+      // --expose-internals 探针必须覆盖 DSH Host 补丁依赖的 5 个 Node 内部模块。
+      const exposeProbe = fs.readFileSync(
+        path.join(appDir, "expose-internals.mjs"),
+        "utf8",
+      );
+      for (const id of [
+        "internal/modules/esm/loader",
+        "internal/modules/cjs/loader",
+        "internal/modules/helpers",
+        "internal/modules/esm/utils",
+        "internal/modules/esm/resolve",
+      ]) {
+        assert.equal(exposeProbe.includes(id), true, `probe missing ${id}`);
+      }
+      assert.match(exposeProbe, /createRequire\(import\.meta\.url\)/);
+      assert.match(exposeProbe, /requireFromHere\(id\)/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

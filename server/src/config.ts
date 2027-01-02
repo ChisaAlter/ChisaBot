@@ -575,6 +575,8 @@ const DESKTOP_LOCAL_CANONICAL_APP_ENV_KEYS = new Set([
   "CHISABOT_MIGRATIONS_DIR",
   "CHISABOT_OPS_METRICS_PATH",
   "CHISABOT_HERMETIC_REPLAY",
+  // Injected by the desktop local-server manager so managed DSH Host/probe use Electron's Node mode.
+  "CHISABOT_DSH_NODE",
 ]);
 
 /**
@@ -584,7 +586,9 @@ const DESKTOP_LOCAL_CANONICAL_APP_ENV_KEYS = new Set([
  * Strips all cloud/model/provider/DB/gateway/auth/DSH host variables (`OPENAI_*`, `ANTHROPIC_*`,
  * `DEEPSEEK_*`, `GEMINI_*`, `GOOGLE_*`, `AZURE_OPENAI_*`, `BOT_PROVIDER`, `BOT_MODEL`,
  * `MAGPIE_*`, `CHISABOT_PUBLIC_URL`, `CHISABOT_APP_URL`, `TRUSTED_ORIGINS`, `AGENT_COMPUTER_*`,
- * `CHISABOT_GATEWAY_SECRET`, `CHISABOT_DSH_*`, `CHISABOT_AGENT_KERNEL`, `PG*`, etc.).
+ * `CHISABOT_GATEWAY_SECRET`, `CHISABOT_DSH_*` (except `CHISABOT_DSH_NODE`, the Electron binary path
+ * injected by the desktop local-server manager for managed DSH Host/probe), `CHISABOT_AGENT_KERNEL`,
+ * `PG*`, etc.).
  * Inherited `DATABASE_URL` is kept ONLY when it uses the embedded `pglite://` scheme.
  */
 export function sanitizeDesktopLocalEnvironment(
