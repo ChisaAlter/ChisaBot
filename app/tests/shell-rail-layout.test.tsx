@@ -519,9 +519,7 @@ describe("ShellSplit 分栏结构", () => {
     expect(view.container.querySelector(".shell-stage-content")).toBe(
       stageContent,
     );
-    const stageCard = view.container.querySelector(".shell-stage-card");
-    expect(stageCard?.hasAttribute("hidden")).toBe(true);
-    expect(stageCard?.getAttribute("data-surface")).toBeNull();
+    expect(view.container.querySelector(".shell-stage-card")).toBeNull();
     expect(
       view.container
         .querySelector(".shell-right-card")
@@ -531,10 +529,10 @@ describe("ShellSplit 分栏结构", () => {
     expect(rightCardAfter?.classList.contains("hidden")).toBe(true);
     expect(rightCardAfter?.getAttribute("data-right-hidden")).toBe("true");
     expect(
-      view.container
-        .querySelector(".shell-right-panel")
-        ?.classList.contains("hidden"),
-    ).toBe(true);
+      view
+        .getByTestId("right-rail-resize-handle")
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
   });
 
   test("initialsOf 对 emoji 开头名字不产生孤立代理对", () => {

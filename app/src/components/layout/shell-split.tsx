@@ -159,16 +159,40 @@ export function ShellSplit({
     writeShellWidths(next);
   }, []);
 
-  const onLeftResize = useCallback((size: PanelSize) => {
-    if (
-      !flagsRef.current.rightHidden &&
-      !flagsRef.current.leftCollapsed &&
-      size.inPixels >= LEFT_RAIL_MIN_PX &&
-      size.inPixels <= LEFT_RAIL_MAX_PX
-    ) {
-      leftLastWidthRef.current = size.inPixels;
-    }
+  const pinFrameRef = useRef<number | null>(null);
+  const scheduleLeftPin = useCallback(() => {
+    if (pinFrameRef.current !== null) return;
+    pinFrameRef.current = requestAnimationFrame(() => {
+      pinFrameRef.current = null;
+      const handle = leftPanelRef.current;
+      if (!handle) return;
+      const target = leftLastWidthRef.current;
+      if (Math.abs(handle.getSize().inPixels - target) <= 1) return;
+      handle.resize(target);
+    });
   }, []);
+
+  const onLeftResize = useCallback(
+    (size: PanelSize) => {
+      if (flagsRef.current.rightHidden) {
+        if (
+          !flagsRef.current.leftCollapsed &&
+          Math.abs(size.inPixels - leftLastWidthRef.current) > 1
+        ) {
+          scheduleLeftPin();
+        }
+        return;
+      }
+      if (
+        !flagsRef.current.leftCollapsed &&
+        size.inPixels >= LEFT_RAIL_MIN_PX &&
+        size.inPixels <= LEFT_RAIL_MAX_PX
+      ) {
+        leftLastWidthRef.current = size.inPixels;
+      }
+    },
+    [scheduleLeftPin],
+  );
 
   const onRightResize = useCallback((size: PanelSize) => {
     if (
@@ -198,16 +222,6 @@ export function ShellSplit({
   }, [leftCollapsed]);
 
   useEffect(() => {
-    if (!rightHidden) return;
-    const frame = requestAnimationFrame(() => {
-      const handle = leftPanelRef.current;
-      if (!handle) return;
-      handle.resize(leftLastWidthRef.current);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [rightHidden]);
-
-  useEffect(() => {
     if (rightHidden) return;
     const frame = requestAnimationFrame(() => {
       const handle = rightPanelRef.current;
@@ -216,6 +230,16 @@ export function ShellSplit({
     });
     return () => cancelAnimationFrame(frame);
   }, [rightCollapsed, rightHidden]);
+
+  useEffect(
+    () => () => {
+      if (pinFrameRef.current !== null) {
+        cancelAnimationFrame(pinFrameRef.current);
+        pinFrameRef.current = null;
+      }
+    },
+    [],
+  );
 
   const leftResizeEnabled = scope === "app" && !leftCollapsed;
   const rightResizeEnabled = !rightCollapsed;
@@ -269,12 +293,11 @@ export function ShellSplit({
         minSize={mobile ? 0 : STAGE_MIN_WIDTH_PX}
         style={{ overflow: appCards ? "visible" : "hidden" }}
       >
-        {!mobile ? (
+        {appCards ? (
           <div
             aria-hidden="true"
             className="shell-stage-card"
-            data-surface={appCards ? "panel" : undefined}
-            hidden={!appCards}
+            data-surface="panel"
           />
         ) : null}
         <div className="shell-stage-content">{children}</div>
@@ -283,16 +306,13 @@ export function ShellSplit({
         <>
           <Separator
             aria-label={t("panelRail.resizeAria")}
-            className={cn(
-              "shell-split-separator no-drag",
-              rightHidden && "hidden",
-            )}
+            className="shell-split-separator no-drag"
             disabled={!rightResizeEnabled}
             id="right-rail-resize-handle"
           />
           <Panel
             id="shell-right-panel"
-            className={cn("shell-right-panel", rightHidden && "hidden")}
+            className="shell-right-panel"
             defaultSize={initial.right}
             groupResizeBehavior="preserve-pixel-size"
             maxSize={rightCollapsed ? 0 : RIGHT_RAIL_MAX_PX}

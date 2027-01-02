@@ -938,12 +938,6 @@ html[data-desktop]:not([data-desktop="darwin"])
 
 #shell-split-group[data-app-cards="true"]
   .shell-stage-content
-  [data-slot="message-scroller-viewport"] {
-  will-change: transform;
-}
-
-#shell-split-group[data-app-cards="true"]
-  .shell-stage-content
   > .glass-main.a-stage {
   flex: 1 1 auto;
   width: 100%;
