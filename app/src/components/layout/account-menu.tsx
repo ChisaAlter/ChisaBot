@@ -394,7 +394,7 @@ export function AccountMenu({
         className={cn(
           "glass-pop acct-pop acct-popover lg-surface",
           leaving && "is-leaving",
-          resolvedSide === "right" ? "w-[236px]" : "w-[230px]",
+          resolvedSide === "right" && "w-[236px]",
         )}
         collisionPadding={
           resolvedSide === "right"
@@ -833,7 +833,7 @@ export function AccountDock({
             title={t("account.tasks")}
             to="/tasks"
           >
-            <IconListCheck aria-hidden size={17} stroke={1.8} />
+            <IconListCheck aria-hidden size={18} stroke={1.8} />
           </Link>
           <Link
             activeProps={{ "aria-current": "page" }}
@@ -845,7 +845,7 @@ export function AccountDock({
             title={t("account.settings")}
             to="/settings"
           >
-            <IconSettings aria-hidden size={17} stroke={1.8} />
+            <IconSettings aria-hidden size={18} stroke={1.8} />
           </Link>
         </>
       ) : null}

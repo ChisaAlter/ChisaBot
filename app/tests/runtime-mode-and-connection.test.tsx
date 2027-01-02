@@ -43,6 +43,7 @@ import {
 } from "@/routes/_authed/settings/connection";
 
 let GlassTopBar: typeof import("@/components/layout/glass-topbar").GlassTopBar;
+let ChatWindowControls: typeof import("@/components/layout/glass-topbar").ChatWindowControls;
 let AccountMenu: typeof import("@/components/layout/account-menu").AccountMenu;
 let SidebarRuntimeModeBar: typeof import("@/components/layout/runtime-mode-indicator").SidebarRuntimeModeBar;
 let SidebarProvider: typeof import("@/components/ui/sidebar").SidebarProvider;
@@ -216,6 +217,7 @@ beforeAll(async () => {
     import("@/components/settings/client-update-section"),
   ]);
   GlassTopBar = topbarMod.GlassTopBar;
+  ChatWindowControls = topbarMod.ChatWindowControls;
   AccountMenu = accountMod.AccountMenu;
   SidebarRuntimeModeBar = indicatorMod.SidebarRuntimeModeBar;
   SidebarProvider = sidebarMod.SidebarProvider;
@@ -385,6 +387,7 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
     const view = await renderWithRouter(
       <SidebarProvider>
         <GlassTopBar scope="app" />
+        <ChatWindowControls />
         <SidebarRuntimeModeBar />
       </SidebarProvider>,
       { queryClient: qc },
@@ -394,13 +397,10 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
       expect(view.queryByTestId("topbar-runtime-mode")).toBeNull();
       expect(view.queryByTestId("sidebar-runtime-mode")).toBeNull();
     });
-    const topbar = view.container.querySelector(".shell-chat-topbar");
+    expect(view.container.querySelector(".shell-chat-topbar")).toBeNull();
+    const topbar = view.container.querySelector(".chat-window-controls");
     expect(topbar).not.toBeNull();
-    expect(
-      topbar?.querySelector(".glass-topbar-start")?.querySelector(
-        '[data-testid="topbar-runtime-mode"]',
-      ),
-    ).toBeNull();
+    expect(topbar?.querySelector(".glass-topbar-start")).toBeNull();
   });
 
   test("模式冲突时顶栏与侧栏均主动显示「模式异常」告警态并直达 /settings/connection", async () => {
@@ -421,11 +421,13 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
     const view = await renderWithRouter(
       <SidebarProvider>
         <GlassTopBar scope="app" />
+        <ChatWindowControls />
         <SidebarRuntimeModeBar />
       </SidebarProvider>,
       { queryClient: qc },
     );
 
+    expect(view.container.querySelector(".shell-chat-topbar")).toBeNull();
     const topBadge = await view.findByTestId("topbar-runtime-mode");
     expect(topBadge.textContent).toBe("模式异常");
     expect(topBadge.getAttribute("data-runtime-mode")).toBe("mismatch");
@@ -435,6 +437,9 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
     const sideBar = await view.findByTestId("sidebar-runtime-mode");
     expect(sideBar.textContent).toContain("运行模式异常");
     expect(sideBar.getAttribute("data-runtime-mode")).toBe("mismatch");
+    expect(sideBar.closest(".side-env-wrap")).not.toBeNull();
+    expect(sideBar.getAttribute("aria-label")).toContain("运行模式异常");
+    expect(sideBar.getAttribute("title")).toBeTruthy();
 
     fireEvent.click(sideBar);
     await waitFor(() => {

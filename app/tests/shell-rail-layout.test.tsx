@@ -16,7 +16,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { GlassTopBar } from "@/components/layout/glass-topbar";
+import {
+  ChatWindowControls,
+  GlassTopBar,
+  initialsOf,
+} from "@/components/layout/glass-topbar";
 import {
   LEFT_RAIL_DEFAULT_PX,
   parseShellWidths,
@@ -28,7 +32,7 @@ import {
 } from "@/components/layout/shell-split";
 import { PanelRail } from "@/components/panels/panel-rail";
 import { ThemeProvider } from "@/components/theme-provider";
-import { SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarProvider, useOptionalSidebar } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   openPanelSheet,
@@ -125,7 +129,12 @@ function renderWithProviders(ui: ReactNode, initialPath = "/channel/ch-1") {
 }
 
 function ToggleProbe() {
-  return <GlassTopBar scope="app" workbenchAvailable />;
+  const sidebar = useOptionalSidebar();
+  return sidebar?.isMobile ? (
+    <GlassTopBar scope="app" workbenchAvailable />
+  ) : (
+    <ChatWindowControls workbenchAvailable />
+  );
 }
 
 beforeEach(() => {
@@ -314,20 +323,54 @@ describe("GlassTopBar 工作台开关固定右侧槽位", () => {
     expect(view.queryByTestId("topbar-rail-toggle")).toBeNull();
   });
 
-  test("左栏收起时桌面顶栏左侧提供唯一展开按钮", async () => {
+  test("左栏收起时桌面聊天不渲染普通流顶栏，展开入口交给舞台左上角", async () => {
     setWidth(1280);
     localStorage.setItem(SIDEBAR_STORAGE_KEY, "collapsed");
     const view = renderWithProviders(
       <SidebarProvider open={false} onOpenChange={() => {}}>
-        <GlassTopBar scope="app" workbenchAvailable />
+        <div
+          className="a-monolith side-collapsed"
+          data-has-workbench="true"
+          data-scope="app"
+        >
+          <main className="glass-main a-stage">
+            <ChatWindowControls workbenchAvailable />
+          </main>
+        </div>
       </SidebarProvider>,
     );
     await view.findByTestId("topbar-rail-toggle");
-    const expand = view.getByRole("button", { name: "展开机器人列表" });
-    expect(expand.closest(".glass-topbar-start")).not.toBeNull();
+    expect(view.container.querySelector(".shell-chat-topbar")).toBeNull();
+    expect(view.queryByRole("button", { name: "展开机器人列表" })).toBeNull();
+  });
+});
+
+describe("ChatWindowControls 桌面右上浮层", () => {
+  test("桌面 bridge 下浮层同时渲染工作台开关与窗口控制，双击空白处最大化", async () => {
+    setWidth(1280);
+    let maximized = 0;
+    const bridge = fakeDesktopBridge("win32", false);
+    bridge.toggleMaximize = () => {
+      maximized += 1;
+    };
+    window.chisabotWindow = bridge;
+    const view = renderWithProviders(
+      <SidebarProvider open onOpenChange={() => {}}>
+        <ChatWindowControls workbenchAvailable />
+      </SidebarProvider>,
+    );
+    await view.findByTestId("topbar-rail-toggle");
+    const overlay = view.container.querySelector(".chat-window-controls");
+    expect(overlay).not.toBeNull();
+    expect(overlay?.querySelector(".win-ctrls")).not.toBeNull();
     expect(
-      view.queryAllByRole("button", { name: "展开机器人列表" }).length,
-    ).toBe(1);
+      overlay?.querySelector('[data-testid="topbar-rail-toggle"]'),
+    ).not.toBeNull();
+    const toggle = view.getByTestId("topbar-rail-toggle");
+    fireEvent.doubleClick(toggle);
+    expect(maximized).toBe(0);
+    if (overlay) fireEvent.doubleClick(overlay);
+    expect(maximized).toBe(1);
   });
 });
 
@@ -411,6 +454,14 @@ describe("ShellSplit 分栏结构", () => {
     expect(view.getByTestId("shell-right-panel").textContent).toContain(
       "右栏内容",
     );
+    const stageCard = view.container.querySelector(".shell-stage-card");
+    expect(stageCard?.getAttribute("data-surface")).toBe("panel");
+    const stageContent = view.container.querySelector(".shell-stage-content");
+    expect(stageContent?.textContent).toContain("主区内容");
+    expect(stageCard?.contains(stageContent)).toBe(false);
+    const rightCard = view.container.querySelector(".shell-right-card");
+    expect(rightCard?.getAttribute("data-surface")).toBe("panel");
+    expect(rightCard?.textContent).toContain("右栏内容");
 
     view.rerender(
       <ShellSplit
@@ -428,5 +479,65 @@ describe("ShellSplit 分栏结构", () => {
     expect(rightSep.getAttribute("aria-disabled")).toBe("true");
     expect(leftSep.getAttribute("data-separator")).toBe("disabled");
     expect(rightSep.getAttribute("data-separator")).toBe("disabled");
+  });
+
+  test("跨 scope 隐藏右栏时内容不重挂，舞台/右栏卡片退出材质并保留稳定包裹层", () => {
+    const view = render(
+      <ShellSplit
+        leftCollapsed={false}
+        mobile={false}
+        right={<div className="probe-right">右栏内容</div>}
+        rightCollapsed={false}
+        scope="app"
+        sidebar={<div>左栏内容</div>}
+      >
+        <div className="probe-stage">主区内容</div>
+      </ShellSplit>,
+    );
+    const rightProbe = view.container.querySelector(".probe-right");
+    const stageProbe = view.container.querySelector(".probe-stage");
+    const stageContent = view.container.querySelector(".shell-stage-content");
+    expect(rightProbe).not.toBeNull();
+    expect(stageProbe).not.toBeNull();
+    expect(stageContent?.contains(stageProbe)).toBe(true);
+
+    view.rerender(
+      <ShellSplit
+        leftCollapsed={false}
+        mobile={false}
+        right={<div className="probe-right">右栏内容</div>}
+        rightCollapsed
+        rightHidden
+        scope="settings"
+        sidebar={<div>左栏内容</div>}
+      >
+        <div className="probe-stage">主区内容</div>
+      </ShellSplit>,
+    );
+    expect(view.container.querySelector(".probe-right")).toBe(rightProbe);
+    expect(view.container.querySelector(".probe-stage")).toBe(stageProbe);
+    expect(view.container.querySelector(".shell-stage-content")).toBe(
+      stageContent,
+    );
+    expect(view.container.querySelector(".shell-stage-card")).toBeNull();
+    expect(
+      view.container
+        .querySelector(".shell-right-card")
+        ?.getAttribute("data-surface"),
+    ).toBeNull();
+    const rightCardAfter = view.container.querySelector(".shell-right-card");
+    expect(rightCardAfter?.classList.contains("hidden")).toBe(true);
+    expect(rightCardAfter?.getAttribute("data-right-hidden")).toBe("true");
+    expect(
+      view
+        .getByTestId("right-rail-resize-handle")
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+
+  test("initialsOf 对 emoji 开头名字不产生孤立代理对", () => {
+    expect(initialsOf("🤖 Chisa", undefined)).toBe("🤖C");
+    expect(initialsOf("小北", undefined)).toBe("小");
+    expect(initialsOf(null, "🤖bot@example.com")).toBe("🤖B");
   });
 });

@@ -1,7 +1,11 @@
 import { useRouter } from "@tanstack/react-router";
 import { memo, type ReactNode, useRef } from "react";
-import { GlassTopBar } from "@/components/layout/glass-topbar";
+import {
+  ChatWindowControls,
+  GlassTopBar,
+} from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
+import { RosterToggle } from "@/components/layout/roster-toggle";
 import { ServerConnectionBanner } from "@/components/layout/server-connection-banner";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import {
@@ -29,8 +33,7 @@ const InstallHint = lazyPart(() =>
 
 /* 分栏库按需块：静态 import 会进 authedBase / shell-common 被全路由预载，撑爆设置首屏预算。 */
 const ShellSplit = lazyPart(
-  () =>
-    import("@/components/layout/shell-split").then((m) => m.ShellSplit),
+  () => import("@/components/layout/shell-split").then((m) => m.ShellSplit),
   <SidebarSkeleton className="glass-sidebar-container" />,
 );
 
@@ -149,6 +152,10 @@ const MonolithFrame = memo(function MonolithFrame({
           <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <ShellBoundary>{children}</ShellBoundary>
           </div>
+          {desktopWorkspace && sideCollapsed ? (
+            <RosterToggle className="stage-roster-toggle" scope="app" />
+          ) : null}
+          {desktopWorkspace ? <ChatWindowControls workbenchAvailable /> : null}
         </main>
       </ShellSplit>
     </div>

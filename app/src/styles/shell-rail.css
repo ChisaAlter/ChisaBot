@@ -1,6 +1,7 @@
 /* ==========================================================================
- * 主框架外壳：左侧栏、右侧栏外壳、桌面顶栏、分栏把手与窄窗右栏抽屉（S2 唯一规则集）
+ * 主框架外壳：左侧栏、右侧栏、舞台卡片、右上浮层窗控、分栏把手与窄窗右栏抽屉
  * 仅使用 tokens.css 令牌；不依赖 !important；分栏宽度由 react-resizable-panels 内联 flex 布局驱动。
+ * 桌面聊天不设普通流顶栏：窗控与工作台开关是舞台右上角浮层，材质交给 materials.css 的面板表面。
  * ========================================================================== */
 
 :is(.a-monolith .a-rail, .rail-sheet) .rail-tabs.lg-tabs {
@@ -17,7 +18,9 @@
   box-shadow: none;
 }
 
-.rail-head .rail-tabs.lg-tabs .lg-lens { display: none; }
+.rail-head .rail-tabs.lg-tabs .lg-lens {
+  display: none;
+}
 
 .rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item {
   position: relative;
@@ -43,7 +46,9 @@
   font-weight: 600;
 }
 
-.rail-head .rail-tabs.lg-tabs .lg-tab.rail-tabs-item[data-active="true"]::after {
+.rail-head
+  .rail-tabs.lg-tabs
+  .lg-tab.rail-tabs-item[data-active="true"]::after {
   content: "";
   position: absolute;
   bottom: 0;
@@ -107,10 +112,14 @@
 }
 
 @container rail-personal (max-width: 220px) {
-.rail-personal .rail-head-icon { max-width: var(--ctl-2xs); }
+  .rail-personal .rail-head-icon {
+    max-width: var(--ctl-2xs);
+  }
 }
 
-.rail-card .rail-item.rail-empty { padding-block: 20px; }
+.rail-card .rail-item.rail-empty {
+  padding-block: 20px;
+}
 
 .a-monolith[data-scope="app"] {
   --chat-soft: light-dark(#f0f1f4, #313339);
@@ -136,19 +145,53 @@
 .glass-shell .a-monolith[data-has-workbench] {
   --side-w: clamp(190px, 23vw, 230px);
   --chat-composer-bottom-gap: 10px;
+  --roster-control-left: var(--sp-2);
   padding: 0;
-  background: var(--stage-bg);
 }
 
-.a-monolith[data-has-workbench] .glass-main.a-stage {
-  
-  transition: none;
+html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
+  --roster-control-left: 95px;
+}
+
+.a-monolith[data-has-workbench] .a-stage .stage-roster-toggle {
+  position: absolute;
+  top: calc((var(--topbar-h, 44px) - var(--ctl-sm)) / 2);
+  left: var(--roster-control-left);
+  z-index: var(--z-rail-toggle, 25);
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border: 0;
+  border-radius: var(--r-sm);
   background: transparent;
-  overflow: visible;
+  box-shadow: none;
+  color: var(--ink-3);
+}
+
+.a-monolith[data-has-workbench] .a-stage .stage-roster-toggle:hover {
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+
+.a-monolith[data-has-workbench]
+  .a-stage
+  .stage-roster-toggle
+  .glass-ghost-btn-ico {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.a-monolith[data-has-workbench].side-collapsed .chat-topic-bar {
+  padding-left: calc(var(--roster-control-left) + var(--ctl-sm) + var(--sp-1));
+}
+
+.a-monolith[data-has-workbench].side-collapsed
+  [data-testid="workspace-setup-banner"] {
+  margin-left: calc(var(--roster-control-left) + var(--ctl-sm) + var(--sp-2));
 }
 
 @media (min-width: 768px) {
-.a-monolith:not([data-mobile="true"]) [data-testid="server-connection-banner"] {
+  .a-monolith:not([data-mobile="true"])
+    [data-testid="server-connection-banner"] {
     margin: 8px 8px 0;
     border: 1px solid color-mix(in srgb, var(--sem-warn) 32%, transparent);
     border-radius: var(--r-md);
@@ -164,17 +207,25 @@ html[data-desktop] .a-monolith[data-has-workbench] .chat-topic-bar::after {
   app-region: drag;
 }
 
-html[data-desktop] .a-monolith[data-has-workbench] .chat-sidebar-caption {
+html[data-desktop] .a-monolith[data-has-workbench] .chat-sidebar-caption,
+html[data-desktop]
+  .a-monolith[data-has-workbench]
+  .glass-rail[data-state="expanded"]:not([data-rail-motion])
+  .rail-head {
   -webkit-app-region: drag;
   app-region: drag;
 }
 
-html[data-desktop] .a-monolith[data-has-workbench] :is(button, a, .rail-tabs) {
+html[data-desktop]
+  .a-monolith[data-has-workbench]
+  :is(button, a, .rail-tabs, .glass-rail-handle) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
-html[data-desktop]:not([data-desktop="darwin"]) .a-monolith[data-has-workbench] .rail-head {
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .rail-head {
   position: relative;
 }
 
@@ -189,16 +240,24 @@ html[data-desktop]:not([data-desktop="darwin"])
   margin-top: 14px;
 }
 
-.chat-sidebar-caption, .chat-wordmark, .chat-shortcut {
+.chat-sidebar-caption,
+.chat-wordmark {
   display: none;
 }
 
 @media (min-width: 768px) {
-.glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) {
+  .glass-shell
+    .a-monolith
+    .a-body
+    [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) {
     overflow: visible;
   }
 
-.glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
+  .glass-shell
+    .a-monolith
+    .a-body
+    [data-slot="sidebar"][data-variant="floating"]:not([data-mobile])
+    > [data-slot="sidebar-container"] {
     border-radius: var(--r-xl);
     background: light-dark(#f9f8f8, #2a2b2e);
     box-shadow:
@@ -207,10 +266,44 @@ html[data-desktop]:not([data-desktop="darwin"])
       2px 5px 30px light-dark(#19162118, #0005);
   }
 
-html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
+  html[data-window-inactive]
+    .glass-shell
+    .a-monolith
+    .a-body
+    [data-slot="sidebar"][data-variant="floating"]:not([data-mobile])
+    > [data-slot="sidebar-container"] {
     background: light-dark(#f6f5f5, #27282b);
     box-shadow: none;
   }
+}
+
+.chat-shortcut {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  transition:
+    background-color var(--dur-1) var(--ease-std),
+    color var(--dur-1) var(--ease-std);
+}
+
+.chat-shortcut svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.chat-shortcut:hover,
+.chat-shortcut:focus-visible,
+.chat-shortcut[aria-current="page"] {
+  background: var(--hover-wash);
+  color: var(--text-heading);
 }
 
 .a-monolith[data-has-workbench] .chat-sidebar-caption {
@@ -218,54 +311,15 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  height: 32px;
-  gap: 2px;
+  height: var(--ctl-sm);
+  gap: var(--sp-1);
+  padding-inline: var(--sp-2);
   margin-right: 0;
 }
 
-.a-monolith[data-has-workbench] .chat-shortcut {
-  display: inline-flex;
-  flex: none;
-  justify-content: center;
-  align-items: center;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-
-.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  color: var(--ink-3);
-}
-
-.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut:hover {
-  background: var(--hover-wash);
-  color: var(--ink-1);
-}
-
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  color: light-dark(#555c66, #bec3cc);
-}
-
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut:hover {
-  background: var(--chat-hover);
-  color: var(--ink-1);
-}
-
-.chat-sidebar-caption .glass-ghost-btn-ico,
-.chat-sidebar-caption .chat-shortcut svg {
-  width: 16px;
-  height: 16px;
-}
-
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut svg {
-  width: 17px;
-  height: 17px;
+.chat-sidebar-caption .glass-ghost-btn-ico {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 .chat-bloom {
@@ -298,8 +352,47 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
   background: linear-gradient(135deg, #6485ff, #5460c6);
 }
 
+.a-monolith[data-has-workbench] .chat-wordmark {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  position: absolute;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  height: var(--ctl-sm);
+  max-width: calc(100% - var(--ctl-sm) * 2 - var(--sp-2) * 4);
+  margin: 0;
+  min-width: 0;
+}
+
+.a-monolith[data-has-workbench] .chat-wordmark .brand-mark-btn {
+  height: var(--ctl-sm);
+  min-width: 0;
+  margin-left: 0;
+  padding: 0;
+  gap: var(--sp-2);
+  border-radius: var(--r-sm);
+}
+
+.a-monolith[data-has-workbench] .chat-wordmark .brand-mark {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--brand-mark-size);
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a-monolith[data-has-workbench]
+  .chat-wordmark
+  :is(.brand-mark-accent, .brand-mark-rest) {
+  font-weight: 500;
+}
+
 .a-monolith[data-has-workbench] .side-search-row {
-  padding: 0 0 6px;
+  padding: 0 var(--sp-2) var(--sp-2);
 }
 
 .a-monolith[data-has-workbench] .side-search-row[data-open="false"] {
@@ -307,28 +400,28 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
 }
 
 .a-monolith[data-has-workbench] .side-sec-label {
-  margin: 4px 0 3px;
-  padding: 0 0 0 8px;
+  margin: var(--sp-1) 0 0;
+  padding: 0 var(--sp-2) 0 var(--sp-4);
   font-weight: 500;
   letter-spacing: 0;
-  color: light-dark(#555c66, #bec3cc);
+  color: var(--text-muted);
 }
 
 .a-monolith[data-has-workbench] .side-sec-label .side-sec-add {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
   color: var(--ink-1);
 }
 
 .a-monolith[data-has-workbench] .side-sec-add svg {
-  width: 17px;
-  height: 17px;
+  width: var(--icon-md);
+  height: var(--icon-md);
 }
 
 .a-monolith[data-has-workbench] .glass-bot-scroll {
   margin: 0;
-  padding: 0;
+  padding: 0 var(--sp-2);
 }
 
 .a-monolith[data-has-workbench] .glass-bot-row {
@@ -336,7 +429,9 @@ html[data-window-inactive] .glass-shell .a-monolith .a-body [data-slot="sidebar"
   border: 0;
 }
 
-.a-monolith[data-has-workbench] .glass-bot-row:hover { background: var(--pref-hover); }
+.a-monolith[data-has-workbench] .glass-bot-row:hover {
+  background: var(--pref-hover);
+}
 
 html .glass-shell .a-monolith[data-has-workbench] .glass-bot-row.is-on {
   background: light-dark(#dbdada, #48494e);
@@ -363,7 +458,10 @@ html .glass-shell .a-monolith[data-has-workbench] .glass-bot-row.is-on {
   margin-bottom: 6px;
 }
 
-html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-on) {
+html
+  .glass-bot-scroll
+  .glass-bot-list
+  .glass-bot-row[data-main]:is(:hover, .is-on) {
   background: transparent;
   box-shadow: none;
 }
@@ -399,7 +497,9 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   font-weight: 500;
 }
 
-.glass-bot-row[data-main] .glass-bot-ava > :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
+.glass-bot-row[data-main]
+  .glass-bot-ava
+  > :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
   position: absolute;
   top: -4px;
   right: -4px;
@@ -417,36 +517,155 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   left: 3px;
 }
 
-.a-monolith[data-has-workbench] .side-acct-dock {
+/* ---------- 左栏底部：运行环境告警条 + 账号停靠区（统一内边距、分隔与 32px 图标命中区） ---------- */
+.side-env-wrap {
+  flex: none;
+  padding: var(--sp-2) var(--sp-2) 0;
+}
+
+.side-env-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--sem-warn-border);
+  border-radius: var(--r-sm);
+  background: var(--sem-warn-soft);
+  color: var(--sem-warn);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.side-env-bar:hover {
+  border-color: color-mix(in srgb, var(--sem-warn) 44%, transparent);
+  background: color-mix(in srgb, var(--sem-warn) 18%, transparent);
+  color: var(--sem-warn);
+}
+
+.side-env-lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.side-env-ico {
+  display: block;
+  flex-shrink: 0;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.side-env-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+.side-env-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+  color: var(--sem-warn);
+  transition: color var(--dur-1) var(--ease-out);
+}
+
+.side-env-action-label {
+  display: inline-block;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+.side-env-chevron {
+  display: block;
+  flex-shrink: 0;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+
+.side-env-bar:hover .side-env-chevron {
+  transform: translateX(calc(var(--sp-1) / 2));
+}
+
+.side-acct-dock {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  padding: 8px 0 0 0;
-  border: 0;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border-top: 1px solid var(--line);
 }
 
-.a-monolith[data-has-workbench] .acct-row {
-  flex: 1;
+.acct-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--sp-2);
   min-width: 0;
-  gap: 6px;
-  padding: 6px 2px 6px 8px;
+  height: var(--ctl-md);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-body);
+  text-align: left;
+  outline: none;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-std);
 }
 
-.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut[aria-current="page"] {
-  background: var(--chat-hover);
-  color: var(--ink-1);
+.acct-row:hover,
+.acct-row:focus-visible,
+.acct-row[data-popup-open] {
+  background: var(--hover-wash);
 }
 
-.a-monolith[data-has-workbench] .acct-name {
-  font-size: 13px;
+.acct-ava {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.acct-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.acct-name {
+  overflow: hidden;
+  color: var(--text-heading);
+  font-size: var(--fs-14);
   font-weight: 500;
-}
-
-.a-monolith[data-has-workbench] .acct-ava .glass-avatar {
-  background: light-dark(#d2d7f5, #444b75);
-  color: light-dark(#46549a, #ced4ff);
-  box-shadow: none;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .a-monolith[data-has-workbench] .acct-row :is(.acct-more-ico, .acct-env-sub) {
@@ -506,47 +725,8 @@ html[data-desktop]:not([data-desktop="darwin"])
 }
 
 /* ==========================================================================
- * S2 唯一分栏与外壳最终规则（以下不重复定义上方保留的右栏内部标签/卡片令牌）
+ * 桌面聊天分栏最终规则：三张材质卡片（左栏 / 舞台 / 右栏）与右上角浮层窗控
  * ========================================================================== */
-
-/* ---------- 统一桌面聊天顶栏（左右栏同一顶栏底线） ---------- */
-.shell-chat-topbar {
-  position: relative;
-  inset: auto;
-  width: 100%;
-  height: var(--topbar-h, 44px);
-  min-height: var(--topbar-h, 44px);
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: 0 var(--sp-2);
-  background: var(--surface-panel);
-  -webkit-app-region: drag;
-  app-region: drag;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.shell-chat-topbar-start {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-  height: 100%;
-}
-
-.shell-topbar-end {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--sp-1);
-  margin-inline-start: auto;
-}
 
 .topbar-rail-toggle {
   -webkit-app-region: no-drag;
@@ -559,25 +739,6 @@ html[data-desktop]:not([data-desktop="darwin"])
 
 .topbar-rail-toggle[aria-expanded="false"] svg {
   transform: scaleX(-1);
-}
-
-html[data-desktop="darwin"] .shell-chat-topbar-start {
-  padding-inline-start: 0;
-}
-
-html[data-desktop] .shell-chat-topbar {
-  padding-inline-end: var(--sp-2);
-}
-
-html[data-desktop] .shell-chat-topbar :is(button, a) {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
-.glass-shell [data-testid="workspace-monolith"] .glass-main.a-stage {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
 }
 
 .shell-split-group {
@@ -597,68 +758,85 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
 }
 
 .shell-left-panel > *,
-.shell-right-panel > div.contents,
-.shell-stage-panel > main {
+.shell-right-panel > *,
+.shell-stage-panel > * {
   min-width: 0;
   min-height: 0;
 }
 
-/* ---------- 左栏：贴顶栏底线、贴窗口底、与右栏同族 1px 分隔 ---------- */
-#shell-split-group[data-scope="app"]
+/* ---------- 左栏：内嵌圆角材质卡片（data-surface=panel 交给 materials.css 绘制） ---------- */
+#shell-split-group[data-app-cards="true"]
   #shell-left-panel
   [data-slot="sidebar"]:not([data-mobile="true"]) {
+  display: block;
   position: relative;
   inset: auto;
   width: 100%;
   height: 100%;
   flex: none;
   overflow: hidden;
-  background: var(--surface-panel);
+  background: transparent;
 }
 
-#shell-split-group[data-scope="app"]
+#shell-split-group[data-app-cards="true"]
   #shell-left-panel
   [data-slot="sidebar"]:not([data-mobile="true"])
   > [data-slot="sidebar-gap"] {
   display: none;
 }
 
-#shell-split-group[data-scope="app"]
+#shell-split-group[data-app-cards="true"]
   #shell-left-panel
   [data-slot="sidebar"]:not([data-mobile="true"])
   > [data-slot="sidebar-container"] {
+  display: flex;
+  flex-direction: column;
   position: relative;
   inset: auto;
   width: 100%;
   height: 100%;
-  padding: 0;
+  padding: var(--sp-2) var(--sp-1) var(--sp-2) var(--sp-2);
   overflow: hidden;
   border: 0;
-  border-inline-end: 1px solid var(--line);
   border-radius: 0;
-  background: var(--surface-panel);
+  background: transparent;
   box-shadow: none;
 }
 
-#shell-split-group[data-scope="app"]
+#shell-split-group[data-app-cards="true"]
   #shell-left-panel
   [data-slot="sidebar-inner"] {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  border: 0;
   border-radius: 0;
-  background: var(--surface-panel);
+  background: transparent;
   box-shadow: none;
   outline: 0;
 }
 
-#shell-split-group[data-scope="app"] #shell-left-panel .a-sidebar-card {
-  padding: 0;
+#shell-split-group[data-app-cards="true"] #shell-left-panel .left-rail-shell {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-xl);
+}
+
+#shell-split-group[data-app-cards="true"] #shell-left-panel .a-sidebar-card {
+  position: relative;
+  padding: var(--sp-2) 0 0;
   border: 0;
   border-radius: 0;
-  background: var(--surface-panel);
+  background: transparent;
   box-shadow: none;
   animation: none;
 }
 
-#shell-split-group[data-scope="app"]
+#shell-split-group[data-app-cards="true"]
   #shell-left-panel
   [data-slot="sidebar-rail"] {
   display: none;
@@ -670,6 +848,176 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   [data-slot="sidebar"]:not([data-mobile="true"]) {
   width: 100%;
   height: 100%;
+}
+
+/* ---------- 舞台与右栏：同款圆角材质卡片（--sp-2 外距、无实色平铺、无 1px 边框线） ---------- */
+#shell-split-group .shell-stage-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#shell-split-group .shell-right-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+#shell-split-group .shell-right-card:not([data-right-hidden]) {
+  display: contents;
+}
+
+#shell-split-group[data-app-cards="true"] #shell-stage-panel {
+  position: relative;
+}
+
+#shell-split-group[data-app-cards="true"] .shell-stage-card,
+#shell-split-group[data-app-cards="true"] .shell-stage-content {
+  position: absolute;
+  inset: var(--sp-2) var(--sp-1);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-xl);
+}
+
+#shell-split-group[data-app-cards="true"] .shell-stage-card {
+  z-index: 0;
+}
+
+/* 外壳三卡覆盖整窗面积：保留面板渐变/高光/阴影/圆角，去掉 backdrop-filter 避免滚动与切页重算
+   （Windows Chrome 上 3 层 blur 使 D2 冷切设置 +43ms、F 滚轮 p95 超 20ms）。 */
+#shell-split-group[data-app-cards="true"]
+  :is(.left-rail-shell, .shell-stage-card, .shell-right-card) {
+  --surface-blur: none;
+}
+
+#shell-split-group[data-app-cards="true"] .shell-stage-content {
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  transform: translateZ(0);
+}
+
+#shell-split-group[data-app-cards="true"] .shell-right-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  margin: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-xl);
+}
+
+#shell-split-group[data-app-cards="true"]
+  .shell-right-card:not([data-right-hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.a-monolith.rail-closed
+  #shell-split-group[data-app-cards="true"]
+  :is(.shell-stage-card, .shell-stage-content) {
+  inset: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-1);
+}
+
+.a-monolith.side-collapsed
+  #shell-split-group[data-app-cards="true"]
+  :is(.shell-stage-card, .shell-stage-content) {
+  inset: var(--sp-2) var(--sp-1) var(--sp-2) var(--sp-2);
+}
+
+.a-monolith.rail-closed.side-collapsed
+  #shell-split-group[data-app-cards="true"]
+  :is(.shell-stage-card, .shell-stage-content) {
+  inset: var(--sp-2);
+}
+
+#shell-split-group[data-app-cards="true"]
+  .shell-stage-content
+  > .glass-main.a-stage {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+
+#shell-split-group[data-app-cards="true"] .shell-right-card .glass-rail.a-rail {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#shell-split-group[data-app-cards="true"]
+  .shell-right-card
+  #chisabot-panel-rail
+  > .rail-card {
+  width: 100%;
+  max-width: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ---------- 桌面聊天右上角浮层：窗控 + 工作台开关，与聊天标题行同行，不占普通流高度 ---------- */
+html .a-monolith .glass-topbar.chat-window-controls {
+  position: absolute;
+  top: 0;
+  right: var(--sp-4);
+  bottom: auto;
+  left: auto;
+  width: auto;
+  height: var(--topbar-h, 44px);
+  padding: 0;
+  gap: var(--sp-1);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: var(--z-chrome);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html .a-monolith .glass-topbar.chat-window-controls > * {
+  pointer-events: none;
+}
+
+html .a-monolith .glass-topbar.chat-window-controls :is(button, a) {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html .a-monolith .glass-topbar.chat-window-controls .a-top-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+html .a-monolith .glass-topbar.chat-window-controls .win-ctrls {
+  position: static;
+  right: auto;
+  top: auto;
+  height: auto;
+  padding-right: 0;
 }
 
 /* ---------- 分栏把手：热区 8px、视觉 1px、跨分界居中 ---------- */
@@ -714,31 +1062,6 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   pointer-events: none;
 }
 
-#shell-split-group .glass-rail.a-rail {
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  padding: 0;
-  background: var(--surface-panel);
-  border: 0;
-  border-inline-start: 1px solid var(--line);
-  border-radius: 0;
-  box-shadow: none;
-}
-
-#shell-split-group .glass-rail.a-rail.is-collapsed {
-  border-inline-start-width: 0;
-}
-
-#chisabot-panel-rail > .rail-card {
-  width: 100%;
-  max-width: 100%;
-  background: var(--surface-panel);
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
 #chisabot-panel-rail .rail-head {
   width: 100%;
   height: var(--topbar-h, 44px);
@@ -748,13 +1071,6 @@ html[data-desktop] .shell-chat-topbar :is(button, a) {
   padding-inline: var(--sp-3) var(--sp-2);
   border-bottom: 1px solid var(--line);
   background: transparent;
-}
-
-html[data-desktop]:not([data-desktop="darwin"])
-  #chisabot-panel-rail
-  .rail-head {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 
 /* ---------- 窄窗右栏抽屉：统一 88vw（640 视口 = 563px ≥ 85vw） ---------- */
@@ -830,7 +1146,12 @@ html body #chisabot-panel-sheet[data-slot="sheet-content"][data-side="right"] {
 @media (prefers-reduced-motion: reduce) {
   .topbar-rail-toggle svg,
   .shell-split-separator::after,
-  .glass-shell .glass-bot-row .glass-bot-more {
+  .glass-shell .glass-bot-row .glass-bot-more,
+  .chat-shortcut,
+  .acct-row,
+  .side-env-bar,
+  .side-env-action,
+  .side-env-chevron {
     transition: none;
   }
 }

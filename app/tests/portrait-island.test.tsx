@@ -36,6 +36,7 @@ import { takeSidebarSearchFocus } from "@/lib/sidebar-search";
 // useIsoLayoutEffect with a browser document present rather than caching noop.
 let GlassShell: typeof import("@/components/layout/glass-shell").GlassShell;
 let GlassTopBar: typeof import("@/components/layout/glass-topbar").GlassTopBar;
+let ChatWindowControls: typeof import("@/components/layout/glass-topbar").ChatWindowControls;
 let resetToggleTipKeyboardForTest: typeof import("@/components/layout/toggle-tip").resetToggleTipKeyboardForTest;
 let WorkingCrewStrip: typeof import("@/components/layout/working-crew-strip").WorkingCrewStrip;
 let computePortraitIslandCenter: typeof import("@/components/layout/working-crew-strip").computePortraitIslandCenter;
@@ -330,6 +331,7 @@ beforeAll(async () => {
     ]);
   GlassShell = glassShellMod.GlassShell;
   GlassTopBar = glassTopBarMod.GlassTopBar;
+  ChatWindowControls = glassTopBarMod.ChatWindowControls;
   resetToggleTipKeyboardForTest = (await import("@/components/layout/toggle-tip")).resetToggleTipKeyboardForTest;
   WorkingCrewStrip = crewStripMod.WorkingCrewStrip;
   computePortraitIslandCenter = crewStripMod.computePortraitIslandCenter;
@@ -519,7 +521,7 @@ describe("WindowControls 宽屏与竖屏严格同构对称窗控", () => {
 });
 
 describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · 右同构窗控）", () => {
-  test("macOS 桌面聊天渲染统一顶栏，工作台开关固定在顶栏右侧动作组", async () => {
+  test("macOS 桌面聊天不渲染普通流顶栏，工作台开关固定在右上角浮层动作组", async () => {
     installViewport(1280);
     window.chisabotWindow = createFakeBridge({ platform: "darwin" }).bridge;
     const qc = createTestQueryClient();
@@ -527,19 +529,19 @@ describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · �
     const view = await renderWithAppProviders(
       <SidebarProvider>
         <GlassTopBar scope="app" workbenchAvailable />
+        <ChatWindowControls workbenchAvailable />
       </SidebarProvider>,
       { queryClient: qc },
     );
-    const header = view.container.querySelector(".shell-chat-topbar");
+    expect(view.container.querySelector(".shell-chat-topbar")).toBeNull();
+    const header = view.container.querySelector(".chat-window-controls");
     expect(header).not.toBeNull();
     expect(header?.classList.contains("is-portrait-overlay")).toBe(false);
     const endCluster = header?.querySelector(".glass-topbar-end");
     expect(endCluster?.contains(view.getByTestId("topbar-rail-toggle"))).toBe(
       true,
     );
-    expect(header?.querySelector(".glass-topbar-start")?.contains(
-      view.getByTestId("topbar-rail-toggle"),
-    )).toBe(false);
+    expect(header?.querySelector(".glass-topbar-start")).toBeNull();
     expect(document.body.hasAttribute("data-has-topbar")).toBe(true);
     view.unmount();
     expect(document.body.hasAttribute("data-has-topbar")).toBe(false);
@@ -813,11 +815,22 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
         { queryClient: qc },
       );
       const shell = view.getByTestId("workspace-monolith");
-      const roster = view.getByTestId("left-rail");
+      const roster = await view.findByTestId("left-rail");
       const close = view.getByRole("button", { name: "收起机器人列表" });
       fireEvent.click(close);
       const reopen = view.getByRole("button", { name: "展开机器人列表" });
-      expect(reopen.closest("header")).not.toBeNull();
+      expect(reopen.closest("main")).not.toBeNull();
+      expect(reopen.classList.contains("stage-roster-toggle")).toBe(true);
+      expect(shell.querySelector(".shell-chat-topbar")).toBeNull();
+      expect(
+        view.container.querySelector(".left-rail-shell")?.getAttribute("data-surface"),
+      ).toBe("panel");
+      expect(
+        view.container.querySelector(".shell-stage-card")?.getAttribute("data-surface"),
+      ).toBe("panel");
+      expect(
+        view.container.querySelector(".shell-right-card")?.getAttribute("data-surface"),
+      ).toBe("panel");
       expect(roster.closest("[inert]")).not.toBeNull();
       expect(roster.closest('[data-collapsible="offcanvas"]')).not.toBeNull();
       expect(view.getByText("动态与面板")).toBeDefined();

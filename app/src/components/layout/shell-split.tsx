@@ -14,6 +14,7 @@ import {
   readStoredPreference,
   writeStoredPreference,
 } from "@/lib/preference-storage";
+import { cn } from "@/lib/utils";
 
 export const SHELL_WIDTHS_STORAGE_KEY = "chisabot:shell-split-widths:v1";
 export const LEFT_RAIL_MIN_PX = 220;
@@ -134,14 +135,15 @@ export function ShellSplit({
   const rightPanelRef = useRef<PanelImperativeHandle | null>(null);
   const leftLastWidthRef = useRef(initial.left);
   const rightLastWidthRef = useRef(initial.right);
-  const flagsRef = useRef({ leftCollapsed, rightCollapsed });
-  flagsRef.current = { leftCollapsed, rightCollapsed };
+  const flagsRef = useRef({ leftCollapsed, rightCollapsed, rightHidden });
+  flagsRef.current = { leftCollapsed, rightCollapsed, rightHidden };
 
   const persistWidths = useCallback(() => {
     const stored = readShellWidths();
     const flags = flagsRef.current;
     const next: ShellWidths = {
       left:
+        !flags.rightHidden &&
         !flags.leftCollapsed &&
         leftLastWidthRef.current >= LEFT_RAIL_MIN_PX &&
         leftLastWidthRef.current <= LEFT_RAIL_MAX_PX
@@ -157,15 +159,40 @@ export function ShellSplit({
     writeShellWidths(next);
   }, []);
 
-  const onLeftResize = useCallback((size: PanelSize) => {
-    if (
-      !flagsRef.current.leftCollapsed &&
-      size.inPixels >= LEFT_RAIL_MIN_PX &&
-      size.inPixels <= LEFT_RAIL_MAX_PX
-    ) {
-      leftLastWidthRef.current = size.inPixels;
-    }
+  const pinFrameRef = useRef<number | null>(null);
+  const scheduleLeftPin = useCallback(() => {
+    if (pinFrameRef.current !== null) return;
+    pinFrameRef.current = requestAnimationFrame(() => {
+      pinFrameRef.current = null;
+      const handle = leftPanelRef.current;
+      if (!handle) return;
+      const target = leftLastWidthRef.current;
+      if (Math.abs(handle.getSize().inPixels - target) <= 1) return;
+      handle.resize(target);
+    });
   }, []);
+
+  const onLeftResize = useCallback(
+    (size: PanelSize) => {
+      if (flagsRef.current.rightHidden) {
+        if (
+          !flagsRef.current.leftCollapsed &&
+          Math.abs(size.inPixels - leftLastWidthRef.current) > 1
+        ) {
+          scheduleLeftPin();
+        }
+        return;
+      }
+      if (
+        !flagsRef.current.leftCollapsed &&
+        size.inPixels >= LEFT_RAIL_MIN_PX &&
+        size.inPixels <= LEFT_RAIL_MAX_PX
+      ) {
+        leftLastWidthRef.current = size.inPixels;
+      }
+    },
+    [scheduleLeftPin],
+  );
 
   const onRightResize = useCallback((size: PanelSize) => {
     if (
@@ -195,21 +222,34 @@ export function ShellSplit({
   }, [leftCollapsed]);
 
   useEffect(() => {
+    if (rightHidden) return;
     const frame = requestAnimationFrame(() => {
       const handle = rightPanelRef.current;
       if (!handle) return;
       handle.resize(rightCollapsed ? 0 : rightLastWidthRef.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [rightCollapsed]);
+  }, [rightCollapsed, rightHidden]);
+
+  useEffect(
+    () => () => {
+      if (pinFrameRef.current !== null) {
+        cancelAnimationFrame(pinFrameRef.current);
+        pinFrameRef.current = null;
+      }
+    },
+    [],
+  );
 
   const leftResizeEnabled = scope === "app" && !leftCollapsed;
   const rightResizeEnabled = !rightCollapsed;
+  const appCards = scope === "app" && !mobile;
 
   return (
     <Group
       id="shell-split-group"
       className="glass-body a-body shell-split-group flex min-h-0 min-w-0 flex-1"
+      data-app-cards={appCards ? "true" : undefined}
       data-scope={scope}
       orientation="horizontal"
       onLayoutChanged={onLayoutChanged}
@@ -251,9 +291,16 @@ export function ShellSplit({
         id="shell-stage-panel"
         className="shell-stage-panel"
         minSize={mobile ? 0 : STAGE_MIN_WIDTH_PX}
-        style={{ overflow: "hidden" }}
+        style={{ overflow: appCards ? "visible" : "hidden" }}
       >
-        {children}
+        {appCards ? (
+          <div
+            aria-hidden="true"
+            className="shell-stage-card"
+            data-surface="panel"
+          />
+        ) : null}
+        <div className="shell-stage-content">{children}</div>
       </Panel>
       {right ? (
         <>
@@ -272,11 +319,12 @@ export function ShellSplit({
             minSize={rightCollapsed ? 0 : RIGHT_RAIL_MIN_PX}
             onResize={onRightResize}
             panelRef={rightPanelRef}
-            style={{ overflow: "hidden" }}
+            style={{ overflow: appCards ? "visible" : "hidden" }}
           >
             <div
-              className={rightHidden ? "hidden" : "contents"}
+              className={cn("shell-right-card", rightHidden && "hidden")}
               data-right-hidden={rightHidden ? "true" : undefined}
+              data-surface={appCards ? "panel" : undefined}
             >
               <KeptVisibleContext value={!rightHidden}>
                 {right}

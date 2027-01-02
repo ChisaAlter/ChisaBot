@@ -34,7 +34,10 @@ export const LeftRail = memo(function LeftRail({
           parked={parked}
           variant="sidebar"
         >
-          <div className="left-rail-shell">
+          <div
+            className="left-rail-shell"
+            data-surface={sidebar?.isMobile ? undefined : "panel"}
+          >
             <InLeftRail value={true}>
               <div className="left-rail-stack" data-testid="left-rail">
                 <div
